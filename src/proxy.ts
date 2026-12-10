@@ -17,7 +17,7 @@ function redirectWithSession(
   return redirectResponse;
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { url, key } = getSupabaseEnv();
   let response = NextResponse.next({ request });
 

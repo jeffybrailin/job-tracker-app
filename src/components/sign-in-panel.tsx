@@ -59,14 +59,10 @@ export function SignInPanel() {
 
   return (
     <section className="border border-rule bg-card p-6 sm:p-8">
-      <p className="text-[0.7rem] uppercase tracking-[0.22em] text-muted">
-        Sign in
-      </p>
-      <h2 className="mt-3 font-display text-3xl tracking-tight text-ink">
-        Open your folio
-      </h2>
+      <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">Sign in</p>
+      <h2 className="mt-3 font-display text-3xl tracking-tight text-ink">Open the ledger</h2>
       <p className="mt-3 text-sm leading-6 text-muted">
-        Use GitHub, or ask for a magic link by email.
+        Magic link or GitHub. The desk stays on this browser.
       </p>
 
       <button

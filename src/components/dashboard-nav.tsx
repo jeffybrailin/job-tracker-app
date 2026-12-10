@@ -23,7 +23,7 @@ export function DashboardNav({
     <header className="border-b border-rule">
       <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-5">
         <Link href="/dashboard" className="font-display text-2xl tracking-tight text-ink">
-          Job Tracker
+          Grow Track
         </Link>
         <div className="flex items-center gap-4">
           <p className="text-sm text-ink">

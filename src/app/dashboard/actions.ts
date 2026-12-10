@@ -251,10 +251,57 @@ export async function saveParsedResume(
   return { saved: true, message: "Resume cards saved." };
 }
 
+export async function setApplicationStatus(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    redirect("/");
+  }
+
+  const applicationId = String(formData.get("application_id") ?? "");
+  const status = String(formData.get("status") ?? "");
+  const allowed: ApplicationStatus[] = [
+    "saved",
+    "applied",
+    "assessment",
+    "interview",
+    "offer",
+    "rejected",
+  ];
+  if (!applicationId || !allowed.includes(status as ApplicationStatus)) {
+    return { error: "Choose a pipeline stage." };
+  }
+
+  const patch: { status: ApplicationStatus; applied_at?: string } = {
+    status: status as ApplicationStatus,
+  };
+  if (status === "applied") {
+    patch.applied_at = new Date().toISOString();
+  }
+
+  const { error } = await supabase
+    .from("applications")
+    .update(patch)
+    .eq("id", applicationId)
+    .eq("user_id", user.id);
+  if (error) {
+    return { error: error.message };
+  }
+  revalidatePipeline();
+  return { saved: true, message: `Moved to ${status}.` };
+}
+
 function revalidatePipeline() {
   revalidatePath("/dashboard");
   revalidatePath("/dashboard/alerts");
   revalidatePath("/dashboard/tracker");
+  revalidatePath("/dashboard/live-jobs");
+  revalidatePath("/dashboard/mail-agents");
 }
 
 export async function signOut() {

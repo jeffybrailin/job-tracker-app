@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Fetch public India tech openings and upsert them into public.jobs.
 
-Uses only the Python standard library. Reads SUPABASE_URL and
-SUPABASE_SERVICE_ROLE_KEY from the environment, or from .env.local.
+Uses only the Python standard library. Reads SUPABASE_URL or
+NEXT_PUBLIC_SUPABASE_URL, plus SUPABASE_SERVICE_ROLE_KEY, from the
+environment or from .env.local. GitHub Actions calls this every six hours.
 """
 
 from __future__ import annotations

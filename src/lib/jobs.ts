@@ -82,6 +82,42 @@ export function postedLabel(iso: string, now = Date.now()) {
   return `Posted ${days} day${days === 1 ? "" : "s"} ago`;
 }
 
+export function platformLabel(portal: string) {
+  if (portal === "LinkedIn Feed") {
+    return "LinkedIn";
+  }
+  if (portal === "Naukri Feed") {
+    return "Naukri";
+  }
+  if (portal === "Greenhouse ATS" || portal === "Lever ATS" || portal === "Ashby ATS") {
+    return portal.replace(" ATS", "");
+  }
+  return "Direct";
+}
+
+export function matchesPlatform(job: Job, platform: string) {
+  if (!platform || platform === "all") {
+    return true;
+  }
+  if (platform === "LinkedIn") {
+    return job.source_portal === "LinkedIn Feed";
+  }
+  if (platform === "Naukri") {
+    return job.source_portal === "Naukri Feed";
+  }
+  if (platform === "Direct Career Portal") {
+    return job.source_portal === "Direct Career Portal";
+  }
+  if (platform === "Startup ATS") {
+    return (
+      job.source_portal === "Greenhouse ATS" ||
+      job.source_portal === "Lever ATS" ||
+      job.source_portal === "Ashby ATS"
+    );
+  }
+  return true;
+}
+
 export function matchesSource(job: Job, source: string) {
   if (!source || source === "all") {
     return true;

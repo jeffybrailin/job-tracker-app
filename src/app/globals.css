@@ -1,12 +1,14 @@
 @import "tailwindcss";
 
 :root {
-  --paper: #f6f3ec;
-  --ink: #1c1915;
-  --muted: #6d655c;
-  --rule: #e3dacb;
-  --card: #fffcf7;
-  --accent: #7f1d1d;
+  --paper: #fafaf9;
+  --ink: #0f172a;
+  --muted: #475569;
+  --rule: #e2e8f0;
+  --card: #ffffff;
+  --fresh: #059669;
+  --warn: #d97706;
+  --stale: #dc2626;
   --background: var(--paper);
   --foreground: var(--ink);
   color-scheme: light;
@@ -18,16 +20,47 @@
   --color-muted: var(--muted);
   --color-rule: var(--rule);
   --color-card: var(--card);
-  --color-accent: var(--accent);
+  --color-fresh: var(--fresh);
+  --color-warn: var(--warn);
+  --color-stale: var(--stale);
+  --color-accent: var(--stale);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans), sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
-  --font-display: var(--font-newsreader), Georgia, serif;
+  --font-sans: var(--font-inter), sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+  --font-display: var(--font-plus-jakarta), sans-serif;
 }
 
 body {
   background: var(--paper);
   color: var(--ink);
   font-family: var(--font-sans);
+}
+
+::selection {
+  background: #0f172a;
+  color: #fafaf9;
+}
+
+@keyframes grow-track-ticker {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.ticker-track {
+  display: flex;
+  width: max-content;
+  animation: grow-track-ticker 56s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track {
+    animation: none;
+    flex-wrap: wrap;
+    width: auto;
+  }
 }

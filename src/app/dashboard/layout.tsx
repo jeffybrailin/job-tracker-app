@@ -14,7 +14,7 @@ export default function DashboardLayout({
 function ShellFallback() {
   return (
     <div className="px-6 py-8">
-      <p className="font-display text-2xl">Job Tracker</p>
+      <p className="font-display text-2xl">Grow Track</p>
       <p className="mt-3 text-sm text-muted">Opening the command center…</p>
     </div>
   );

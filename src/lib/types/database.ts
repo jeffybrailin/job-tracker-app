@@ -108,12 +108,57 @@ export type ApplicationStatus =
 export interface Application {
   id: string;
   user_id: string;
-  job_id: string;
+  job_id: string | null;
   status: ApplicationStatus;
   match_score: number | null;
   notes: string;
   applied_at: string | null;
   last_updated: string;
+}
+
+export type MailStage =
+  | "applied"
+  | "assessment"
+  | "interview"
+  | "offer"
+  | "rejected"
+  | "general_update";
+
+export interface EmailEvent {
+  id: string;
+  user_id: string;
+  application_id: string | null;
+  sender: string;
+  subject: string;
+  raw_snippet: string;
+  detected_company: string;
+  detected_role: string;
+  classified_stage: MailStage;
+  action_required: string;
+  deadline_at: string | null;
+  confidence_score: number;
+  agent_trace_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface TailoredBullet {
+  before: string;
+  after: string;
+}
+
+export interface AtsAnalysis {
+  id: string;
+  user_id: string;
+  job_id: string | null;
+  target_company: string;
+  target_role: string;
+  jd_text: string;
+  ats_score: number;
+  matched_keywords: string[];
+  missing_keywords: string[];
+  tailored_summary: string;
+  tailored_bullets_json: TailoredBullet[];
+  created_at: string;
 }
 
 export interface JobAlert {
