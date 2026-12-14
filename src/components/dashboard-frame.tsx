@@ -4,16 +4,25 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { signOut } from "@/app/dashboard/actions";
+import { GrowIcon, type GrowIconName } from "@/components/grow-icon";
 
-const links = [
-  { href: "/dashboard", label: "Overview" },
-  { href: "/dashboard/live-jobs", label: "Live India" },
-  { href: "/dashboard/mail-agents", label: "Mail agents" },
-  { href: "/dashboard/ats-studio", label: "ATS studio" },
-  { href: "/dashboard/alerts", label: "Alert rules" },
-  { href: "/dashboard/profile", label: "Profile" },
-  { href: "/dashboard/tracker", label: "Ledger" },
+const links: { href: string; label: string; icon: GrowIconName }[] = [
+  { href: "/dashboard", label: "Overview", icon: "dashboard" },
+  { href: "/dashboard/live-jobs", label: "Find jobs", icon: "briefcase" },
+  { href: "/dashboard/tracker", label: "Applications", icon: "tracker" },
+  { href: "/dashboard/ats-studio", label: "ATS studio", icon: "resume" },
+  { href: "/dashboard/mail-agents", label: "Email tracking", icon: "mail" },
+  { href: "/dashboard/alerts", label: "Job alerts", icon: "bell" },
+  { href: "/dashboard/profile", label: "My profile", icon: "user" },
 ];
+
+type Theme = "light" | "dark" | "system";
+
+function applyTheme(choice: Theme) {
+  const dark = choice === "dark" || (choice === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.style.colorScheme = dark ? "dark" : "light";
+}
 
 export function DashboardFrame({
   email,
@@ -27,119 +36,159 @@ export function DashboardFrame({
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  const [theme, setTheme] = useState<Theme>("light");
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem("grow-track-sidebar");
+    if (saved === "collapsed") setCollapsed(true);
+    const savedTheme = window.localStorage.getItem("grow-track-theme");
+    setTheme(savedTheme === "dark" || savedTheme === "system" ? savedTheme : "light");
+  }, []);
+
+  useEffect(() => {
+    applyTheme(theme);
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = () => { if (theme === "system") applyTheme("system"); };
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+  }, [theme]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setDrawer(false);
-      }
+      if (event.key === "Escape") setDrawer(false);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  function toggleSidebar() {
+    setCollapsed((current) => {
+      window.localStorage.setItem("grow-track-sidebar", current ? "expanded" : "collapsed");
+      return !current;
+    });
+  }
+
+  function chooseTheme(value: Theme) {
+    setTheme(value);
+    window.localStorage.setItem("grow-track-theme", value);
+    applyTheme(value);
+  }
+
   return (
-    <div className="flex min-h-full flex-1 bg-paper">
+    <div className="flex min-h-screen min-w-0 flex-1 bg-paper text-ink">
       <aside
-        className={`hidden shrink-0 flex-col border-r border-rule bg-card lg:flex ${
-          collapsed ? "w-0 overflow-hidden border-r-0" : "w-60"
-        }`}
+        className={`hidden shrink-0 flex-col border-r border-rule bg-card transition-[width] duration-200 ease-out lg:flex ${collapsed ? "w-[76px]" : "w-[248px]"}`}
       >
-        <div className="px-5 py-6">
-          <Link href="/dashboard" className="font-display text-2xl tracking-tight text-ink">
-            Grow Track
+        <div className={`flex h-[76px] items-center ${collapsed ? "justify-center" : "justify-between px-4"}`}>
+          <Link href="/dashboard" aria-label="Grow Track home" className="flex min-w-0 items-center gap-2.5">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary font-display text-lg font-bold text-white shadow-sm">G</span>
+            {!collapsed && <span className="truncate font-display text-lg font-bold tracking-tight">Grow Track</span>}
           </Link>
-          <p className="mt-1 text-[0.68rem] leading-5 text-muted">Verified career ledger</p>
         </div>
-        <nav className="flex flex-1 flex-col gap-0.5 px-3" aria-label="Dashboard">
-          {links.map((link) => (
-            <NavLink key={link.href} href={link.href} pathname={pathname} label={link.label} />
-          ))}
+        <nav className="flex flex-1 flex-col gap-1 px-3 py-3" aria-label="Dashboard navigation">
+          {links.map((link) => <NavLink key={link.href} {...link} pathname={pathname} collapsed={collapsed} />)}
         </nav>
-      </aside>
-      {drawer ? (
-        <div className="fixed inset-0 z-40 lg:hidden">
+        <div className="border-t border-rule p-3">
           <button
             type="button"
-            aria-label="Close navigation"
-            className="absolute inset-0 bg-ink/30"
-            onClick={() => setDrawer(false)}
-          />
-          <aside className="relative flex h-full w-60 flex-col border-r border-rule bg-card">
-            <div className="px-5 py-6">
-              <p className="font-display text-2xl tracking-tight">Grow Track</p>
+            onClick={toggleSidebar}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-expanded={!collapsed}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${collapsed ? "justify-center" : ""}`}
+          >
+            <GrowIcon name="panel" />
+            {!collapsed && <span>Collapse sidebar</span>}
+          </button>
+        </div>
+      </aside>
+
+      {drawer && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <button className="absolute inset-0 bg-slate-950/40" aria-label="Close navigation" onClick={() => setDrawer(false)} />
+          <aside className="relative flex h-full w-[min(85vw,300px)] flex-col border-r border-rule bg-card shadow-xl">
+            <div className="flex items-center justify-between px-5 py-5">
+              <span className="font-display text-xl font-bold">Grow Track</span>
+              <button aria-label="Close navigation" onClick={() => setDrawer(false)} className="rounded-lg p-2 hover:bg-paper">✕</button>
             </div>
-            <nav className="flex flex-col gap-0.5 px-3" aria-label="Dashboard">
-              {links.map((link) => (
-                <NavLink
-                  key={link.href}
-                  href={link.href}
-                  pathname={pathname}
-                  label={link.label}
-                  onNavigate={() => setDrawer(false)}
-                />
-              ))}
+            <nav className="flex flex-col gap-1 px-3" aria-label="Mobile navigation">
+              {links.map((link) => <NavLink key={link.href} {...link} pathname={pathname} onNavigate={() => setDrawer(false)} />)}
             </nav>
           </aside>
         </div>
-      ) : null}
+      )}
+
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between gap-3 border-b border-rule bg-card px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex min-h-[72px] items-center justify-between gap-3 border-b border-rule bg-card/95 px-4 backdrop-blur-lg sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
-              className="border border-rule px-2 py-1 font-mono text-[0.68rem] uppercase tracking-[0.14em] text-ink lg:hidden"
+              aria-label={drawer ? "Close menu" : "Open menu"}
               aria-expanded={drawer}
-              onClick={() => setDrawer(true)}
+              onClick={() => setDrawer(!drawer)}
+              className="flex size-10 items-center justify-center rounded-xl border border-rule text-ink transition-colors hover:bg-paper lg:hidden"
             >
-              Menu
+              <GrowIcon name="menu" />
             </button>
             <button
               type="button"
-              className="hidden border border-rule px-2 py-1 font-mono text-[0.68rem] uppercase tracking-[0.14em] text-ink lg:inline"
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
               aria-expanded={!collapsed}
-              onClick={() => setCollapsed((value) => !value)}
+              onClick={toggleSidebar}
+              className="hidden size-10 items-center justify-center rounded-xl border border-rule text-muted transition-colors hover:bg-paper hover:text-ink lg:flex"
+              title="Toggle sidebar"
             >
-              {collapsed ? "Show nav" : "Hide nav"}
+              <GrowIcon name="panel" />
             </button>
-            <div>
-              <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">Command</p>
-              <p className="text-sm text-ink">{name}</p>
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-muted">Your workspace</p>
+              <p className="truncate font-display text-sm font-semibold sm:text-base">{name}</p>
             </div>
           </div>
-          <form action={signOut} className="flex items-center gap-4">
-            {email ? <span className="hidden font-mono text-xs text-muted sm:inline">{email}</span> : null}
-            <button type="submit" className="border border-rule px-3 py-1.5 text-sm text-ink hover:border-ink">
-              Sign out
-            </button>
-          </form>
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <label className="relative flex items-center" title="Appearance">
+              <span className="sr-only">Appearance</span>
+              <GrowIcon name={theme === "dark" ? "moon" : theme === "system" ? "monitor" : "sun"} size={17} className="pointer-events-none absolute left-3 text-primary" />
+              <select
+                aria-label="Appearance"
+                value={theme}
+                onChange={(event) => chooseTheme(event.target.value as Theme)}
+                className="h-10 rounded-xl border border-rule bg-card pl-9 pr-2 text-xs font-medium text-ink outline-none focus-visible:ring-2 focus-visible:ring-primary sm:text-sm"
+              >
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+                <option value="system">System</option>
+              </select>
+            </label>
+            {email && <span className="hidden max-w-48 truncate text-xs text-muted xl:inline">{email}</span>}
+            <form action={signOut}>
+              <button type="submit" className="h-10 rounded-xl border border-rule bg-card px-3 text-xs font-medium text-ink transition-colors hover:bg-paper sm:px-4 sm:text-sm">Sign out</button>
+            </form>
+          </div>
         </header>
-        <div className="flex-1">{children}</div>
+        <main id="main-content" className="min-w-0 flex-1">{children}</main>
       </div>
     </div>
   );
 }
 
 function NavLink({
-  href,
-  pathname,
-  label,
-  onNavigate,
+  href, pathname, label, icon, collapsed = false, onNavigate,
 }: {
-  href: string;
-  pathname: string;
-  label: string;
-  onNavigate?: () => void;
+  href: string; pathname: string; label: string; icon: GrowIconName; collapsed?: boolean; onNavigate?: () => void;
 }) {
   const active = href === "/dashboard" ? pathname === href : pathname.startsWith(href);
   return (
     <Link
       href={href}
       onClick={onNavigate}
+      aria-label={collapsed ? label : undefined}
+      title={collapsed ? label : undefined}
       aria-current={active ? "page" : undefined}
-      className={`px-3 py-2 text-sm ${active ? "bg-ink text-paper" : "text-muted hover:text-ink"}`}
+      className={`group flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${collapsed ? "justify-center" : ""} ${active ? "bg-primary-soft text-primary" : "text-muted hover:bg-paper hover:text-ink"}`}
     >
-      {label}
+      <GrowIcon name={icon} size={20} className="shrink-0" />
+      {!collapsed && <span className="truncate">{label}</span>}
     </Link>
   );
 }
