@@ -33,7 +33,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${display.variable} ${sans.variable} ${mono.variable} h-full antialiased`}
     >
-      <body className="flex min-h-full flex-col">{children}</body>
+      <head>\n        <script dangerouslySetInnerHTML={{ __html: `try { const mode = localStorage.getItem("grow-track-theme") || "light"; const dark = mode === "dark" || (mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches); document.documentElement.dataset.theme = dark ? "dark" : "light"; document.documentElement.style.colorScheme = dark ? "dark" : "light"; } catch (_) {}` }} />\n      </head>\n      <body className="flex min-h-full flex-col">{children}</body>
     </html>
   );
 }
