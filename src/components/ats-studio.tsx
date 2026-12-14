@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ChangeEvent } from "react";
+import { useRouter } from "next/navigation";
+import { GrowIcon } from "@/components/grow-icon";
 import type { GitHubData, ParsedResume, TailoredBullet } from "@/lib/types/database";
 
 type ScoreResponse = {
@@ -29,12 +31,46 @@ export function AtsStudio({
   resume: ParsedResume;
   github: GitHubData;
 }) {
+  const router = useRouter();
+  const [currentResume, setCurrentResume] = useState(resume);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadSuccess, setUploadSuccess] = useState(false);
   const [jd, setJd] = useState(initialJd);
   const [targetCompany, setTargetCompany] = useState(company);
   const [targetRole, setTargetRole] = useState(role);
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<ScoreResponse | null>(null);
   const [copied, setCopied] = useState("");
+
+  async function uploadResume(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setUploadError(null);
+    setUploadSuccess(false);
+    if (file.type !== "application/pdf" || file.size > 5 * 1024 * 1024) {
+      setUploadError("Choose a PDF resume smaller than 5 MB.");
+      event.target.value = "";
+      return;
+    }
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.set("file", file);
+      const response = await fetch("/api/connectors/resume", { method: "POST", body: form });
+      const payload = (await response.json()) as { resume?: ParsedResume; error?: string };
+      if (!response.ok || !payload.resume) throw new Error(payload.error ?? "Could not process the resume.");
+      setCurrentResume(payload.resume);
+      setResult(null);
+      setUploadSuccess(true);
+      router.refresh();
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : "Resume upload failed.");
+    } finally {
+      setUploading(false);
+      event.target.value = "";
+    }
+  }
 
   async function score() {
     setPending(true);
@@ -67,19 +103,37 @@ export function AtsStudio({
     : "";
 
   return (
-    <div className="grid gap-6 xl:grid-cols-2">
-      <section className="border border-rule bg-card p-5">
-        <h2 className="font-display text-3xl tracking-tight">Profile on file</h2>
-        <p className="mt-3 text-sm leading-6 text-muted">{resume.summary || "No summary parsed yet."}</p>
+    <div className="space-y-5">
+      <section className="rounded-2xl border border-rule bg-card p-5 shadow-sm sm:p-6">
+        <div className="flex items-start gap-3">
+          <span className="rounded-xl bg-primary-soft p-3 text-primary"><GrowIcon name="upload" size={22} /></span>
+          <div>
+            <h2 className="font-display text-xl font-semibold tracking-tight">Your resume</h2>
+            <p className="mt-1 text-sm text-muted">Upload a PDF here, then compare it with any job description. You can also manage it in your profile.</p>
+          </div>
+        </div>
+        <label className="mt-4 flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-rule bg-paper p-6 text-center transition-colors hover:border-primary">
+          <GrowIcon name="resume" size={25} className="text-primary" />
+          <span className="text-sm font-semibold text-ink">{uploading ? "Reading resume…" : "Choose PDF resume"}</span>
+          <span className="text-xs text-muted">PDF only · Up to 5 MB · Replaces your current parsed resume</span>
+          <input type="file" className="sr-only" accept="application/pdf,.pdf" disabled={uploading} onChange={uploadResume} aria-label="Upload PDF resume" />
+        </label>
+        {uploadError && <p role="alert" className="mt-3 text-sm text-stale">{uploadError}</p>}
+        {uploadSuccess && <p role="status" className="mt-3 text-sm text-fresh">Resume uploaded and parsed successfully.</p>}
+      </section>
+      <div className="grid gap-5 xl:grid-cols-2">
+      <section className="rounded-2xl border border-rule bg-card p-5 shadow-sm">
+        <h2 className="font-display text-xl font-semibold tracking-tight">Profile on file</h2>
+        <p className="mt-3 text-sm leading-6 text-muted">{currentResume.summary || "No summary parsed yet."}</p>
         <div className="mt-4 flex flex-wrap gap-2">
-          {resume.skills.slice(0, 12).map((skill) => (
+          {currentResume.skills.slice(0, 12).map((skill) => (
             <span key={skill} className="border border-rule px-2 py-0.5 font-mono text-[0.68rem]">
               {skill}
             </span>
           ))}
         </div>
         <ul className="mt-4 space-y-2 text-sm">
-          {resume.experience.slice(0, 3).map((item) => (
+          {currentResume.experience.slice(0, 3).map((item) => (
             <li key={`${item.company}-${item.role}`}>
               {item.role} · {item.company}
             </li>
@@ -120,7 +174,7 @@ export function AtsStudio({
           type="button"
           disabled={pending || jd.trim().length < 40}
           onClick={score}
-          className="mt-4 bg-ink px-4 py-2 text-sm text-paper disabled:opacity-50"
+          className="mt-4 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           {pending ? "Scoring…" : "Score and tailor"}
         </button>
@@ -187,6 +241,7 @@ export function AtsStudio({
           </>
         ) : null}
       </section>
+      </div>
     </div>
   );
 }
