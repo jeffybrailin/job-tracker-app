@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { signOut } from "@/app/dashboard/actions";
 import { GrowIcon, type GrowIconName } from "@/components/grow-icon";
 
@@ -18,10 +18,58 @@ const links: { href: string; label: string; icon: GrowIconName }[] = [
 
 type Theme = "light" | "dark" | "system";
 
+const SIDEBAR_KEY = "grow-track-sidebar";
+const THEME_KEY = "grow-track-theme";
+const sidebarListeners = new Set<() => void>();
+const themeListeners = new Set<() => void>();
+
+function emit(listeners: Set<() => void>) {
+  listeners.forEach((listener) => listener());
+}
+
+function readCollapsed() {
+  return window.localStorage.getItem(SIDEBAR_KEY) === "collapsed";
+}
+
+function readTheme(): Theme {
+  const value = window.localStorage.getItem(THEME_KEY);
+  return value === "dark" || value === "system" ? value : "light";
+}
+
+function subscribeSidebar(listener: () => void) {
+  sidebarListeners.add(listener);
+  return () => sidebarListeners.delete(listener);
+}
+
+function subscribeTheme(listener: () => void) {
+  themeListeners.add(listener);
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const onMedia = () => {
+    if (readTheme() === "system") applyTheme("system");
+    emit(themeListeners);
+  };
+  media.addEventListener("change", onMedia);
+  return () => {
+    themeListeners.delete(listener);
+    media.removeEventListener("change", onMedia);
+  };
+}
+
 function applyTheme(choice: Theme) {
   const dark = choice === "dark" || (choice === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
+}
+
+function chooseTheme(value: Theme) {
+  window.localStorage.setItem(THEME_KEY, value);
+  applyTheme(value);
+  emit(themeListeners);
+}
+
+function toggleSidebarStorage() {
+  window.localStorage.setItem(SIDEBAR_KEY, readCollapsed() ? "expanded" : "collapsed");
+  emit(sidebarListeners);
 }
 
 export function DashboardFrame({
@@ -34,23 +82,12 @@ export function DashboardFrame({
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
+  const collapsed = useSyncExternalStore(subscribeSidebar, readCollapsed, () => false);
+  const theme = useSyncExternalStore(subscribeTheme, readTheme, () => "light" as Theme);
   const [drawer, setDrawer] = useState(false);
-  const [theme, setTheme] = useState<Theme>("light");
 
-  useEffect(() => {
-    const saved = window.localStorage.getItem("grow-track-sidebar");
-    if (saved === "collapsed") setCollapsed(true);
-    const savedTheme = window.localStorage.getItem("grow-track-theme");
-    setTheme(savedTheme === "dark" || savedTheme === "system" ? savedTheme : "light");
-  }, []);
-
-  useEffect(() => {
-    applyTheme(theme);
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const listener = () => { if (theme === "system") applyTheme("system"); };
-    media.addEventListener("change", listener);
-    return () => media.removeEventListener("change", listener);
+  useLayoutEffect(() => {
+    applyTheme(readTheme());
   }, [theme]);
 
   useEffect(() => {
@@ -60,19 +97,6 @@ export function DashboardFrame({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-
-  function toggleSidebar() {
-    setCollapsed((current) => {
-      window.localStorage.setItem("grow-track-sidebar", current ? "expanded" : "collapsed");
-      return !current;
-    });
-  }
-
-  function chooseTheme(value: Theme) {
-    setTheme(value);
-    window.localStorage.setItem("grow-track-theme", value);
-    applyTheme(value);
-  }
 
   return (
     <div className="flex min-h-screen min-w-0 flex-1 bg-paper text-ink">
@@ -91,14 +115,13 @@ export function DashboardFrame({
         <div className="border-t border-rule p-3">
           <button
             type="button"
-            onClick={toggleSidebar}
+            onClick={toggleSidebarStorage}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             aria-expanded={!collapsed}
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${collapsed ? "justify-center" : ""}`}
           >
             <GrowIcon name="panel" />
-            {!collapsed && <span>Collapse sidebar</span>}
           </button>
         </div>
       </aside>
@@ -134,7 +157,7 @@ export function DashboardFrame({
               type="button"
               aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
               aria-expanded={!collapsed}
-              onClick={toggleSidebar}
+              onClick={toggleSidebarStorage}
               className="hidden size-10 items-center justify-center rounded-xl border border-rule text-muted transition-colors hover:bg-paper hover:text-ink lg:flex"
               title="Toggle sidebar"
             >

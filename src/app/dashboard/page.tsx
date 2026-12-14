@@ -16,7 +16,7 @@ export default function DashboardPage() {
 async function Overview() {
   const { user } = await requireUser();
   const [desk, jobs] = await Promise.all([loadDesk(user.id), loadJobs()]);
-  const now = requestTime();
+  const now = await requestTime();
   const drops = jobs.filter((job) => !job.is_stale).slice(0, 5);
 
   return (

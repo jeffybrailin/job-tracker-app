@@ -6,7 +6,7 @@ import { mailWebhookToken } from "@/lib/mail/token";
 
 export default function MailAgentsPage() {
   return (
-    <Suspense fallback={<p className="px-6 py-10 text-sm text-muted">Opening mail agents…</p>}>
+    <Suspense fallback={<p className="px-6 py-10 text-sm text-muted">Opening email tracking…</p>}>
       <MailAgents />
     </Suspense>
   );
@@ -32,8 +32,8 @@ async function MailAgents() {
         Never miss an application update.
       </h1>
       <p className="mt-4 max-w-2xl text-sm leading-6 text-muted">
-        Extract the company, classify the stage, then write the card. Paste a letter or load a sample.
-        Gemini runs when GEMINI_API_KEY is set. Otherwise the same three steps use the local rules.
+        Paste a recruitment email and Grow Track will connect it to an application when the match is clear.
+        Automatic Gmail sync is not connected.
       </p>
       <div className="mt-6">
         <MailConsole

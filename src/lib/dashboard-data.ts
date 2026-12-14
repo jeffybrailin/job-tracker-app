@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { mapJob } from "@/lib/jobs";
@@ -14,11 +15,18 @@ import type { ApplicationStatus, Job, Profile } from "@/lib/types/database";
 const JOB_COLUMNS =
   "id, external_id, company, title, location, apply_url, source_ats, description_snippet, posted_at, is_stale, created_at, role_category, experience_band, city, company_type, source_portal, freshness_status";
 
-export function requestTime() {
+export async function requestTime() {
+  await connection();
   return Date.now();
 }
 
+async function freshSinceIso() {
+  const now = await requestTime();
+  return new Date(now - 24 * 60 * 60 * 1000).toISOString();
+}
+
 export async function requireUser() {
+  await connection();
   const supabase = await createClient();
   const {
     data: { user },
@@ -106,7 +114,7 @@ export async function loadTrackedStatuses(userId: string) {
 
 export async function loadMetrics(userId: string) {
   const supabase = await createClient();
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const since = await freshSinceIso();
   const [fresh, ghosts, pipeline] = await Promise.all([
     supabase
       .from("jobs")
@@ -157,7 +165,7 @@ export type MailRow = {
 
 export async function loadDesk(userId: string) {
   const supabase = await createClient();
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const since = await freshSinceIso();
   const [applications, fresh, analyses, events] = await Promise.all([
     supabase
       .from("applications")

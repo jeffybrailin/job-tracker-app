@@ -26,7 +26,7 @@ async function LiveJobs() {
       <div className="mt-8">
         <LiveJobsBoard
           jobs={jobs}
-          now={requestTime()}
+          now={await requestTime()}
           tracked={Object.fromEntries(tracked)}
         />
       </div>

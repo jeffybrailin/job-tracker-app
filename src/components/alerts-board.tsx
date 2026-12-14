@@ -134,7 +134,7 @@ export function AlertsBoard({
             job={job}
             now={now}
             status={tracked[job.id] ?? null}
-            match={jobMatchesPreferences(job, preferences)}
+            match={jobMatchesPreferences(job, preferences, now)}
           />
         ))}
       </div>

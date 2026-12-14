@@ -198,7 +198,7 @@ export async function saveAlertPreferences(
 
   const matches = (rows ?? [])
     .map((row) => mapJob(row as Record<string, unknown>))
-    .filter((job) => jobMatchesPreferences(job, preferences));
+    .filter((job) => jobMatchesPreferences(job, preferences, Date.now()));
 
   if (matches.length > 0) {
     const { error: alertError } = await supabase.from("job_alerts").upsert(

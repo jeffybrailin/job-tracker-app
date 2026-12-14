@@ -41,7 +41,7 @@ async function Alerts() {
           jobs={jobs}
           preferences={record.alert_preferences_json}
           tracked={Object.fromEntries(tracked)}
-          now={requestTime()}
+          now={await requestTime()}
         />
       </div>
     </div>

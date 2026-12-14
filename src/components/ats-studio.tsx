@@ -48,7 +48,9 @@ export function AtsStudio({
     if (!file) return;
     setUploadError(null);
     setUploadSuccess(false);
-    if (file.type !== "application/pdf" || file.size > 5 * 1024 * 1024) {
+    const namedPdf = file.name.toLowerCase().endsWith(".pdf");
+    const typedPdf = file.type === "application/pdf" || file.type === "";
+    if (!namedPdf || !typedPdf || file.size > 5 * 1024 * 1024) {
       setUploadError("Choose a PDF resume smaller than 5 MB.");
       event.target.value = "";
       return;
@@ -183,9 +185,12 @@ export function AtsStudio({
       <section className="border border-rule bg-card p-5">
         <div className="flex items-end justify-between gap-4">
           <div>
-            <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">ATS score</p>
+            <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">Estimated match</p>
             <p className="mt-2 font-display text-6xl tracking-tight text-ink">
               {result && !result.error ? result.ats_score : "—"}
+            </p>
+            <p className="mt-2 max-w-56 text-xs leading-5 text-muted">
+              An estimate from your stored resume. Not an employer ATS score.
             </p>
           </div>
           {result && !result.error ? (
@@ -200,7 +205,7 @@ export function AtsStudio({
             </p>
           ) : (
             <p className="max-w-48 text-right text-xs leading-5 text-muted">
-              The score appears after you run the studio against this description.
+              The estimate appears after you compare this description with your resume.
             </p>
           )}
         </div>

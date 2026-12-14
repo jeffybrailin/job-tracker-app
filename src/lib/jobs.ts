@@ -69,7 +69,7 @@ export function mapJob(row: Record<string, unknown>): Job {
   };
 }
 
-export function postedLabel(iso: string, now = Date.now()) {
+export function postedLabel(iso: string, now: number) {
   const posted = new Date(iso).getTime();
   if (Number.isNaN(posted)) {
     return "Posted date unavailable";
@@ -128,7 +128,7 @@ export function matchesSource(job: Job, source: string) {
   return job.company_type === source;
 }
 
-export function jobMatchesPreferences(job: Job, preferences: AlertPreferences) {
+export function jobMatchesPreferences(job: Job, preferences: AlertPreferences, now: number) {
   if (!preferences.enabled) {
     return false;
   }
@@ -146,7 +146,7 @@ export function jobMatchesPreferences(job: Job, preferences: AlertPreferences) {
     preferences.experience.includes(job.experience_band);
   const locationOk =
     preferences.locations.length === 0 || preferences.locations.includes(job.city);
-  const age = Date.now() - new Date(job.posted_at).getTime();
+  const age = now - new Date(job.posted_at).getTime();
   const recent = age >= 0 && age <= 7 * 24 * 3_600_000;
   return roleOk && experienceOk && locationOk && recent;
 }
