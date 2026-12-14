@@ -27,15 +27,15 @@ async function MailAgents() {
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-      <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">Mail agents</p>
-      <h1 className="mt-3 max-w-3xl font-display text-5xl leading-[0.98] tracking-tight">
-        Three agents, one pipeline move.
+      <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">Email tracking</p>
+      <h1 className="mt-3 max-w-3xl font-display text-3xl font-semibold leading-tight sm:text-4xl tracking-tight">
+        Never miss an application update.
       </h1>
       <p className="mt-4 max-w-2xl text-sm leading-6 text-muted">
         Extract the company, classify the stage, then write the card. Paste a letter or load a sample.
         Gemini runs when GEMINI_API_KEY is set. Otherwise the same three steps use the local rules.
       </p>
-      <div className="mt-8">
+      <div className="mt-6">
         <MailConsole
           events={desk.mail}
           endpoint={`${proto}://${host}/api/agents/mail-webhook`}
