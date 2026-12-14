@@ -26,14 +26,14 @@ async function Studio({ searchParams }: { searchParams: Promise<{ job?: string }
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
       <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">ATS studio</p>
-      <h1 className="mt-3 max-w-3xl font-display text-5xl leading-[0.98] tracking-tight">
-        Score the description. Rewrite only what you can prove.
+      <h1 className="mt-3 max-w-3xl font-display text-3xl font-semibold leading-tight sm:text-4xl tracking-tight">
+        Make your resume fit the role.
       </h1>
       <p className="mt-4 max-w-2xl text-sm leading-6 text-muted">
         The left side is your stored resume and GitHub proof. The right side is the match, the missing
         words, and bullets you can paste into a resume or an Overleaf file.
       </p>
-      <div className="mt-8">
+      <div className="mt-6">
         <AtsStudio
           jobId={job?.id ?? null}
           company={job?.company ?? ""}
