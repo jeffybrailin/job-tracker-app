@@ -25,11 +25,21 @@ export interface GitHubData {
   synced_at: string;
 }
 
+export interface AlertRule {
+  id: string;
+  name: string;
+  roles: string[];
+  experience: string[];
+  locations: string[];
+  paused: boolean;
+}
+
 export interface AlertPreferences {
   roles: string[];
   experience: string[];
   locations: string[];
   enabled: boolean;
+  rules: AlertRule[];
 }
 
 export interface ParsedExperience {
@@ -99,11 +109,13 @@ export interface Job {
 
 export type ApplicationStatus =
   | "saved"
+  | "started"
   | "applied"
   | "assessment"
   | "interview"
   | "offer"
-  | "rejected";
+  | "rejected"
+  | "withdrawn";
 
 export interface Application {
   id: string;
