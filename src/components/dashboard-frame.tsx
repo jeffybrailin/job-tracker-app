@@ -2,18 +2,99 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  Bell,
+  Briefcase,
+  FileText,
+  LayoutDashboard,
+  Mail,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Sprout,
+  UserRound,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { signOut } from "@/app/dashboard/actions";
+import { Button } from "@/components/ui/button";
+import { isNavActive, NAV_ITEMS, pageTitle } from "@/lib/navigation";
+import {
+  readCollapsed,
+  readThemeChoice,
+  resolveTheme,
+  SIDEBAR_STORAGE_KEY,
+  sidebarToggleLabel,
+  THEME_STORAGE_KEY,
+  toggleSidebarValue,
+  type ThemeChoice,
+} from "@/lib/ui-state";
 
-const links = [
-  { href: "/dashboard", label: "Overview" },
-  { href: "/dashboard/live-jobs", label: "Live India" },
-  { href: "/dashboard/mail-agents", label: "Mail agents" },
-  { href: "/dashboard/ats-studio", label: "ATS studio" },
-  { href: "/dashboard/alerts", label: "Alert rules" },
-  { href: "/dashboard/profile", label: "Profile" },
-  { href: "/dashboard/tracker", label: "Ledger" },
-];
+const icons: Record<(typeof NAV_ITEMS)[number]["href"], LucideIcon> = {
+  "/dashboard": LayoutDashboard,
+  "/dashboard/live-jobs": Search,
+  "/dashboard/tracker": Briefcase,
+  "/dashboard/ats-studio": FileText,
+  "/dashboard/mail-agents": Mail,
+  "/dashboard/alerts": Bell,
+  "/dashboard/profile": UserRound,
+};
+
+const sidebarListeners = new Set<() => void>();
+const themeListeners = new Set<() => void>();
+
+function emit(listeners: Set<() => void>) {
+  listeners.forEach((listener) => listener());
+}
+
+function readCollapsedStore() {
+  return readCollapsed(window.localStorage.getItem(SIDEBAR_STORAGE_KEY));
+}
+
+function readThemeStore() {
+  return readThemeChoice(window.localStorage.getItem(THEME_STORAGE_KEY));
+}
+
+function subscribeSidebar(listener: () => void) {
+  sidebarListeners.add(listener);
+  return () => sidebarListeners.delete(listener);
+}
+
+function subscribeTheme(listener: () => void) {
+  themeListeners.add(listener);
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const onMedia = () => {
+    if (readThemeStore() === "system") {
+      applyTheme("system");
+    }
+    emit(themeListeners);
+  };
+  media.addEventListener("change", onMedia);
+  return () => {
+    themeListeners.delete(listener);
+    media.removeEventListener("change", onMedia);
+  };
+}
+
+function applyTheme(choice: ThemeChoice) {
+  const resolved = resolveTheme(choice, window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme = resolved;
+}
+
+function chooseTheme(value: ThemeChoice) {
+  window.localStorage.setItem(THEME_STORAGE_KEY, value);
+  applyTheme(value);
+  emit(themeListeners);
+}
+
+function toggleSidebarStorage() {
+  const collapsed = readCollapsedStore();
+  window.localStorage.setItem(SIDEBAR_STORAGE_KEY, toggleSidebarValue(collapsed));
+  emit(sidebarListeners);
+}
 
 export function DashboardFrame({
   email,
@@ -25,96 +106,152 @@ export function DashboardFrame({
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
+  const collapsed = useSyncExternalStore(subscribeSidebar, readCollapsedStore, () => false);
+  const theme = useSyncExternalStore(subscribeTheme, readThemeStore, () => "light" as ThemeChoice);
   const [drawer, setDrawer] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const accountRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    applyTheme(readThemeStore());
+  }, [theme]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setDrawer(false);
+        setAccountOpen(false);
+      }
+    }
+    function onPointer(event: MouseEvent) {
+      if (!accountRef.current?.contains(event.target as Node)) {
+        setAccountOpen(false);
       }
     }
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onPointer);
+    };
   }, []);
 
+  const initials = name
+    .split(" ")
+    .map((part) => part[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("")
+    .toUpperCase() || "GT";
+
   return (
-    <div className="flex min-h-full flex-1 bg-paper">
+    <div className="flex h-screen min-w-0 overflow-hidden bg-paper text-ink">
       <aside
-        className={`hidden shrink-0 flex-col border-r border-rule bg-card lg:flex ${
-          collapsed ? "w-0 overflow-hidden border-r-0" : "w-60"
-        }`}
+        className={`hidden h-screen shrink-0 flex-col border-r border-rule bg-card transition-[width] duration-200 ease-out motion-reduce:transition-none lg:flex ${collapsed ? "w-[68px]" : "w-[240px]"}`}
       >
-        <div className="px-5 py-6">
-          <Link href="/dashboard" className="font-display text-2xl tracking-tight text-ink">
-            Grow Track
+        <div className={`flex h-14 items-center ${collapsed ? "justify-center" : "px-4"}`}>
+          <Link href="/dashboard" aria-label="Grow Track" className="flex min-w-0 items-center gap-2.5">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary"><Sprout className="size-4" aria-hidden /></span>
+            {collapsed ? null : <span className="truncate text-[15px] font-semibold">Grow Track</span>}
           </Link>
-          <p className="mt-1 text-[0.68rem] leading-5 text-muted">Verified career ledger</p>
         </div>
-        <nav className="flex flex-1 flex-col gap-0.5 px-3" aria-label="Dashboard">
-          {links.map((link) => (
-            <NavLink key={link.href} href={link.href} pathname={pathname} label={link.label} />
+        <nav className="flex flex-1 flex-col gap-0.5 px-2" aria-label="Dashboard navigation">
+          {NAV_ITEMS.map((link) => (
+            <NavLink key={link.href} href={link.href} label={link.label} pathname={pathname} collapsed={collapsed} />
           ))}
         </nav>
-      </aside>
-      {drawer ? (
-        <div className="fixed inset-0 z-40 lg:hidden">
-          <button
+        <div className="border-t border-rule p-2">
+          <Button
             type="button"
-            aria-label="Close navigation"
-            className="absolute inset-0 bg-ink/30"
-            onClick={() => setDrawer(false)}
-          />
-          <aside className="relative flex h-full w-60 flex-col border-r border-rule bg-card">
-            <div className="px-5 py-6">
-              <p className="font-display text-2xl tracking-tight">Grow Track</p>
+            variant={collapsed ? "icon" : "ghost"}
+            onClick={toggleSidebarStorage}
+            aria-label={sidebarToggleLabel(collapsed)}
+            aria-expanded={!collapsed}
+            title={sidebarToggleLabel(collapsed)}
+            icon={collapsed ? <PanelLeftOpen className="size-[18px]" /> : <PanelLeftClose className="size-[18px]" />}
+            className={collapsed ? "" : "w-full justify-start text-muted"}
+          >
+            {collapsed ? "Expand sidebar" : "Collapse"}
+          </Button>
+        </div>
+      </aside>
+
+      {drawer ? (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <button type="button" className="absolute inset-0 bg-ink/40" aria-label="Close navigation" onClick={() => setDrawer(false)} />
+          <aside role="dialog" aria-modal="true" aria-label="Navigation" className="relative flex h-full w-[min(86vw,280px)] flex-col border-r border-rule bg-card">
+            <div className="flex h-14 items-center justify-between px-4">
+              <span className="text-[15px] font-semibold">Grow Track</span>
+              <Button variant="icon" aria-label="Close navigation" icon={<X className="size-4" />} onClick={() => setDrawer(false)}>
+                Close
+              </Button>
             </div>
-            <nav className="flex flex-col gap-0.5 px-3" aria-label="Dashboard">
-              {links.map((link) => (
-                <NavLink
-                  key={link.href}
-                  href={link.href}
-                  pathname={pathname}
-                  label={link.label}
-                  onNavigate={() => setDrawer(false)}
-                />
+            <nav className="flex flex-col gap-0.5 px-2" aria-label="Mobile navigation">
+              {NAV_ITEMS.map((link) => (
+                <NavLink key={link.href} href={link.href} label={link.label} pathname={pathname} onNavigate={() => setDrawer(false)} />
               ))}
             </nav>
           </aside>
         </div>
       ) : null}
+
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between gap-3 border-b border-rule bg-card px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              className="border border-rule px-2 py-1 font-mono text-[0.68rem] uppercase tracking-[0.14em] text-ink lg:hidden"
-              aria-expanded={drawer}
-              onClick={() => setDrawer(true)}
-            >
-              Menu
-            </button>
-            <button
-              type="button"
-              className="hidden border border-rule px-2 py-1 font-mono text-[0.68rem] uppercase tracking-[0.14em] text-ink lg:inline"
-              aria-expanded={!collapsed}
-              onClick={() => setCollapsed((value) => !value)}
-            >
-              {collapsed ? "Show nav" : "Hide nav"}
-            </button>
-            <div>
-              <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">Command</p>
-              <p className="text-sm text-ink">{name}</p>
-            </div>
-          </div>
-          <form action={signOut} className="flex items-center gap-4">
-            {email ? <span className="hidden font-mono text-xs text-muted sm:inline">{email}</span> : null}
-            <button type="submit" className="border border-rule px-3 py-1.5 text-sm text-ink hover:border-ink">
-              Sign out
-            </button>
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-rule bg-card px-3 sm:gap-3 sm:px-4">
+          <Button variant="icon" className="lg:hidden" aria-label={drawer ? "Close menu" : "Open menu"} aria-expanded={drawer} icon={<Menu className="size-[18px]" />} onClick={() => setDrawer((value) => !value)}>
+            Menu
+          </Button>
+          <h1 className="min-w-0 truncate text-[15px] font-semibold">{pageTitle(pathname)}</h1>
+          <form action="/dashboard/live-jobs" className="ml-auto hidden min-w-0 flex-1 sm:block sm:max-w-xs">
+            <label className="relative block">
+              <span className="sr-only">Search roles</span>
+              <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted" />
+              <input
+                name="q"
+                placeholder="Search roles"
+                className="h-8 w-full rounded-lg border border-rule bg-paper pl-8 pr-3 text-sm text-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              />
+            </label>
           </form>
+          <label className="ml-auto sm:ml-0">
+            <span className="sr-only">Appearance</span>
+            <select
+              aria-label="Appearance"
+              value={theme}
+              onChange={(event) => chooseTheme(event.target.value as ThemeChoice)}
+              className="h-8 rounded-lg border border-rule bg-card px-2 text-[13px] text-ink"
+            >
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+              <option value="system">System</option>
+            </select>
+          </label>
+          <div className="relative" ref={accountRef}>
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={accountOpen}
+              aria-label="Account"
+              onClick={() => setAccountOpen((value) => !value)}
+              className="flex size-8 items-center justify-center rounded-full bg-surface text-xs font-medium text-ink"
+            >
+              {initials}
+            </button>
+            {accountOpen ? (
+              <div role="menu" className="absolute right-0 z-40 mt-2 w-64 rounded-[10px] border border-rule bg-elevated p-2 shadow-lg">
+                <p className="truncate px-2 py-1.5 text-sm font-medium">{name}</p>
+                {email ? <p className="truncate px-2 pb-2 text-xs text-muted">{email}</p> : null}
+                <form action={signOut}>
+                  <Button type="submit" variant="ghost" className="w-full justify-start">
+                    Sign out
+                  </Button>
+                </form>
+              </div>
+            ) : null}
+          </div>
         </header>
-        <div className="flex-1">{children}</div>
+        <main id="main-content" className="min-w-0 flex-1 overflow-y-auto">
+          {children}
+        </main>
       </div>
     </div>
   );
@@ -124,22 +261,28 @@ function NavLink({
   href,
   pathname,
   label,
+  collapsed = false,
   onNavigate,
 }: {
   href: string;
   pathname: string;
   label: string;
+  collapsed?: boolean;
   onNavigate?: () => void;
 }) {
-  const active = href === "/dashboard" ? pathname === href : pathname.startsWith(href);
+  const active = isNavActive(pathname, href);
+  const Icon = icons[href as keyof typeof icons];
   return (
     <Link
       href={href}
       onClick={onNavigate}
+      aria-label={collapsed ? label : undefined}
+      title={collapsed ? label : undefined}
       aria-current={active ? "page" : undefined}
-      className={`px-3 py-2 text-sm ${active ? "bg-ink text-paper" : "text-muted hover:text-ink"}`}
+      className={`flex h-10 items-center gap-2.5 rounded-[9px] px-2.5 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${collapsed ? "justify-center" : ""} ${active ? "bg-primary-soft text-primary" : "text-muted hover:bg-surface hover:text-ink"}`}
     >
-      {label}
+      <Icon className="size-[18px] shrink-0" strokeWidth={1.75} />
+      {collapsed ? null : <span className="truncate">{label}</span>}
     </Link>
   );
 }

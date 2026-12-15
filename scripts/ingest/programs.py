@@ -1,0 +1,167 @@
+"""Official program pages that were fetched and checked before registration.
+
+A page is not stored unless its current text still contains the required phrases.
+Missing deadlines stay unknown. A month without a day is not turned into a date.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+
+from ingest.normalize import COUNTRY_NAMES, fingerprint, infer_type
+from ingest.research import academic_levels, annotate_listing, focused_page, parse_deadline, plain_page, research_fields
+
+PROGRAMS = [
+    {
+        "key": "kaust-vsrp",
+        "url": "https://admissions.kaust.edu.sa/study/internships",
+        "organization": "KAUST",
+        "organization_type": "university",
+        "title": "KAUST Visiting Student Research Program",
+        "must_contain": ["Visiting Student Research Program", "monthly stipend"],
+    },
+    {
+        "key": "mitacs-globalink",
+        "url": "https://www.mitacs.ca/our-programs/globalink-research-internship-students/",
+        "organization": "Mitacs",
+        "organization_type": "research_institute",
+        "title": "Mitacs Globalink Research Internship",
+        "must_contain": ["Globalink Research Internship", "undergraduate"],
+    },
+    {
+        "key": "caltech-surf",
+        "url": "https://sfp.caltech.edu/undergraduate-research/programs/surf",
+        "organization": "Caltech",
+        "organization_type": "university",
+        "title": "Caltech SURF",
+        "must_contain": ["SURF", "Undergraduate Research"],
+    },
+    {
+        "key": "riken-ecl",
+        "url": "https://www.riken.jp/en/careers/programs/index.html",
+        "organization": "RIKEN",
+        "organization_type": "research_institute",
+        "title": "RIKEN Early Career Leaders",
+        "must_contain": ["ECL Team/Unit Leaders", "July 9, 2026"],
+    },
+]
+
+
+def program_by_key(key: str) -> dict | None:
+    for program in PROGRAMS:
+        if program["key"] == key:
+            return program
+    return None
+
+
+def phrases_present(text: str, phrases: list[str]) -> bool:
+    haystack = plain_page(text).lower()
+    return all(phrase.lower() in haystack for phrase in phrases)
+
+
+def _country_in_sentence(sentence: str) -> str | None:
+    """Use a spelled-out country in the city sentence. The letters US match ordinary words."""
+    found = [name for name in COUNTRY_NAMES if re.search(rf"\b{re.escape(name)}\b", sentence, re.I)]
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
+def _duration(text: str) -> str | None:
+    match = re.search(r"\b\d+\s*(?:-|to)\s*\d+\s*months\b|\b\d+-week\b|\b\d+\s*weeks\b", text, re.I)
+    if not match:
+        return None
+    return " ".join(match.group(0).split())[:80]
+
+
+def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | None = None) -> dict | None:
+    if not phrases_present(raw_html, spec["must_contain"]):
+        return None
+    text = plain_page(raw_html)
+    title = spec["title"]
+    opportunity_type = infer_type(title)
+    if re.search(r"\binternship", text, re.I) and re.search(r"\bresearch", title, re.I):
+        opportunity_type = "research_internship"
+    elif re.search(r"undergraduate research", text, re.I):
+        opportunity_type = "research_internship"
+    deadline = parse_deadline(text)
+    listing = "unverified"
+    verification = "verified_source"
+    provenance = {"source": spec["url"], "required_phrases": spec["must_contain"]}
+    if deadline and deadline["precision"] == "day":
+        when = deadline["deadline"]
+        listing = "closed" if when < now else "open"
+        provenance["deadline"] = deadline["evidence"]
+        if when < now and re.search(r"\bcurrently open\b", text, re.I):
+            verification = "needs_review"
+            provenance["deadline_conflict"] = "The page says applications are open, and the stated deadline is already past."
+    elif deadline and deadline["precision"] == "rolling":
+        listing = "open"
+        provenance["deadline_state"] = "rolling"
+    city = "Not stated"
+    country = None
+    for place in ("Geneva", "Thuwal", "Pasadena", "Okinawa", "Tokyo", "Wako"):
+        match = re.search(rf"\b{place}\b", text, re.I)
+        if not match:
+            continue
+        city = place
+        window = text[match.start() : match.start() + 100].replace("\n", " ")
+        country = _country_in_sentence(window)
+        break
+    year = None
+    if deadline and deadline.get("deadline") is not None:
+        year = str(deadline["deadline"].year)
+    else:
+        year_match = re.search(r"\b(20\d{2})\b", " ".join(spec["must_contain"]))
+        year = year_match.group(1) if year_match else None
+    cycle = year or "undated"
+    external_id = f"official:{spec['key']}:{cycle}"
+    row = {
+        "external_id": external_id,
+        "company": spec["organization"],
+        "title": title[:180],
+        "location": city if city != "Not stated" else spec["organization"],
+        "apply_url": spec["url"],
+        "source_ats": "official_page",
+        "description_snippet": " ".join(text.split())[:700],
+        "posted_at": now.isoformat(),
+        "is_stale": listing == "closed",
+        "role_category": "Not stated",
+        "experience_band": "Not stated",
+        "city": city,
+        "company_type": "University" if spec["organization_type"] == "university" else "Research institute",
+        "source_portal": "Official program page",
+        "freshness_status": "Fresh (<7d)",
+        "opportunity_type": opportunity_type,
+        "country": country,
+        "official_source_url": spec["url"],
+        "listing_status": listing,
+        "verification_status": verification,
+        "content_fingerprint": fingerprint(spec["organization"], title, city, cycle),
+        "last_verified_at": now.isoformat(),
+        "organization_type": spec["organization_type"],
+        "field_provenance": provenance,
+    }
+    duration = _duration(text)
+    if duration:
+        row["duration_text"] = duration
+    if source:
+        if source.get("id"):
+            row["source_id"] = source["id"]
+        if source.get("organization_id"):
+            row["organization_id"] = source["organization_id"]
+    row["country"] = country
+    annotated = annotate_listing(row, text, now)
+    focus = focused_page(text, spec["must_contain"])
+    annotated["description_snippet"] = " ".join(focus.split())[:700]
+    annotated["research_fields"] = research_fields(focus)
+    levels = academic_levels(focus)
+    annotated["education_level"] = ", ".join(levels)[:80] if levels else None
+    if listing == "closed":
+        annotated["listing_status"] = "closed"
+        annotated["is_stale"] = True
+    elif listing == "unverified" and annotated.get("listing_status") == "open" and not (deadline and deadline["precision"] == "rolling"):
+        annotated["listing_status"] = "unverified"
+        annotated["is_stale"] = False
+    return annotated

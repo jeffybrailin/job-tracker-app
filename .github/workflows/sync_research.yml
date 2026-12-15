@@ -1,0 +1,27 @@
+name: Sync research programs
+
+on:
+  schedule:
+    # GitHub runs scheduled workflows from the default branch only.
+    # This file does nothing on a schedule until that branch contains it.
+    # GitHub may delay or skip the run.
+    - cron: "30 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-permitted-sources
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch permitted research sources
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python scripts/fetch_jobs.py --kind research

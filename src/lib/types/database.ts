@@ -25,11 +25,22 @@ export interface GitHubData {
   synced_at: string;
 }
 
+export interface AlertRule {
+  id: string;
+  name: string;
+  roles: string[];
+  experience: string[];
+  locations: string[];
+  categories?: string[];
+  paused: boolean;
+}
+
 export interface AlertPreferences {
   roles: string[];
   experience: string[];
   locations: string[];
   enabled: boolean;
+  rules: AlertRule[];
 }
 
 export interface ParsedExperience {
@@ -59,6 +70,23 @@ export interface ParsedResume {
   projects: ParsedProject[];
 }
 
+export interface StudentProfile {
+  college: string;
+  country: string;
+  nationality: string;
+  degree: string;
+  department: string;
+  academicYear: string;
+  graduationYear: string;
+  researchInterests: string[];
+  skills: string[];
+  preferredRoles: string[];
+  preferredCountries: string[];
+  workArrangements: string[];
+  internshipAvailability: string;
+  fundingPreference: string;
+}
+
 export interface Profile {
   user_id: string;
   full_name: string;
@@ -67,6 +95,7 @@ export interface Profile {
   parsed_resume_json: ParsedResume;
   github_data_json: GitHubData;
   alert_preferences_json: AlertPreferences;
+  student_profile_json: StudentProfile;
   created_at: string;
   updated_at: string;
 }
@@ -95,15 +124,59 @@ export interface Job {
   company_type: string;
   source_portal: string;
   freshness_status: FreshnessStatus;
+  opportunity_type: string;
+  country: string | null;
+  work_arrangement: string | null;
+  remote_eligibility: string | null;
+  eligibility_for_india: string | null;
+  education_level: string | null;
+  published_at: string | null;
+  discovered_at: string | null;
+  last_verified_at: string | null;
+  application_deadline: string | null;
+  duration_text: string | null;
+  funding_details: string | null;
+  compensation_type: string | null;
+  stipend_min: number | null;
+  stipend_max: number | null;
+  compensation_currency: string | null;
+  listing_status: string;
+  verification_status: string;
+  research_fields: string[];
+  required_skills: string[];
+  required_documents: string[];
+  official_source_url: string | null;
+  deadline_timezone: string | null;
+  travel_support: string | null;
+  accommodation_support: string | null;
+  visa_support: string | null;
+  compensation_period: string | null;
+  eligible_countries: string[];
+  deadline_state: string | null;
+  deadline_conflict: string | null;
+  organization_type: string | null;
+  organization_id: string | null;
+  program_start_date: string | null;
+  availability_state: string | null;
+  link_health: string | null;
+  health_checked_at: string | null;
+  health_http_status: number | null;
+  health_final_url: string | null;
+  health_method: string | null;
+  health_confidence: string | null;
+  health_evidence: string | null;
+  health_failure: string | null;
 }
 
 export type ApplicationStatus =
   | "saved"
+  | "started"
   | "applied"
   | "assessment"
   | "interview"
   | "offer"
-  | "rejected";
+  | "rejected"
+  | "withdrawn";
 
 export interface Application {
   id: string;

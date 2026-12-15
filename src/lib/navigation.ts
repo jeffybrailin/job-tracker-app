@@ -1,0 +1,21 @@
+export const NAV_ITEMS = [
+  { href: "/dashboard", label: "Overview" },
+  { href: "/dashboard/live-jobs", label: "Explore" },
+  { href: "/dashboard/tracker", label: "Applications" },
+  { href: "/dashboard/ats-studio", label: "Resume studio" },
+  { href: "/dashboard/mail-agents", label: "Email tracking" },
+  { href: "/dashboard/alerts", label: "Job alerts" },
+  { href: "/dashboard/profile", label: "My profile" },
+] as const;
+
+export function isNavActive(pathname: string, href: string) {
+  return href === "/dashboard" ? pathname === href : pathname.startsWith(href);
+}
+
+export function pageTitle(pathname: string) {
+  if (pathname.startsWith("/dashboard/organizations")) {
+    return "Organizations";
+  }
+  const match = NAV_ITEMS.find((item) => isNavActive(pathname, item.href));
+  return match?.label ?? "Grow Track";
+}

@@ -2,19 +2,13 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { MAIL_SAMPLES } from "@/lib/mail/samples";
+import { Button } from "@/components/ui/button";
 import type { MailRow } from "@/lib/dashboard-data";
 
-type Step = {
-  agent: string;
-  latency_ms: number;
-  confidence: number;
-  summary: string;
-};
-
+type Step = { agent: string; latency_ms: number; confidence: number; summary: string };
 type RunResult = {
   steps: Step[];
-  application?: { status: string; created: boolean };
+  application?: { status: string; created: boolean; changed?: boolean } | null;
   error?: string;
 };
 
@@ -22,10 +16,14 @@ export function MailConsole({
   events,
   endpoint,
   token,
+  gmailConfigured,
+  now,
 }: {
   events: MailRow[];
   endpoint: string;
   token: string;
+  gmailConfigured: boolean;
+  now: number;
 }) {
   const router = useRouter();
   const [subject, setSubject] = useState("");
@@ -33,173 +31,132 @@ export function MailConsole({
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<RunResult | null>(null);
-  const [drawer, setDrawer] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showSecret, setShowSecret] = useState(false);
 
-  async function run(sample?: (typeof MAIL_SAMPLES)[number]) {
-    const payload = sample
-      ? { subject: sample.subject, sender: sample.sender, text: sample.text }
-      : { subject, sender, text };
-    if (sample) {
-      setSubject(sample.subject);
-      setSender(sample.sender);
-      setText(sample.text);
-    }
+  async function processEmail() {
+    if (pending) return;
     setPending(true);
     setResult(null);
-    const response = await fetch("/api/agents/mail-reader", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const body = (await response.json()) as RunResult & { error?: string };
-    setPending(false);
-    if (!response.ok) {
-      setResult({ steps: [], error: body.error ?? "The agents stopped." });
-      return;
+    try {
+      const response = await fetch("/api/agents/mail-reader", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subject, sender, text }),
+      });
+      const payload = (await response.json()) as RunResult;
+      if (!response.ok) throw new Error(payload.error || "Could not read this email.");
+      setResult(payload);
+      router.refresh();
+    } catch (error) {
+      setResult({ steps: [], error: error instanceof Error ? error.message : "Could not read this email." });
+    } finally {
+      setPending(false);
     }
-    setResult(body);
-    router.refresh();
   }
 
+  const linked = new Set(events.map((event) => event.applicationId).filter((id): id is string => Boolean(id)));
+  const deadlines = events.filter((event) => event.deadline && new Date(event.deadline).getTime() >= now);
+  const review = events.filter((event) => !event.applicationId || event.confidence < 80);
+
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(18rem,0.9fr)]">
-      <section className="border border-rule bg-card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-display text-3xl tracking-tight">Ingestion</h2>
-          <button
-            type="button"
-            onClick={() => setDrawer(true)}
-            className="border border-rule px-3 py-1.5 text-sm text-ink"
-          >
-            Webhook setup
-          </button>
+    <div className="space-y-5">
+      <section className="rounded-[10px] border border-rule bg-card p-5">
+        <h2 className="text-lg font-semibold text-ink">Gmail</h2>
+        <p className="mt-2 text-sm leading-6 text-muted">
+          {gmailConfigured
+            ? "Google credentials are present, but this build does not sign in to Gmail. Nothing is being read from an inbox."
+            : "Gmail is not connected. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET before an account can be linked. Until then, paste a recruitment email below."}
+        </p>
+        <p className="mt-2 text-[13px] text-muted">Last successful synchronization: not available.</p>
+        <Button type="button" className="mt-4" variant="outline" disabled>
+          Connect Gmail
+        </Button>
+      </section>
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Recruitment updates" value={String(events.length)} />
+        <Stat label="Applications updated" value={String(linked.size)} />
+        <Stat label="Upcoming deadlines" value={String(deadlines.length)} />
+        <Stat label="Needs review" value={String(review.length)} />
+      </section>
+      <section className="rounded-[10px] border border-rule bg-card p-5">
+        <h2 className="text-lg font-semibold text-ink">Paste a recruitment email</h2>
+        <p className="mt-1 text-sm leading-6 text-muted">
+          A message updates an application only when it matches one company and one role with high confidence. Anything uncertain stays here for you to read. It does not change a status on its own.
+        </p>
+        <div className="mt-4 space-y-3">
+          <label className="block text-sm font-medium">Sender
+            <input value={sender} onChange={(event) => setSender(event.target.value)} placeholder="recruiting@company.com" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
+          </label>
+          <label className="block text-sm font-medium">Subject
+            <input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Application update" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
+          </label>
+          <label className="block text-sm font-medium">Email
+            <textarea value={text} onChange={(event) => setText(event.target.value)} placeholder="Paste the message here" rows={7} className="mt-1 w-full rounded-[9px] border border-rule bg-paper px-3 py-2 text-sm leading-6" />
+          </label>
+          <Button type="button" loading={pending} disabled={text.trim().length < 20} onClick={processEmail}>
+            Import email
+          </Button>
+          {result?.error ? <p role="alert" className="text-sm text-stale">{result.error}</p> : null}
+          {result && !result.error ? (
+            <p role="status" className="text-sm text-ink">
+              {result.application?.changed
+                ? `Application ${result.application.created ? "created" : "updated"}: ${result.application.status}.`
+                : "Email saved. No application status was changed."}
+            </p>
+          ) : null}
         </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {MAIL_SAMPLES.map((sample) => (
-            <button
-              key={sample.id}
-              type="button"
-              disabled={pending}
-              onClick={() => run(sample)}
-              className="border border-rule px-2 py-1 font-mono text-[0.68rem] text-ink hover:border-ink disabled:opacity-50"
-            >
-              {sample.label}
-            </button>
-          ))}
-        </div>
-        <label className="mt-4 block text-sm">
-          Subject
-          <input
-            value={subject}
-            onChange={(event) => setSubject(event.target.value)}
-            className="mt-1 w-full border border-rule px-2 py-2 text-sm"
-          />
-        </label>
-        <label className="mt-3 block text-sm">
-          Sender
-          <input
-            value={sender}
-            onChange={(event) => setSender(event.target.value)}
-            className="mt-1 w-full border border-rule px-2 py-2 text-sm"
-          />
-        </label>
-        <label className="mt-3 block text-sm">
-          Email
-          <textarea
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            rows={10}
-            className="mt-1 w-full border border-rule px-2 py-2 text-sm leading-6"
-          />
-        </label>
-        <button
-          type="button"
-          disabled={pending || text.trim().length < 20}
-          onClick={() => run()}
-          className="mt-4 bg-ink px-4 py-2 text-sm text-paper disabled:opacity-50"
-        >
-          {pending ? "Agents running…" : "Run the three agents"}
-        </button>
-        {result?.error ? <p className="mt-3 text-sm text-stale">{result.error}</p> : null}
-        {result?.application ? (
-          <p className="mt-3 font-mono text-xs text-fresh">
-            Pipeline {result.application.created ? "created" : "updated"} · {result.application.status}
-          </p>
+      </section>
+      <section className="rounded-[10px] border border-rule bg-card p-5">
+        <h2 className="text-lg font-semibold text-ink">Recruitment updates</h2>
+        {events.length === 0 ? (
+          <p className="mt-3 text-sm text-muted">No emails have been imported yet.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-rule">
+            {events.map((event) => {
+              const uncertain = !event.applicationId || event.confidence < 80;
+              return (
+                <li key={event.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <p className="text-sm font-medium text-ink">{event.company || "Unknown company"}{event.role ? ` · ${event.role}` : ""}</p>
+                    <p className="mt-1 text-sm text-muted">{event.action || event.subject}</p>
+                  </div>
+                  <div className="text-[13px] text-muted sm:text-right">
+                    <p>{uncertain ? "Needs review" : event.stage}</p>
+                    {event.deadline ? <p>Due {event.deadline.slice(0, 10)}</p> : null}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+      <section className="rounded-[10px] border border-rule bg-card p-5">
+        <h2 className="text-lg font-semibold text-ink">Advanced setup</h2>
+        <p className="mt-1 text-sm text-muted">For someone who already forwards mail with a script. Leave this closed if you only paste emails.</p>
+        <Button type="button" variant="outline" size="sm" className="mt-3" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((value) => !value)}>
+          {showAdvanced ? "Hide setup" : "Show setup"}
+        </Button>
+        {showAdvanced ? (
+          <div className="mt-4 space-y-3 text-sm">
+            <p>Send recruitment messages to this address with the header x-grow-track-token.</p>
+            <p className="break-all rounded-[9px] bg-paper px-3 py-2 font-mono text-xs">{endpoint}</p>
+            <Button type="button" variant="outline" size="sm" aria-expanded={showSecret} onClick={() => setShowSecret((value) => !value)}>
+              {showSecret ? "Hide token" : "Reveal token"}
+            </Button>
+            {showSecret ? <p className="break-all rounded-[9px] bg-paper px-3 py-2 font-mono text-xs">{token}</p> : null}
+          </div>
         ) : null}
       </section>
-      <section className="border border-rule bg-card p-5">
-        <h2 className="font-display text-3xl tracking-tight">Agent pipeline</h2>
-        <ol className="mt-4 divide-y divide-rule border border-rule">
-          {["Extractor", "Classifier", "Pipeline Sync"].map((name, index) => {
-            const step = result?.steps[index];
-            return (
-              <li key={name} className="px-3 py-3">
-                <div className="flex items-baseline justify-between gap-3">
-                  <p className="text-sm text-ink">
-                    {index + 1}. {name}
-                  </p>
-                  <p className="font-mono text-[0.68rem] text-muted">
-                    {step ? `${step.latency_ms}ms · ${step.confidence}` : "waiting"}
-                  </p>
-                </div>
-                <p className="mt-1 text-xs text-muted">{step?.summary ?? "Idle"}</p>
-              </li>
-            );
-          })}
-        </ol>
-        <h3 className="mt-8 font-display text-2xl tracking-tight">Intelligence feed</h3>
-        <ul className="mt-3 divide-y divide-rule border border-rule">
-          {events.length === 0 ? (
-            <li className="px-3 py-3 text-sm text-muted">Parsed mail will list here.</li>
-          ) : (
-            events.map((event) => (
-              <li key={event.id} className="px-3 py-3">
-                <p className="text-sm text-ink">
-                  {event.company}
-                  {event.role ? ` · ${event.role}` : ""}
-                </p>
-                <p className="mt-1 font-mono text-[0.68rem] text-muted">
-                  {event.stage} · {event.confidence}
-                  {event.deadline ? ` · due ${event.deadline.slice(0, 16).replace("T", " ")}` : ""}
-                </p>
-                <p className="mt-1 text-xs text-muted">{event.action || event.subject}</p>
-              </li>
-            ))
-          )}
-        </ul>
-      </section>
-      {drawer ? (
-        <div className="fixed inset-0 z-30 flex justify-end">
-          <button type="button" aria-label="Close webhook setup" className="absolute inset-0 bg-ink/25" onClick={() => setDrawer(false)} />
-          <aside className="relative h-full w-full max-w-lg overflow-auto border-l border-rule bg-card p-6">
-            <h2 className="font-display text-3xl tracking-tight">Gmail forwarding</h2>
-            <p className="mt-3 text-sm leading-6 text-muted">
-              Zero-cost path: a Google Apps Script time trigger posts new mail to your personal webhook.
-              The token is a capability for your account. Keep it in the script, not in a shared doc.
-            </p>
-            <p className="mt-4 font-mono text-[0.65rem] uppercase tracking-[0.14em] text-muted">Endpoint</p>
-            <p className="mt-1 break-all font-mono text-xs text-ink">{endpoint}</p>
-            <p className="mt-4 font-mono text-[0.65rem] uppercase tracking-[0.14em] text-muted">Header x-grow-track-token</p>
-            <p className="mt-1 break-all font-mono text-xs text-ink">{token}</p>
-            <pre className="mt-4 overflow-auto border border-rule bg-paper p-3 font-mono text-[0.68rem] leading-5 text-ink">{`function postToGrowTrack() {
-  const threads = GmailApp.search("newer_than:1d", 0, 5);
-  threads.forEach((thread) => {
-    const message = thread.getMessages().pop();
-    UrlFetchApp.fetch("${endpoint}", {
-      method: "post",
-      contentType: "application/json",
-      headers: { "x-grow-track-token": "${token}" },
-      payload: JSON.stringify({
-        sender: message.getFrom(),
-        subject: message.getSubject(),
-        text: message.getPlainBody().slice(0, 8000)
-      })
-    });
-  });
-}`}</pre>
-          </aside>
-        </div>
-      ) : null}
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-[10px] border border-rule bg-card px-4 py-3">
+      <p className="text-[13px] text-muted">{label}</p>
+      <p className="mt-1 text-xl font-semibold text-ink">{value}</p>
     </div>
   );
 }
