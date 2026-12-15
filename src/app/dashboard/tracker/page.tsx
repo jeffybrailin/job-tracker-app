@@ -20,7 +20,7 @@ async function Tracker() {
   const [{ data, error }, { data: events, error: eventError }] = await Promise.all([
     supabase
       .from("applications")
-      .select("id, status, notes, last_updated, manual_company, manual_title, manual_url, jobs ( title, company, city, apply_url )")
+      .select("id, status, notes, last_updated, manual_company, manual_title, manual_url, jobs ( title, company, city, apply_url, required_documents )")
       .eq("user_id", user.id)
       .is("removed_at", null)
       .order("last_updated", { ascending: false }),
@@ -66,6 +66,7 @@ async function Tracker() {
       title: job?.title || row.manual_title || "Role",
       city: job?.city || "",
       applyUrl: job?.apply_url || row.manual_url || null,
+      documents: Array.isArray(job?.required_documents) ? job.required_documents.filter((item): item is string => typeof item === "string") : [],
       notes: row.notes ?? "",
       updated: row.last_updated,
       needsReview: needsSubmissionReview(row.status, timeline),
@@ -87,8 +88,8 @@ async function Tracker() {
 
 function firstJob(
   value:
-    | { title: string; company: string; city: string; apply_url: string | null }
-    | { title: string; company: string; city: string; apply_url: string | null }[]
+    | { title: string; company: string; city: string; apply_url: string | null; required_documents?: string[] | null }
+    | { title: string; company: string; city: string; apply_url: string | null; required_documents?: string[] | null }[]
     | null,
 ) {
   if (!value) {

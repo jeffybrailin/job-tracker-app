@@ -15,6 +15,7 @@ export const EXPERIENCE_BANDS = [
   "1-3 yrs",
   "3-5 yrs",
   "5+ yrs",
+  "Not stated",
 ] as const;
 
 export const INDIA_CITIES = [
@@ -44,6 +45,7 @@ const SOURCE_PORTALS = new Set([
   "Greenhouse ATS",
   "Lever ATS",
   "Ashby ATS",
+  "SmartRecruiters",
 ]);
 
 export function mapJob(row: Record<string, unknown>): Job {
@@ -66,7 +68,61 @@ export function mapJob(row: Record<string, unknown>): Job {
     company_type: String(row.company_type ?? "Startup"),
     source_portal: String(row.source_portal ?? "Direct Career Portal"),
     freshness_status: parseFreshness(row.freshness_status),
+    opportunity_type: String(row.opportunity_type ?? "job"),
+    country: textOrNull(row.country),
+    work_arrangement: textOrNull(row.work_arrangement),
+    remote_eligibility: textOrNull(row.remote_eligibility),
+    eligibility_for_india: textOrNull(row.eligibility_for_india),
+    education_level: textOrNull(row.education_level),
+    published_at: textOrNull(row.published_at),
+    discovered_at: textOrNull(row.discovered_at),
+    last_verified_at: textOrNull(row.last_verified_at),
+    application_deadline: textOrNull(row.application_deadline),
+    duration_text: textOrNull(row.duration_text),
+    funding_details: textOrNull(row.funding_details),
+    compensation_type: textOrNull(row.compensation_type),
+    stipend_min: numberOrNull(row.stipend_min),
+    stipend_max: numberOrNull(row.stipend_max),
+    compensation_currency: textOrNull(row.compensation_currency),
+    listing_status: String(row.listing_status ?? "unverified"),
+    verification_status: String(row.verification_status ?? "unverified"),
+    research_fields: stringList(row.research_fields),
+    required_skills: stringList(row.required_skills),
+    required_documents: stringList(row.required_documents),
+    official_source_url: textOrNull(row.official_source_url),
+    deadline_timezone: textOrNull(row.deadline_timezone),
+    travel_support: textOrNull(row.travel_support),
+    accommodation_support: textOrNull(row.accommodation_support),
+    visa_support: textOrNull(row.visa_support),
+    compensation_period: textOrNull(row.compensation_period),
+    eligible_countries: stringList(row.eligible_countries),
+    deadline_state: deadlineState(row.field_provenance),
+    deadline_conflict: provenanceText(row.field_provenance, "deadline_conflict"),
+    organization_type: textOrNull(row.organization_type),
+    program_start_date: textOrNull(row.program_start_date),
   };
+}
+
+function deadlineState(value: unknown) {
+  return provenanceText(value, "deadline_state");
+}
+
+function provenanceText(value: unknown, key: string) {
+  if (!value || typeof value !== "object") return null;
+  const text = (value as Record<string, unknown>)[key];
+  return typeof text === "string" && text.trim() ? text : null;
+}
+
+function textOrNull(value: unknown) {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function numberOrNull(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function stringList(value: unknown) {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
 function plainSnippet(value: string) {
@@ -78,6 +134,18 @@ function plainSnippet(value: string) {
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&nbsp;/gi, " ");
   return decoded.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 700);
+}
+
+export function timingLabel(job: Pick<Job, "published_at" | "posted_at" | "discovered_at" | "created_at">, now: number) {
+  if (job.published_at) {
+    return `Published ${postedLabel(job.published_at, now).replace(/^Posted /, "")}`;
+  }
+  const posted = Date.parse(job.posted_at);
+  const discovered = Date.parse(job.discovered_at || job.created_at);
+  if (!Number.isNaN(posted) && !Number.isNaN(discovered) && Math.abs(posted - discovered) < 5 * 60 * 1000) {
+    return `First stored ${postedLabel(job.discovered_at || job.created_at, now).replace(/^Posted /, "")}`;
+  }
+  return `Source date ${postedLabel(job.posted_at, now).replace(/^Posted /, "")}`;
 }
 
 export function postedLabel(iso: string, now: number) {
@@ -100,7 +168,7 @@ export function platformLabel(portal: string) {
   if (portal === "Naukri Feed") {
     return "Naukri";
   }
-  if (portal === "Greenhouse ATS" || portal === "Lever ATS" || portal === "Ashby ATS") {
+  if (portal === "Greenhouse ATS" || portal === "Lever ATS" || portal === "Ashby ATS" || portal === "SmartRecruiters") {
     return portal.replace(" ATS", "");
   }
   return "Direct";
@@ -123,7 +191,8 @@ export function matchesPlatform(job: Job, platform: string) {
     return (
       job.source_portal === "Greenhouse ATS" ||
       job.source_portal === "Lever ATS" ||
-      job.source_portal === "Ashby ATS"
+      job.source_portal === "Ashby ATS" ||
+      job.source_portal === "SmartRecruiters"
     );
   }
   return true;

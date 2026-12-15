@@ -18,10 +18,12 @@ export function TrackButtons({
   jobId,
   status,
   applyUrl,
+  actionLabel = "Apply",
 }: {
   jobId: string;
   status: ApplicationStatus | null;
   applyUrl: string;
+  actionLabel?: string;
 }) {
   const [saved, saveAction, savePending] = useActionState(saveJob, initial);
   const [started, startAction, startPending] = useActionState(startApplication, initial);
@@ -51,7 +53,7 @@ export function TrackButtons({
         >
           <input type="hidden" name="job_id" value={jobId} />
           <Button type="submit" size="sm" loading={startPending} disabled={!safeUrl || (pending && !startPending)}>
-            Apply
+            {actionLabel}
           </Button>
         </form>
         {status ? <StatusBadge status={status} /> : null}

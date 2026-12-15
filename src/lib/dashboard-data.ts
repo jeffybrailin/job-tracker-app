@@ -3,7 +3,9 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { needsHistoryReview, needsSubmissionReview } from "@/lib/application-status";
 import { EXPERIENCE_BANDS, mapJob } from "@/lib/jobs";
+import { categoryTypes, defaultCityForCategory, FUNDING_TYPES, RESEARCH_FIELD_TAGS, type ExploreCategory } from "@/lib/opportunity";
 import { emptyLinks, parseLinks } from "@/lib/profile";
+import { parseStudentProfile } from "@/lib/opportunity";
 import {
   emptyGitHubData,
   emptyResume,
@@ -14,7 +16,7 @@ import {
 import type { ApplicationStatus, Job, Profile } from "@/lib/types/database";
 
 const JOB_COLUMNS =
-  "id, external_id, company, title, location, apply_url, source_ats, description_snippet, posted_at, is_stale, created_at, role_category, experience_band, city, company_type, source_portal, freshness_status";
+  "id, external_id, company, title, location, apply_url, source_ats, description_snippet, posted_at, is_stale, created_at, role_category, experience_band, city, company_type, source_portal, freshness_status, opportunity_type, country, work_arrangement, remote_eligibility, eligibility_for_india, education_level, published_at, discovered_at, last_verified_at, application_deadline, duration_text, funding_details, compensation_type, stipend_min, stipend_max, compensation_currency, listing_status, verification_status, research_fields, required_skills, required_documents, official_source_url, deadline_timezone, travel_support, accommodation_support, visa_support, compensation_period, eligible_countries, field_provenance, organization_type, program_start_date";
 
 export async function requestTime() {
   await connection();
@@ -43,7 +45,7 @@ export async function loadProfile(userId: string): Promise<Profile | null> {
   const { data, error } = await supabase
     .from("profiles")
     .select(
-      "user_id, full_name, headline, links_json, parsed_resume_json, github_data_json, alert_preferences_json, created_at, updated_at",
+      "user_id, full_name, headline, links_json, parsed_resume_json, github_data_json, alert_preferences_json, student_profile_json, created_at, updated_at",
     )
     .eq("user_id", userId)
     .maybeSingle();
@@ -61,6 +63,7 @@ export async function loadProfile(userId: string): Promise<Profile | null> {
     parsed_resume_json: parseResume(data.parsed_resume_json),
     github_data_json: parseGitHubData(data.github_data_json),
     alert_preferences_json: parseAlertPreferences(data.alert_preferences_json),
+    student_profile_json: parseStudentProfile(data.student_profile_json),
     created_at: data.created_at,
     updated_at: data.updated_at,
   };
@@ -76,6 +79,7 @@ export function blankProfile(userId: string): Profile {
     parsed_resume_json: emptyResume(),
     github_data_json: emptyGitHubData(),
     alert_preferences_json: parseAlertPreferences(null),
+    student_profile_json: parseStudentProfile(null),
     created_at: now,
     updated_at: now,
   };
@@ -88,6 +92,17 @@ export type JobSearch = {
   freshness?: string;
   page?: number;
   pageSize?: number;
+  category?: string;
+  sort?: string;
+  excludeIds?: string[];
+  country?: string;
+  field?: string;
+  funding?: string;
+  eligibility?: string;
+  degree?: string;
+  duration?: string;
+  stipend?: string;
+  starts?: string;
 };
 
 function searchToken(value: string | undefined) {
@@ -100,22 +115,71 @@ export async function searchJobs(query: JobSearch = {}) {
   const page = Math.max(1, query.page ?? 1);
   const from = (page - 1) * pageSize;
   const q = searchToken(query.q);
-  const city = query.city || "india";
+  const category = query.category || "all";
+  const city = query.city || defaultCityForCategory(category);
   let request = supabase.from("jobs").select(JOB_COLUMNS, { count: "exact" }).neq("source_ats", "mail");
-  const text = q ? `or(title.ilike.%${q}%,company.ilike.%${q}%,location.ilike.%${q}%)` : "";
-  const india = city === "india" ? "or(location.ilike.%India%,city.ilike.%India%)" : "";
-  if (text && india) {
-    request = request.or(`and(${text},location.ilike.%India%),and(${text},city.ilike.%India%)`);
-  } else if (text) {
-    request = request.or(text.slice(3, -1));
-  } else if (india) {
-    request = request.or(india.slice(3, -1));
+  if (q) {
+    request = request.textSearch("search_document", q, { config: "simple", type: "websearch" });
   }
-  if (city !== "all" && city !== "india") {
+  const excludeIds = (query.excludeIds ?? []).filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 100);
+  if (excludeIds.length > 0) {
+    request = request.not("id", "in", `(${excludeIds.join(",")})`);
+  }
+  if (city === "india") {
+    request = request.or("country.eq.India,location.ilike.%India%,city.ilike.%India%");
+  } else if (city !== "all") {
     request = request.eq("city", city);
   }
   if (query.experience && (EXPERIENCE_BANDS as readonly string[]).includes(query.experience)) {
     request = request.eq("experience_band", query.experience);
+  }
+  if (query.country && /^[A-Za-z][A-Za-z .'-]{1,40}$/.test(query.country)) {
+    request = request.ilike("country", query.country);
+  }
+  if (query.field && (RESEARCH_FIELD_TAGS as readonly string[]).includes(query.field)) {
+    request = request.contains("research_fields", [query.field]);
+  }
+  if (query.funding && (FUNDING_TYPES as readonly string[]).includes(query.funding)) {
+    request = request.eq("compensation_type", query.funding);
+  }
+  if (query.eligibility === "not_stated") {
+    request = request.is("eligibility_for_india", null);
+  } else if (query.eligibility && ["stated_open", "stated_restricted", "unclear"].includes(query.eligibility)) {
+    request = request.eq("eligibility_for_india", query.eligibility);
+  }
+  if (query.degree && /^[A-Za-z][A-Za-z .'-]{1,40}$/.test(query.degree)) {
+    request = request.ilike("education_level", `%${query.degree}%`);
+  }
+  if (query.duration && /^[A-Za-z0-9 -]{2,20}$/.test(query.duration)) {
+    request = request.ilike("duration_text", `%${query.duration}%`);
+  }
+  if (query.stipend === "stated") {
+    request = request.not("stipend_min", "is", null);
+  }
+  if (query.starts && /^\d{4}$/.test(query.starts)) {
+    request = request.gte("program_start_date", `${query.starts}-01-01`).lte("program_start_date", `${query.starts}-12-31`);
+  }
+  const types = categoryTypes(category as ExploreCategory);
+  if (category === "summer") {
+    request = request.ilike("title", "%summer%");
+  } else if (category === "funded") {
+    request = request.eq("compensation_type", "fully_funded");
+  } else if (category === "partial") {
+    request = request.eq("compensation_type", "partially_funded");
+  } else if (category === "visiting") {
+    request = request.or("opportunity_type.eq.visiting_program,title.ilike.%visiting%");
+  } else if (category === "university") {
+    request = request
+      .eq("organization_type", "university")
+      .in("opportunity_type", ["research_internship", "research_assistantship", "visiting_program", "fellowship", "internship"]);
+  } else if (types) {
+    request = request.in("opportunity_type", types);
+  } else if (category === "international") {
+    request = request.not("country", "is", null).neq("country", "India");
+  } else if (category === "remote") {
+    request = request.eq("remote_eligibility", "india");
+  } else if (category === "startups") {
+    request = request.eq("company_type", "High-Growth Startup").eq("is_stale", false);
   }
   const now = await requestTime();
   if (query.freshness === "24h") {
@@ -124,6 +188,15 @@ export async function searchJobs(query: JobSearch = {}) {
     request = request.gte("posted_at", new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString()).eq("is_stale", false);
   } else if (query.freshness !== "any") {
     request = request.eq("is_stale", false);
+  }
+  if (query.sort === "discovered") {
+    request = request.order("discovered_at", { ascending: false, nullsFirst: false });
+  } else if (query.sort === "deadline") {
+    request = request.order("application_deadline", { ascending: true, nullsFirst: false });
+  } else if (query.sort === "verified") {
+    request = request.order("last_verified_at", { ascending: false, nullsFirst: false });
+  } else if (query.sort !== "relevance") {
+    request = request.order("published_at", { ascending: false, nullsFirst: false });
   }
   const { data, error, count } = await request.order("posted_at", { ascending: false }).range(from, from + pageSize - 1);
   if (error) {
@@ -142,6 +215,22 @@ export async function loadJobs(): Promise<Job[]> {
   return jobs;
 }
 
+export async function loadRelatedJobs(company: string, exceptId: string): Promise<Job[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("jobs")
+    .select(JOB_COLUMNS)
+    .eq("company", company)
+    .neq("id", exceptId)
+    .neq("source_ats", "mail")
+    .order("posted_at", { ascending: false })
+    .limit(4);
+  if (error) {
+    throw new Error(error.message);
+  }
+  return (data ?? []).map((row) => mapJob(row as Record<string, unknown>));
+}
+
 export async function loadJobById(id: string): Promise<Job | null> {
   const supabase = await createClient();
   const { data, error } = await supabase.from("jobs").select(JOB_COLUMNS).eq("id", id).maybeSingle();
@@ -149,6 +238,15 @@ export async function loadJobById(id: string): Promise<Job | null> {
     throw new Error(error.message);
   }
   return data ? mapJob(data as Record<string, unknown>) : null;
+}
+
+export async function loadDismissedIds(userId: string) {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("opportunity_dismissals").select("job_id").eq("user_id", userId);
+  if (error) {
+    throw new Error(error.message);
+  }
+  return (data ?? []).map((row) => row.job_id).filter((id): id is string => typeof id === "string");
 }
 
 export async function loadTrackedStatuses(userId: string) {

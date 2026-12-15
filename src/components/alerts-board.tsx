@@ -120,6 +120,12 @@ export function AlertsBoard({
           <CheckGroup name="roles" legend="Roles" options={ROLE_CATEGORIES} selected={editingRule?.roles ?? []} />
           <CheckGroup name="experience" legend="Experience" options={EXPERIENCE_BANDS} selected={editingRule?.experience ?? []} />
           <CheckGroup name="locations" legend="Cities" options={INDIA_CITIES} selected={editingRule?.locations ?? []} />
+          <CheckGroup
+            name="categories"
+            legend="Opportunity types"
+            options={["research_internship", "internship", "fellowship", "scholarship", "visiting_program"]}
+            selected={editingRule?.categories ?? []}
+          />
           <Switch checked={paused} onChange={setPaused} name="paused" label={paused ? "Rule paused" : "Rule active"} />
           <div className="flex flex-wrap items-center gap-3">
             <Button type="submit" loading={pending} tone={state.error ? "error" : "default"}>

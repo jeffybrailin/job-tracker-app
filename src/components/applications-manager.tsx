@@ -26,6 +26,7 @@ export type ManagedApplication = {
   title: string;
   city: string;
   applyUrl: string | null;
+  documents: string[];
   notes: string;
   updated: string;
   needsReview: boolean;
@@ -119,7 +120,7 @@ export function ApplicationsManager({ rows }: { rows: ManagedApplication[] }) {
         </div>
       ) : visible.length === 0 ? (
         <p className="mt-4 rounded-[10px] border border-rule bg-card px-4 py-8 text-sm text-muted">
-          {rows.length === 0 ? "Save a role from Find jobs and it will show up here." : "No applications match this search."}
+          {rows.length === 0 ? "Save a role from Explore and it will show up here." : "No applications match this search."}
         </p>
       ) : (
         <ul className="mt-4 divide-y divide-rule rounded-[10px] border border-rule bg-card">
@@ -185,6 +186,17 @@ function ApplicationRow({ row }: { row: ManagedApplication }) {
             {statusState.error ? <p className="text-[13px] text-stale" role="alert">{statusState.error}</p> : null}
             {statusState.saved ? <p className="text-[13px] text-ink" role="status">{statusState.message}</p> : null}
           </form>
+          <div>
+            <h3 className="text-sm font-semibold">Document checklist</h3>
+            <p className="mt-1 text-[13px] text-muted">Uploading a file in Grow Track does not submit it to the institution.</p>
+            {row.documents.length === 0 ? (
+              <p className="mt-1 text-[13px] text-muted">The stored listing does not say which documents are required. Treat every document as unknown until you read the official page.</p>
+            ) : (
+              <ul className="mt-2 space-y-1 text-[13px] text-muted">
+                {row.documents.map((item) => <li key={item}>{item} — required on the source. Not marked submitted.</li>)}
+              </ul>
+            )}
+          </div>
           <form action={noteAction}>
             <input type="hidden" name="application_id" value={row.id} />
             <label className="block text-sm">Notes

@@ -60,7 +60,7 @@ async function Overview() {
             <header className="flex items-baseline justify-between border-b border-rule px-4 py-3">
               <h2 className="text-lg font-semibold text-ink">Recent jobs</h2>
               <Link href="/dashboard/live-jobs" className="text-sm text-primary underline decoration-primary/30 underline-offset-4">
-                Find jobs
+                Explore
               </Link>
             </header>
             <ul className="divide-y divide-rule">

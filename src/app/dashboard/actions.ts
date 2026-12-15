@@ -1,5 +1,6 @@
 "use server";
 
+import { lookup } from "node:dns/promises";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
@@ -13,8 +14,10 @@ import {
   type StatusSource,
 } from "@/lib/application-status";
 import { alertReason, jobMatchesPreferences, mapJob } from "@/lib/jobs";
+import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExcerpt, isPrivateAddress } from "@/lib/opportunity";
 import { isValidProfileUrl, readLink } from "@/lib/profile";
 import {
+  alertPayload,
   deleteAlertRule,
   parseAlertPreferences,
   parseResume,
@@ -48,6 +51,14 @@ const LINK_LABELS: Record<keyof ProfileLinks, string> = {
   leetcode: "LeetCode",
   portfolio: "Portfolio",
 };
+
+function commaList(value: FormDataEntryValue | null) {
+  return String(value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 12);
+}
 
 function bounded(value: string, limit: number, label: string) {
   if (value.length > limit) {
@@ -98,12 +109,30 @@ export async function saveProfile(
     }
   }
 
+  const student = parseStudentProfile({
+    college: String(formData.get("college") ?? ""),
+    country: String(formData.get("country") ?? ""),
+    nationality: String(formData.get("nationality") ?? ""),
+    degree: String(formData.get("degree") ?? ""),
+    department: String(formData.get("department") ?? ""),
+    academicYear: String(formData.get("academic_year") ?? ""),
+    graduationYear: String(formData.get("graduation_year") ?? ""),
+    researchInterests: commaList(formData.get("research_interests")),
+    skills: commaList(formData.get("skills")),
+    preferredRoles: commaList(formData.get("preferred_roles")),
+    preferredCountries: commaList(formData.get("preferred_countries")),
+    workArrangements: commaList(formData.get("work_arrangements")),
+    internshipAvailability: String(formData.get("internship_availability") ?? ""),
+    fundingPreference: String(formData.get("funding_preference") ?? ""),
+  });
+
   const { error: saveError } = await supabase.from("profiles").upsert(
     {
       user_id: user.id,
       full_name: fullName,
       headline: headline,
       links_json: links,
+      student_profile_json: student,
     },
     { onConflict: "user_id" },
   );
@@ -115,6 +144,114 @@ export async function saveProfile(
   revalidatePath("/dashboard");
   revalidatePath("/dashboard/profile");
   return { saved: true };
+}
+
+export async function importOpportunity(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const sourceUrl = String(formData.get("source_url") ?? "").trim();
+  const pasted = String(formData.get("pasted_text") ?? "").trim().slice(0, 8000);
+  if (!sourceUrl && pasted.length < 20) {
+    return { error: "Paste an https link or at least a short announcement." };
+  }
+  let excerpt = pasted;
+  if (sourceUrl) {
+    const fetched = await fetchPublicExcerpt(sourceUrl);
+    if ("error" in fetched && fetched.error) {
+      if (!pasted) return { error: fetched.error };
+    } else if ("excerpt" in fetched && fetched.excerpt) {
+      excerpt = pasted ? `${pasted}\n${fetched.excerpt}` : fetched.excerpt;
+    }
+  }
+  const extracted = extractAnnouncement({ url: sourceUrl || null, text: excerpt });
+  const { error } = await supabase.from("opportunity_imports").insert({
+    user_id: user.id,
+    source_url: sourceUrl || null,
+    pasted_text: pasted || null,
+    title: extracted.title,
+    organization_name: extracted.organization,
+    review_status: "needs_review",
+    extracted,
+  });
+  if (error) {
+    return { error: "The announcement could not be saved for review." };
+  }
+  revalidatePath("/dashboard/live-jobs");
+  return { saved: true, message: "Saved for review. This did not publish a public listing, and the details stay unverified." };
+}
+
+export async function dismissOpportunity(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const jobId = String(formData.get("job_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(jobId)) {
+    return { error: "Choose an opportunity to dismiss." };
+  }
+  const { error } = await supabase.from("opportunity_dismissals").upsert(
+    { user_id: user.id, job_id: jobId },
+    { onConflict: "user_id,job_id" },
+  );
+  if (error) {
+    return { error: "That opportunity could not be dismissed." };
+  }
+  revalidatePath("/dashboard/live-jobs");
+  return { saved: true };
+}
+
+async function fetchPublicExcerpt(value: string): Promise<{ excerpt: string } | { error: string }> {
+  const problem = publicHttpsProblem(value);
+  if (problem) return { error: problem };
+  const url = new URL(value);
+  try {
+    const addresses = await lookup(url.hostname, { all: true });
+    if (addresses.length === 0 || addresses.some((item) => isPrivateAddress(item.address))) {
+      return { error: "That address is not a public website." };
+    }
+  } catch {
+    return { error: "That website could not be resolved." };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    let current = url;
+    for (let hop = 0; hop < 3; hop += 1) {
+      const response = await fetch(current, {
+        redirect: "manual",
+        signal: controller.signal,
+        headers: { "User-Agent": "GrowTrack/1.0" },
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location) return { error: "The link redirected without a destination." };
+        const next = new URL(location, current);
+        const nextProblem = publicHttpsProblem(next.toString());
+        if (nextProblem) return { error: nextProblem };
+        const nextAddresses = await lookup(next.hostname, { all: true });
+        if (nextAddresses.some((item) => isPrivateAddress(item.address))) {
+          return { error: "That address is not a public website." };
+        }
+        current = next;
+        continue;
+      }
+      if (!response.ok) {
+        return { error: `The page returned ${response.status}. Paste the announcement text instead.` };
+      }
+      const declared = Number(response.headers.get("content-length") || 0);
+      if (declared > 200_000) return { error: "That page is too large to import." };
+      const body = await response.text();
+      if (body.length > 200_000) return { error: "That page is too large to import." };
+      return { excerpt: plainExcerpt(body, 4000) };
+    }
+    return { error: "The link redirected too many times." };
+  } catch {
+    return { error: "The page could not be fetched. Paste the announcement text instead." };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function saveJob(
@@ -392,6 +529,7 @@ export async function saveAlertPreferences(
       roles: formData.getAll("roles").map(String),
       experience: formData.getAll("experience").map(String),
       locations: formData.getAll("locations").map(String),
+      categories: formData.getAll("categories").map(String).slice(0, 8),
       paused: formData.get("paused") === "on",
     });
   }
@@ -410,7 +548,7 @@ export async function saveAlertPreferences(
     const { data, error: jobsError } = await supabase
       .from("jobs")
       .select(
-        "id, external_id, company, title, location, apply_url, source_ats, description_snippet, posted_at, is_stale, created_at, role_category, experience_band, city, company_type, source_portal, freshness_status",
+        "id, external_id, company, title, location, apply_url, source_ats, description_snippet, posted_at, is_stale, created_at, role_category, experience_band, city, company_type, source_portal, freshness_status, opportunity_type",
       )
       .eq("is_stale", false)
       .neq("source_ats", "mail")
@@ -432,12 +570,10 @@ export async function saveAlertPreferences(
 
   if (matches.length > 0) {
     const { error: alertError } = await supabase.from("job_alerts").upsert(
-      matches.map((job) => ({
-        user_id: user.id,
-        job_id: job.id,
-        matched_reason: alertReason(job, preferences),
-        is_read: false,
-      })),
+      alertPayload(
+        user.id,
+        matches.map((job) => ({ id: job.id, reason: alertReason(job, preferences) })),
+      ),
       { onConflict: "user_id,job_id", ignoreDuplicates: true },
     );
     if (alertError) {

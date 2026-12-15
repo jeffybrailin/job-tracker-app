@@ -181,6 +181,7 @@ export function parseAlertPreferences(value: unknown): AlertPreferences {
               roles: legacy.roles,
               experience: legacy.experience,
               locations: legacy.locations,
+              categories: [],
               paused: !legacy.enabled,
             },
           ]
@@ -239,6 +240,7 @@ export function jobMatchesPreferences(job: Job, preferences: AlertPreferences, n
               roles: preferences.roles,
               experience: preferences.experience,
               locations: preferences.locations,
+              categories: [],
               paused: false,
             },
           ]
@@ -248,16 +250,29 @@ export function jobMatchesPreferences(job: Job, preferences: AlertPreferences, n
 
 function ruleMatches(
   job: Job,
-  rule: { roles: string[]; experience: string[]; locations: string[] },
+  rule: { roles: string[]; experience: string[]; locations: string[]; categories?: string[] },
 ) {
-  const hasRule = rule.roles.length > 0 || rule.experience.length > 0 || rule.locations.length > 0;
+  const categories = rule.categories ?? [];
+  const hasRule = rule.roles.length > 0 || rule.experience.length > 0 || rule.locations.length > 0 || categories.length > 0;
   if (!hasRule) {
     return false;
   }
   const roleOk = rule.roles.length === 0 || rule.roles.includes(job.role_category);
   const experienceOk = rule.experience.length === 0 || rule.experience.includes(job.experience_band);
   const locationOk = rule.locations.length === 0 || rule.locations.includes(job.city);
-  return roleOk && experienceOk && locationOk;
+  const categoryOk = categories.length === 0 || categories.includes(job.opportunity_type);
+  return roleOk && experienceOk && locationOk && categoryOk;
+}
+
+export function alertPayload(userId: string, jobs: { id: string; reason: string }[]) {
+  const seen = new Set<string>();
+  const rows = [];
+  for (const job of jobs) {
+    if (seen.has(job.id)) continue;
+    seen.add(job.id);
+    rows.push({ user_id: userId, job_id: job.id, matched_reason: job.reason, is_read: false });
+  }
+  return rows;
 }
 
 export function alertReason(job: Job, preferences: AlertPreferences) {
@@ -283,6 +298,7 @@ function parseAlertRule(value: unknown): AlertRule | null {
     roles: stringList(source.roles),
     experience: stringList(source.experience),
     locations: stringList(source.locations),
+    categories: stringList(source.categories),
     paused: source.paused === true,
   };
 }

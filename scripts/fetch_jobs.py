@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Fetch public India tech openings and upsert them into public.jobs.
+"""Upsert permitted public Greenhouse, Lever, Ashby, and SmartRecruiters boards.
 
-Uses only the Python standard library. Reads SUPABASE_URL or
-NEXT_PUBLIC_SUPABASE_URL, plus SUPABASE_SERVICE_ROLE_KEY, from the
-environment or from .env.local. GitHub Actions calls this every six hours.
+Uses the Python standard library. Reads enabled rows from public.sources.
+If that table cannot be read, it uses boards that previously returned HTTP 200.
+A failed board does not disable the source, delete listings, or mark them closed.
+A listing missing from a complete board read is marked removed and left in place.
+GitHub Actions cron times are not guaranteed.
 """
 
 from __future__ import annotations
@@ -11,58 +13,33 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-USER_AGENT = "job-tracker/0.2 (+https://localhost)"
-TIMEOUT = 20
+from ingest.normalize import classify_location, infer_experience, infer_role, infer_type, plain_text
+from ingest.programs import extract_program, program_by_key
+from ingest.providers import ADAPTERS, TIMEOUT, announcement_rows, list_url
+from ingest.registry import (
+    NotModified,
+    dedupe_rows,
+    fallback_sources,
+    http_get,
+    missing_listing_ids,
+    next_health,
+    overlap_active,
+    parse_source_rows,
+    rest_json,
+    slug_ok,
+    source_group,
+)
 
-GREENHOUSE = [
-    ("razorpay", "Razorpay", "High-Growth Startup"),
-    ("postman", "Postman", "Product Company"),
-    ("browserstack", "BrowserStack", "Product Company"),
-    ("freshworks", "Freshworks", "Product Company"),
-    ("stripe", "Stripe", "Top MNC"),
-    ("figma", "Figma", "Product Company"),
-    ("atlassian", "Atlassian", "Top MNC"),
-]
-
-LEVER = [
-    ("spotify", "Spotify", "Top MNC"),
-    ("netflix", "Netflix", "Top MNC"),
-    ("palantir", "Palantir", "Product Company"),
-]
-
-ASHBY = [
-    ("notion", "Notion", "Product Company"),
-    ("ramp", "Ramp", "High-Growth Startup"),
-    ("linear", "Linear", "High-Growth Startup"),
-    ("vercel", "Vercel", "High-Growth Startup"),
-]
-
-CITY_RULES = [
-    (r"coimbatore|kovai", "Coimbatore"),
-    (r"bengaluru|bangalore", "Bengaluru"),
-    (r"chennai|madras", "Chennai"),
-    (r"hyderabad", "Hyderabad"),
-    (r"\bpune\b", "Pune"),
-    (r"mumbai|bombay", "Mumbai"),
-    (r"delhi|gurgaon|gurugram|noida|ncr", "Delhi NCR"),
-    (r"remote|anywhere|india", "Remote India"),
-]
-
-ROLE_RULES = [
-    (r"design|product designer|ux|ui\b", "Product / Design"),
-    (r"machine learning|data scien|\bml\b|ai\b|analytics", "Data / AI / ML"),
-    (r"devops|sre|site reliability|platform infra|infrastructure", "DevOps / SRE"),
-    (r"frontend|front-end|full stack|full-stack|react|android|ios", "Frontend / Full-Stack"),
-    (r"backend|back-end|cloud|api\b|distributed", "Backend / Cloud"),
-]
+USER_AGENT = "GrowTrack/1.0 (+local ingest)"
 
 
 def load_dotenv(path: Path) -> None:
@@ -76,278 +53,542 @@ def load_dotenv(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-def fetch(url: str) -> str:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        return response.read().decode("utf-8", "replace")
+def credentials() -> tuple[str, str]:
+    url = os.environ.get("SUPABASE_URL") or os.environ.get("NEXT_PUBLIC_SUPABASE_URL")
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+    if not url or not key:
+        raise RuntimeError("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
+    return url, key
 
 
-def parse_time(value: str | None) -> datetime | None:
-    if not value:
+def load_sources(url: str, key: str) -> tuple[list[dict], bool]:
+    path = (
+        "/rest/v1/sources?select=id,name,provider,external_key,source_type,source_url,categories,organization_id,"
+        "enabled,terms_review_status,consecutive_failures,discovered_count,rate_limit_per_minute,"
+        "organizations(name,organization_type)&enabled=eq.true&terms_review_status=eq.permitted"
+    )
+    try:
+        _status, payload = rest_json(url, key, "GET", path)
+    except (urllib.error.URLError, TimeoutError, RuntimeError, json.JSONDecodeError) as error:
+        print(f"source registry unread ({error.__class__.__name__}); using built-in permitted boards")
+        return fallback_sources(), False
+    if not isinstance(payload, list):
+        print("source registry unread; using built-in permitted boards")
+        return fallback_sources(), False
+    sources = parse_source_rows(payload)
+    if not sources:
+        print("no enabled permitted board sources; using built-in permitted boards")
+        return fallback_sources(), False
+    return sources, True
+
+
+def running_overlap(url: str, key: str, source_id: str, now: datetime) -> bool:
+    cutoff = (now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path = (
+        "/rest/v1/source_runs?select=id,started_at"
+        f"&source_id=eq.{source_id}&status=eq.running&started_at=gte.{urllib.parse.quote(cutoff)}&limit=1"
+    )
+    _status, payload = rest_json(url, key, "GET", path)
+    if not isinstance(payload, list) or not payload:
+        return False
+    started = payload[0].get("started_at")
+    parsed = datetime.fromisoformat(started.replace("Z", "+00:00")) if isinstance(started, str) else None
+    return overlap_active(parsed, now)
+
+
+def last_etag(url: str, key: str, source_id: str) -> str | None:
+    path = (
+        "/rest/v1/source_runs?select=checkpoint&source_id=eq."
+        f"{source_id}&status=eq.succeeded&order=started_at.desc&limit=1"
+    )
+    _status, payload = rest_json(url, key, "GET", path)
+    if not isinstance(payload, list) or not payload:
         return None
-    text = value.strip().replace("Z", "+00:00")
-    for candidate in (text, text[:19]):
-        try:
-            parsed = datetime.fromisoformat(candidate)
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            return parsed.astimezone(timezone.utc)
-        except ValueError:
-            continue
+    checkpoint = payload[0].get("checkpoint") or {}
+    etag = checkpoint.get("etag") if isinstance(checkpoint, dict) else None
+    return etag if isinstance(etag, str) and etag else None
+
+
+def insert_run(url: str, key: str, source_id: str, status: str, checkpoint: dict | None = None) -> str | None:
+    _status, payload = rest_json(
+        url,
+        key,
+        "POST",
+        "/rest/v1/source_runs",
+        {"source_id": source_id, "status": status, "checkpoint": checkpoint or {}},
+    )
+    if isinstance(payload, list) and payload:
+        return payload[0].get("id")
     return None
 
 
-def normalize_city(location: str) -> str | None:
-    haystack = location.lower()
-    if not re.search(r"india|bengaluru|bangalore|chennai|hyderabad|pune|mumbai|delhi|gurgaon|gurugram|noida|coimbatore|remote", haystack):
-        return None
-    for pattern, city in CITY_RULES:
-        if re.search(pattern, haystack):
-            return city
-    return "Remote India"
+def finish_run(url: str, key: str, run_id: str, status: str, now: datetime, count: int | None, error: str | None, checkpoint: dict) -> None:
+    rest_json(
+        url,
+        key,
+        "PATCH",
+        f"/rest/v1/source_runs?id=eq.{run_id}",
+        {
+            "status": status,
+            "finished_at": now.isoformat(),
+            "discovered_count": count,
+            "error": (error or "")[:500] or None,
+            "checkpoint": checkpoint,
+        },
+    )
 
 
-def infer_role(title: str, description: str) -> str:
-    haystack = f"{title} {description}".lower()
-    for pattern, role in ROLE_RULES:
-        if re.search(pattern, haystack):
-            return role
-    return "Software Engineering"
-
-
-def infer_experience(title: str, description: str) -> str:
-    haystack = f"{title} {description}".lower()
-    if re.search(r"fresher|new grad|graduate|intern|0-1|0–1|entry", haystack):
-        return "Fresher / 0-1 yr"
-    if re.search(r"staff|principal|lead|5\+|8\+|senior staff", haystack):
-        return "5+ yrs"
-    if re.search(r"senior|3-5|3–5|5 years|mid-senior", haystack):
-        return "3-5 yrs"
-    if re.search(r"junior|1-3|1–3|sde i|sde-1", haystack):
-        return "1-3 yrs"
-    return "1-3 yrs"
-
-
-def freshness(posted: datetime, now: datetime) -> tuple[str, bool]:
-    age = now - posted
-    if age <= timedelta(hours=24):
-        return "New (<24h)", False
-    if age <= timedelta(days=7):
-        return "Fresh (<7d)", False
-    if age <= timedelta(days=30):
-        return "Aging (7-30d)", False
-    return "Stale (>30d)", True
-
-
-def job_row(
-    *,
-    external_id: str,
-    company: str,
-    title: str,
-    location: str,
-    apply_url: str,
-    source_ats: str,
-    source_portal: str,
-    company_type: str,
-    description: str,
-    posted: datetime,
-    now: datetime,
-) -> dict:
-    city = normalize_city(location) or "Remote India"
-    status, stale = freshness(posted, now)
-    snippet = re.sub(r"\s+", " ", description).strip()[:280]
-    return {
-        "external_id": external_id,
-        "company": company,
-        "title": title.strip() or "Software Engineer",
-        "location": location.strip() or city,
-        "apply_url": apply_url,
-        "source_ats": source_ats,
-        "description_snippet": snippet,
-        "posted_at": posted.isoformat(),
-        "is_stale": stale,
-        "role_category": infer_role(title, description),
-        "experience_band": infer_experience(title, description),
-        "city": city,
-        "company_type": company_type,
-        "source_portal": source_portal,
-        "freshness_status": status,
+def mark_source(url: str, key: str, source: dict, now: datetime, ok: bool, count: int | None) -> None:
+    failures, health = next_health(int(source.get("consecutive_failures") or 0), ok)
+    payload: dict = {
+        "consecutive_failures": failures,
+        "health": health,
+        "last_attempted_at": now.isoformat(),
     }
+    if ok:
+        payload["last_successful_at"] = now.isoformat()
+        if count is not None:
+            payload["discovered_count"] = count
+    rest_json(url, key, "PATCH", f"/rest/v1/sources?id=eq.{source['id']}", payload)
 
 
-def greenhouse_jobs(token: str, company: str, company_type: str, now: datetime) -> list[dict]:
-    payload = json.loads(fetch(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true"))
-    rows = []
-    for item in payload.get("jobs", []):
-        location = (item.get("location") or {}).get("name") or ""
-        if normalize_city(location) is None and "india" not in location.lower():
-            continue
-        posted = parse_time(item.get("updated_at") or item.get("first_published")) or now
-        rows.append(
-            job_row(
-                external_id=f"greenhouse:{token}:{item.get('id')}",
-                company=company,
-                title=item.get("title") or "",
-                location=location,
-                apply_url=item.get("absolute_url") or f"https://boards.greenhouse.io/{token}",
-                source_ats="greenhouse",
-                source_portal="Greenhouse ATS",
-                company_type=company_type,
-                description=item.get("content") or item.get("title") or "",
-                posted=posted,
-                now=now,
+def upsert_rows(url: str, key: str, rows: list[dict]) -> None:
+    if not rows:
+        return
+    grouped: dict[tuple[str, ...], list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(tuple(sorted(row.keys())), []).append(row)
+    for group in grouped.values():
+        for start in range(0, len(group), 80):
+            chunk = group[start : start + 80]
+            rest_json(
+                url,
+                key,
+                "POST",
+                "/rest/v1/jobs?on_conflict=external_id",
+                chunk,
+                prefer="resolution=merge-duplicates,return=minimal",
             )
+
+
+def touch_verified(url: str, key: str, source_id: str, now: datetime) -> None:
+    rest_json(
+        url,
+        key,
+        "PATCH",
+        f"/rest/v1/jobs?source_id=eq.{source_id}",
+        {"last_verified_at": now.isoformat()},
+    )
+
+
+def stored_external_ids(url: str, key: str, source_id: str) -> list[str]:
+    found: list[str] = []
+    offset = 0
+    while True:
+        path = (
+            "/rest/v1/jobs?select=external_id"
+            f"&source_id=eq.{source_id}&listing_status=not.in.(removed,closed)&limit=1000&offset={offset}"
         )
-    return rows
+        _status, payload = rest_json(url, key, "GET", path)
+        if not isinstance(payload, list) or not payload:
+            break
+        for item in payload:
+            external_id = item.get("external_id")
+            if isinstance(external_id, str):
+                found.append(external_id)
+        if len(payload) < 1000:
+            break
+        offset += 1000
+    return found
 
 
-def lever_jobs(token: str, company: str, company_type: str, now: datetime) -> list[dict]:
-    payload = json.loads(fetch(f"https://api.lever.co/v0/postings/{token}?mode=json"))
-    rows = []
-    for item in payload:
-        categories = item.get("categories") or {}
-        location = categories.get("location") or ""
-        if normalize_city(location) is None:
+def mark_removed(url: str, key: str, source_id: str, external_ids: list[str]) -> None:
+    for start in range(0, len(external_ids), 40):
+        chunk = external_ids[start : start + 40]
+        quoted = ",".join(urllib.parse.quote(f'"{item}"', safe="") for item in chunk)
+        path = f"/rest/v1/jobs?source_id=eq.{source_id}&external_id=in.({quoted})"
+        rest_json(
+            url,
+            key,
+            "PATCH",
+            path,
+            {"listing_status": "removed", "is_stale": True},
+            prefer="return=minimal",
+        )
+
+
+def update_organization(url: str, key: str, organization_id: str, openings: int, now: datetime) -> None:
+    rest_json(
+        url,
+        key,
+        "PATCH",
+        f"/rest/v1/organizations?id=eq.{organization_id}",
+        {"verified_active_openings": openings, "last_hiring_verified_at": now.isoformat()},
+        prefer="return=minimal",
+    )
+
+
+def failure_name(error: Exception) -> str:
+    code = getattr(error, "code", None)
+    if code:
+        return f"{error.__class__.__name__} {code}"
+    return error.__class__.__name__
+
+
+PAGED_PROVIDERS = {"lever", "smartrecruiters"}
+
+
+def fetch_url(target: str, etag: str | None) -> tuple[str | None, str | None]:
+    delay = 2.0
+    last_error: Exception | None = None
+    for attempt in (1, 2):
+        try:
+            body, new_etag = http_get(target, etag, TIMEOUT)
+            return body, new_etag
+        except NotModified:
+            raise
+        except urllib.error.HTTPError as error:
+            last_error = error
+            if attempt == 1 and error.code in {429, 500, 502, 503, 504}:
+                time.sleep(delay)
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError) as error:
+            last_error = error
+            if attempt == 1:
+                time.sleep(delay)
+                continue
+            raise
+    if last_error:
+        raise last_error
+    raise RuntimeError("board fetch failed")
+
+
+def fetch_board(source: dict, etag: str | None) -> tuple[str | None, str | None]:
+    return fetch_url(list_url(source), etag)
+
+
+class _SameHost(urllib.request.HTTPRedirectHandler):
+    def __init__(self, host: str):
+        super().__init__()
+        self._host = host.lower()
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme != "https" or parsed.username or (parsed.hostname or "").lower() != self._host:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_official_html(page_url: str) -> str:
+    parsed = urllib.parse.urlparse(page_url)
+    if parsed.scheme != "https" or parsed.username or not parsed.hostname:
+        raise ValueError("refusing official page")
+    opener = urllib.request.build_opener(_SameHost(parsed.hostname))
+    request = urllib.request.Request(
+        page_url,
+        headers={"User-Agent": USER_AGENT, "Accept": "text/html"},
+    )
+    with opener.open(request, timeout=TIMEOUT) as response:
+        final = urllib.parse.urlparse(response.geturl())
+        if final.scheme != "https" or (final.hostname or "").lower() != parsed.hostname.lower():
+            raise ValueError("official page changed host")
+        return response.read(1_000_000).decode("utf-8", "replace")
+
+
+def remember_deadlines(url: str, key: str, rows: list[dict]) -> None:
+    """Keep the previous deadline when a checked page states a different day."""
+    for row in rows:
+        external_id = row.get("external_id")
+        new_deadline = row.get("application_deadline")
+        if not isinstance(external_id, str) or not isinstance(new_deadline, str):
             continue
-        posted_ms = item.get("createdAt")
-        posted = datetime.fromtimestamp(posted_ms / 1000, tz=timezone.utc) if posted_ms else now
-        rows.append(
-            job_row(
-                external_id=f"lever:{token}:{item.get('id')}",
-                company=company,
-                title=item.get("text") or "",
-                location=location,
-                apply_url=item.get("hostedUrl") or item.get("applyUrl") or f"https://jobs.lever.co/{token}",
-                source_ats="lever",
-                source_portal="Lever ATS",
-                company_type=company_type,
-                description=item.get("descriptionPlain") or item.get("description") or "",
-                posted=posted,
-                now=now,
-            )
+        path = (
+            "/rest/v1/jobs?select=application_deadline,field_provenance,posted_at"
+            f"&external_id=eq.{urllib.parse.quote(external_id)}&limit=1"
         )
-    return rows
-
-
-def ashby_jobs(token: str, company: str, company_type: str, now: datetime) -> list[dict]:
-    payload = json.loads(fetch(f"https://api.ashbyhq.com/posting-api/job-board/{token}"))
-    rows = []
-    for item in payload.get("jobs", []):
-        location = item.get("location") or ""
-        if normalize_city(location) is None:
+        _status, payload = rest_json(url, key, "GET", path)
+        if not isinstance(payload, list) or not payload:
             continue
-        posted = parse_time(item.get("publishedAt")) or now
-        rows.append(
-            job_row(
-                external_id=f"ashby:{token}:{item.get('id')}",
-                company=company,
-                title=item.get("title") or "",
-                location=location,
-                apply_url=item.get("jobUrl") or item.get("applyUrl") or f"https://jobs.ashbyhq.com/{token}",
-                source_ats="ashby",
-                source_portal="Ashby ATS",
-                company_type=company_type,
-                description=item.get("descriptionPlain") or item.get("descriptionHtml") or "",
-                posted=posted,
-                now=now,
-            )
-        )
-    return rows
+        stored = payload[0]
+        if isinstance(stored.get("posted_at"), str):
+            row["posted_at"] = stored["posted_at"]
+        provenance = stored.get("field_provenance") if isinstance(stored.get("field_provenance"), dict) else {}
+        history = provenance.get("deadline_history") if isinstance(provenance.get("deadline_history"), list) else []
+        old = stored.get("application_deadline")
+        if isinstance(old, str) and old[:10] != new_deadline[:10]:
+            history = [*history, {"previous": old, "next": new_deadline}][-8:]
+        if history:
+            merged = dict(row.get("field_provenance") or {})
+            merged["deadline_history"] = history
+            row["field_provenance"] = merged
 
 
-def rss_jobs(url: str, now: datetime) -> list[dict]:
-    raw = fetch(url)
+def sync_official(url: str, key: str, source: dict, now: datetime, dry_run: bool) -> tuple[list[dict], bool]:
+    """Read one catalog page. A missing phrase leaves the previous cycle in place."""
+    label = f"official_page:{source['external_key']}"
+    spec = program_by_key(source["external_key"])
+    page_url = source.get("source_url") or ""
+    if spec is None or page_url != spec["url"]:
+        print(f"{label} skipped (not a checked program page)")
+        return [], True
+    if source.get("id") and not dry_run and running_overlap(url, key, source["id"], now):
+        insert_run(url, key, source["id"], "skipped", {"reason": "overlap"})
+        print(f"{label} skipped (already running)")
+        return [], True
+    run_id = insert_run(url, key, source["id"], "running") if source.get("id") and not dry_run else None
+    try:
+        html = fetch_official_html(page_url)
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, OSError) as error:
+        print(f"{label} failed ({failure_name(error)})")
+        if source.get("id") and not dry_run:
+            mark_source(url, key, source, now, False, None)
+            if run_id:
+                finish_run(url, key, run_id, "failed", now, None, failure_name(error), {})
+        return [], False
+    row = extract_program(spec, html, now, source)
+    if row is None:
+        print(f"{label} phrases missing; previous rows left in place")
+        if source.get("id") and not dry_run:
+            mark_source(url, key, source, now, True, 0)
+            if run_id:
+                finish_run(url, key, run_id, "succeeded", now, 0, None, {"complete": False, "phrases_missing": True})
+        return [], True
+    rows = [row]
+    if dry_run:
+        print(f"{label} stored=1 complete=False")
+        return rows, True
+    try:
+        remember_deadlines(url, key, rows)
+        upsert_rows(url, key, rows)
+    except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
+        print(f"{label} failed ({failure_name(error)})")
+        if source.get("id"):
+            mark_source(url, key, source, now, False, None)
+            if run_id:
+                finish_run(url, key, run_id, "failed", now, None, failure_name(error), {})
+        return [], False
+    if source.get("organization_id") and row.get("listing_status") == "open" and not row.get("is_stale"):
+        try:
+            update_organization(url, key, source["organization_id"], 1, now)
+        except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
+            print(f"{label} organization count skipped ({failure_name(error)})")
+    if source.get("id"):
+        mark_source(url, key, source, now, True, 1)
+        if run_id:
+            finish_run(url, key, run_id, "succeeded", now, 1, None, {"complete": False, "listed": 1})
+    print(f"{label} stored=1 complete=False")
+    return rows, True
+
+
+def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) -> tuple[list[dict], bool]:
+    label = f"{source['provider']}:{source['external_key']}"
+    if source["provider"] == "official_page":
+        return sync_official(url, key, source, now, dry_run)
+    if source["provider"] not in ADAPTERS or not slug_ok(source["external_key"]):
+        print(f"{label} skipped (unsupported)")
+        return [], False
+    if source.get("id") and not dry_run and running_overlap(url, key, source["id"], now):
+        insert_run(url, key, source["id"], "skipped", {"reason": "overlap"})
+        print(f"{label} skipped (already running)")
+        return [], True
+    run_id = None
+    if source.get("id") and not dry_run:
+        run_id = insert_run(url, key, source["id"], "running")
+    etag = last_etag(url, key, source["id"]) if source.get("id") and not dry_run else None
+    paged = source["provider"] in PAGED_PROVIDERS
+    new_etag = None
+    try:
+        if paged:
+            def live(page_url: str) -> str:
+                page, _ignored = fetch_url(page_url, None)
+                return page or ""
+
+            rows, listed_ids, complete = ADAPTERS[source["provider"]](live, source, now)
+        else:
+            body, new_etag = fetch_board(source, etag)
+            rows, listed_ids, complete = ADAPTERS[source["provider"]](lambda _url: body or "", source, now)
+    except NotModified:
+        print(f"{label} not modified")
+        if source.get("id") and not dry_run:
+            touch_verified(url, key, source["id"], now)
+            mark_source(url, key, source, now, True, source.get("discovered_count"))
+            if run_id:
+                finish_run(url, key, run_id, "succeeded", now, source.get("discovered_count"), None, {"etag": etag, "not_modified": True})
+        return [], True
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError, urllib.error.URLError, urllib.error.HTTPError, TimeoutError, RuntimeError) as error:
+        print(f"{label} failed ({failure_name(error)})")
+        if source.get("id") and not dry_run:
+            mark_source(url, key, source, now, False, None)
+            if run_id:
+                finish_run(url, key, run_id, "failed", now, None, failure_name(error), {})
+        return [], False
+    rows = dedupe_rows(rows)
+    print(f"{label} stored={len(rows)} listed={len(listed_ids)} complete={complete}")
+    if dry_run:
+        return rows, True
+    try:
+        if "student_programs" in (source.get("categories") or []):
+            remember_deadlines(url, key, rows)
+        upsert_rows(url, key, rows)
+    except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
+        print(f"{label} failed ({failure_name(error)})")
+        if source.get("id"):
+            mark_source(url, key, source, now, False, None)
+            if run_id:
+                finish_run(url, key, run_id, "failed", now, None, failure_name(error), {})
+        return [], False
+    removed: list[str] = []
+    removal_error = None
+    existing: list[str] = []
+    if source.get("id") and complete:
+        try:
+            existing = stored_external_ids(url, key, source["id"])
+            removed = missing_listing_ids(existing, listed_ids, True)
+            if removed:
+                mark_removed(url, key, source["id"], removed)
+                print(f"{label} removed={len(removed)}")
+            elif not listed_ids and existing:
+                print(f"{label} empty board; stored listings left in place")
+        except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
+            removal_error = failure_name(error)
+            print(f"{label} removal skipped ({removal_error})")
+    if source.get("organization_id") and complete and not removal_error:
+        openings = len(listed_ids) if listed_ids else (0 if not existing else None)
+        if openings is not None:
+            try:
+                update_organization(url, key, source["organization_id"], openings, now)
+            except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
+                print(f"{label} organization count skipped ({failure_name(error)})")
+    if source.get("id"):
+        mark_source(url, key, source, now, True, len(rows))
+        if run_id:
+            checkpoint = {"listed": len(listed_ids), "removed": len(removed), "complete": complete}
+            if new_etag:
+                checkpoint["etag"] = new_etag
+            if removal_error:
+                checkpoint["removal_error"] = removal_error
+            finish_run(url, key, run_id, "succeeded", now, len(rows), removal_error, checkpoint)
+    return rows, True
+
+
+def rss_portal(url: str) -> str:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if host == "linkedin.com" or host.endswith(".linkedin.com"):
+        return "LinkedIn Feed"
+    if host == "naukri.com" or host.endswith(".naukri.com"):
+        return "Naukri Feed"
+    return "Alert feed"
+
+
+def rss_rows(url: str, now: datetime) -> list[dict]:
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or parsed.username or host in {"localhost", "metadata.google.internal"} or host.endswith(".local") or host.endswith(".internal"):
+        return []
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/atom+xml, text/xml"})
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        raw = response.read().decode("utf-8", "replace")
     root = ET.fromstring(raw)
     rows = []
+    portal = rss_portal(url)
     for item in root.findall(".//item") + root.findall(".//{http://www.w3.org/2005/Atom}entry"):
         title = (item.findtext("title") or item.findtext("{http://www.w3.org/2005/Atom}title") or "").strip()
         link = item.findtext("link") or ""
         if not link:
             link_node = item.find("{http://www.w3.org/2005/Atom}link")
             link = link_node.get("href") if link_node is not None else ""
-        description = item.findtext("description") or item.findtext("{http://www.w3.org/2005/Atom}summary") or title
-        location = title + " " + description
-        if normalize_city(location) is None:
+        description = item.findtext("description") or item.findtext("{http://www.w3.org/2005/Atom}summary") or ""
+        facts = classify_location(f"{title} {description}")
+        if not facts["keep"] or not str(link).startswith("https://"):
             continue
-        posted = parse_time(item.findtext("pubDate") or item.findtext("{http://www.w3.org/2005/Atom}updated")) or now
-        portal = "LinkedIn Feed" if "linkedin" in url.lower() else "Naukri Feed" if "naukri" in url.lower() else "Direct Career Portal"
-        rows.append(
-            job_row(
-                external_id=f"rss:{hashlib.sha256(link.encode()).hexdigest()[:16]}",
-                company=title.split(" at ")[-1][:80] if " at " in title else "India career portal",
-                title=title[:140],
-                location="India",
-                apply_url=link or url,
-                source_ats="rss",
-                source_portal=portal,
-                company_type="Product Company",
-                description=description,
-                posted=posted,
-                now=now,
-            )
-        )
+        company = title.split(" at ")[-1].strip()[:80] if " at " in title else host
+        snippet = plain_text(description or title)
+        experience = infer_experience(title, snippet)
+        posted = now
+        row = {
+            "external_id": f"rss:{hashlib.sha256(link.encode()).hexdigest()[:16]}",
+            "company": company,
+            "title": title[:180] or "Untitled role",
+            "location": (title + " " + description).strip()[:180],
+            "apply_url": link,
+            "source_ats": "rss",
+            "description_snippet": snippet,
+            "posted_at": posted.isoformat(),
+            "is_stale": False,
+            "role_category": infer_role(title, snippet),
+            "experience_band": experience,
+            "city": facts["city"],
+            "company_type": "Product Company",
+            "source_portal": portal,
+            "freshness_status": "Fresh (<7d)",
+            "opportunity_type": infer_type(title),
+            "country": facts["country"],
+            "work_arrangement": facts["work_arrangement"],
+            "remote_eligibility": facts["remote_eligibility"],
+            "official_source_url": link,
+            "listing_status": "unverified",
+            "verification_status": "unverified",
+            "last_verified_at": now.isoformat(),
+            "field_provenance": {"location": "feed_text", "published_at": "absent"},
+        }
+        if experience != "Not stated":
+            row["experience_level"] = experience
+        rows.append(row)
     return rows
 
 
-def collect(now: datetime) -> list[dict]:
-    rows: list[dict] = []
-    boards = [
-        ("greenhouse", GREENHOUSE, greenhouse_jobs),
-        ("lever", LEVER, lever_jobs),
-        ("ashby", ASHBY, ashby_jobs),
-    ]
-    for label, companies, loader in boards:
-        for token, company, company_type in companies:
-            try:
-                found = loader(token, company, company_type, now)
-                print(f"{label}:{token} {len(found)}")
-                rows.extend(found)
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, KeyError, ValueError) as error:
-                print(f"{label}:{token} skipped ({error.__class__.__name__})")
-
-    for url in filter(None, os.environ.get("JOB_RSS_URLS", "").split(",")):
-        try:
-            found = rss_jobs(url.strip(), now)
-            print(f"rss {len(found)}")
-            rows.extend(found)
-        except (urllib.error.URLError, TimeoutError, ET.ParseError, ValueError) as error:
-            print(f"rss skipped ({error.__class__.__name__})")
-    return rows
-
-
-def upsert(url: str, key: str, rows: list[dict]) -> None:
-    if not rows:
-        print("no rows to upsert")
-        return
-    endpoint = url.rstrip("/") + "/rest/v1/jobs?on_conflict=external_id"
-    payload = json.dumps(rows).encode("utf-8")
-    request = urllib.request.Request(
-        endpoint,
-        data=payload,
-        method="POST",
-        headers={
-            "apikey": key,
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=merge-duplicates,return=minimal",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        print(f"upsert {response.status} rows={len(rows)}")
-
-
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    args = argv if argv is not None else sys.argv[1:]
+    dry_run = "--dry-run" in args
+    kind = None
+    if "--kind" in args:
+        index = args.index("--kind")
+        kind = args[index + 1] if index + 1 < len(args) else ""
+        if kind not in {"boards", "research"}:
+            print("kind must be boards or research", file=sys.stderr)
+            return 1
     root = Path(__file__).resolve().parents[1]
     load_dotenv(root / ".env.local")
-    url = os.environ.get("SUPABASE_URL") or os.environ.get("NEXT_PUBLIC_SUPABASE_URL")
-    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
-    if not url or not key:
-        print("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.", file=sys.stderr)
+    try:
+        url, key = credentials()
+    except RuntimeError as error:
+        print(str(error), file=sys.stderr)
         return 1
     now = datetime.now(timezone.utc)
-    rows = collect(now)
-    deduped = {row["external_id"]: row for row in rows}
-    upsert(url, key, list(deduped.values()))
+    sources, _from_db = load_sources(url, key)
+    if kind:
+        sources = [source for source in sources if source_group(source) == kind]
+    failures = 0
+    attempted = 0
+    # Imported so a disabled announcement adapter is part of the package, never called.
+    _ = announcement_rows
+    for source in sources:
+        attempted += 1
+        _rows, ok = sync_source(url, key, source, now, dry_run)
+        if not ok:
+            failures += 1
+        limit = int(source.get("rate_limit_per_minute") or 30)
+        time.sleep(max(0.0, 60 / max(limit, 1)))
+    if kind:
+        if dry_run:
+            print("dry-run finished; no database writes")
+        if attempted and failures == attempted:
+            return 1
+        return 0
+    for feed in filter(None, os.environ.get("JOB_RSS_URLS", "").split(",")):
+        feed = feed.strip()
+        try:
+            found = dedupe_rows(rss_rows(feed, now))
+            print(f"rss {rss_portal(feed)} {len(found)}")
+            if not dry_run:
+                upsert_rows(url, key, found)
+        except (urllib.error.URLError, TimeoutError, ET.ParseError, ValueError) as error:
+            print(f"rss failed ({error.__class__.__name__})")
+    if dry_run:
+        print("dry-run finished; no database writes")
+    if attempted and failures == attempted:
+        return 1
     return 0
 
 

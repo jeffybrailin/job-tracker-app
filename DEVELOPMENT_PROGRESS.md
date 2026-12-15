@@ -1,0 +1,119 @@
+# Grow Track development progress
+
+Milestone C is implemented on hosted Supabase as of 2026-12-15 and is committed on `feat/grow-track-ux-foundation-20261214`. The research rows below were fetched from official pages and the public CERN SmartRecruiters API. The hosted database is Supabase project Job-tracker-app, ref `dnowwxovvgnqvtjlldmm`.
+
+Milestones A and B are in this same working tree. A is the opportunity registry. B is the permitted board ingestion. C stores research programs in that same `public.jobs` table. No second database was added.
+
+## Architecture
+
+`public.jobs` remains the opportunity table. Application rows still point at `applications.job_id`. New facts are nullable. The ingester omits a field when the source did not state it, except `country` on an official program page and `posted_at`, which must be sent because the column is not nullable. A later sync keeps the stored `posted_at` and appends a deadline change to `field_provenance.deadline_history` (last 8).
+
+`discovered_at` defaults to `now()` for new inserts. The ingester does not send it, so updates keep the original stored time. `published_at` is sent only when the provider states a first publication time.
+
+`public.sources` is the registry. Signed-in users can read organizations, sources, and source runs. They cannot write them. There is no administrator column and no write UI for ordinary users. Source changes go through `scripts/manage_sources.py` and `scripts/discover_organizations.py --research-only`. A source can be enabled only when `terms_review_status` is `permitted`.
+
+`scripts/fetch_jobs.py --kind boards` reads enabled permitted Greenhouse, Lever, Ashby, and public SmartRecruiters boards. `--kind research` reads official program pages and student-program boards only. One source failing does not stop the others, does not disable the source, and does not delete listings. Health becomes `down` only after five consecutive failures. A run that is already `running` and started within two hours is skipped.
+
+Greenhouse and Ashby send `If-None-Match` and treat HTTP 304 as unchanged. Official pages are HTTPS only, reject a redirect to another host, and stop at 1,000,000 bytes. Upserts are grouped by the exact set of keys in each row. An official page sync is not a complete board read, so a new cycle does not mark the previous cycle removed.
+
+Search is server-side in `searchJobs`, 40 rows per page. India is the default city for jobs. Research, fellowships, scholarships, summer, funding, visiting, university, and international use all stored locations unless the user picks a city. Category chips do not carry the previous category's default city into the next category.
+
+"Open on the source" is shown only when `verification_status` is `verified_source`, `listing_status` is `open`, the row is not stale, and `last_verified_at` is set. A research page with no deadline stays `unverified` and shows "Needs verification". A past deadline stays closed even if the page also says applications are open. That conflict is stored and shown on the detail page.
+
+## Milestone C pilot checked on 2026-12-15
+
+Read-only recount on `dnowwxovvgnqvtjlldmm` after the last research sync. No fictional rows were inserted.
+
+| Fact | Count |
+| --- | --- |
+| Jobs stored | 6820 |
+| Active and not removed or closed | 5744 |
+| Country India | 353 |
+| Another stated country | 4187 |
+| Country not stated | 2280 |
+| Enabled sources with health ok | 41 |
+| Research records from this pilot | 32 |
+
+The 32 research records are 28 public CERN student postings plus four official program pages.
+
+| Record | Country | Listing | Funding | Deadline | India eligibility |
+| --- | --- | --- | --- | --- | --- |
+| 28 CERN student postings, Geneva | Switzerland | open, verified | two summer programs say accommodation; the others do not state funding | not stated on the public posting | not stated |
+| KAUST Visiting Student Research Program, Thuwal | Saudi Arabia | open, verified | fully funded, stipend 1000 USD, travel and accommodation stated | rolling | not stated |
+| Mitacs Globalink Research Internship | not stated | unverified | stipend mentioned, amount not stated | not stated | not stated |
+| Caltech SURF, Pasadena | not stated | unverified | not stated | not stated | not stated |
+| RIKEN Early Career Leaders, Wako | Japan | closed, needs review | not stated | 2026-07-09, already past | not stated |
+
+Open with current evidence: 29 (the 28 CERN postings the public API still returns, plus KAUST, which describes applications as year-round). Unverified, no application window: 2 (Caltech, Mitacs). Closed historical: 1 (RIKEN). Named countries on these rows: Switzerland, Saudi Arabia, and Japan. Caltech and Mitacs do not name one country in the checked text, so country stays empty. No row in this pilot states that Indian applicants are accepted or excluded.
+
+Explore filters that were checked against this catalog:
+
+| View | Matching rows |
+| --- | --- |
+| Research, active | 8 (the pilot research internships that are not stale, plus board internships already typed research internship) |
+| Research, country Switzerland | 2 CERN summer programs |
+| Fully funded | 1 (KAUST) |
+| Visiting | 1 (KAUST) |
+| University research | 2 (KAUST and Caltech) |
+| International, active, page 2 | 3297 total |
+| Search CERN, all locations | 28 |
+| RIKEN, active | 0 |
+| RIKEN, include older roles | 1, shown as closed |
+
+## Sources activated
+
+These five sources were fetched, phrase-checked or name-checked, registered, and synced. Each is enabled, `terms_review_status` permitted, health ok, and consecutive failures 0.
+
+- `smartrecruiters:CERN`, public destination only, student programs. Company name starts with CERN. 28 postings stored.
+- `official_page:kaust-vsrp`, https://admissions.kaust.edu.sa/study/internships
+- `official_page:mitacs-globalink`, https://www.mitacs.ca/our-programs/globalink-research-internship-students/
+- `official_page:caltech-surf`, https://sfp.caltech.edu/undergraduate-research/programs/surf
+- `official_page:riken-ecl`, https://www.riken.jp/en/careers/programs/index.html
+
+That is 5 functioning sources, not 30, and 4 announcement pages, not 15. The shortfall is because guessed program URLs, hub pages, blocked pages, and pages without a dated call were not registered.
+
+Checked and not registered: CERN's separate summer homepage (the SmartRecruiters posting is the record; a vague "end of January" was not turned into a date), guessed ETH, EPFL, A*STAR, TIFR, and EMBL internship URLs that returned 404, EMBL jobs returning 429, IST Austria, Max Planck, and INRIA failing TLS verification, NUS blocked by Incapsula, and EURAXESS because it is not a public read API. ETH jobs, the DAAD scholarship directory, Helmholtz careers, and IISc admissions are hubs, not one program. OIST's program page did not expose the announcement text. A RIKEN JRA window of "mid-September to mid-October" has no year and was not stored as 2027. Accelerator and venture portfolios from Milestone B stay inactive. No unofficial directory was scraped.
+
+## Milestone B catalog, still in the same database
+
+Enabled boards remain the Milestone B set plus CERN: Greenhouse affirm, airbnb, asana, brex, cloudflare, coinbase, databricks, datadog, discord, dropbox, druva, elastic, figma, gitlab, gomotive, groww, gusto, hackerrank, inmobi, instacart, intercom, mongodb, pinterest, reddit, robinhood, slice, stripe, turing, twilio; Lever palantir and spotify; Ashby linear, notion, ramp, vercel; SmartRecruiters `smartrecruiters` and `CERN`. Spotify returned an empty HTTP 200 and stays enabled. Disabled after HTTP 404, jobs kept: Greenhouse razorpay, postman, browserstack, freshworks, atlassian; Lever netflix. Do not re-enable those from a guessed token. Intercom's board name is Fin. gomotive's name is Motive.
+
+## What is not claimed
+
+This is not comprehensive coverage. Indian institute pages (IITs, IISc, IISERs, TIFR, CSIR, ISRO, DRDO) were not activated in this pilot because a checked page was a hub, a guessed URL, or did not expose a current announcement. Gmail is not connected. It still needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Reminders and a Settings page are not implemented. There is no LinkedIn scrape, no Naukri scrape, and no production deploy. Email alerts are not sent because no email provider is configured. In-app alert matching still only considers roles posted within 7 days, so a deadline change on an older row does not notify. Figma Product Support Specialist stays Applied. Stripe and Zoho stay Saved. The browser check also saved RIKEN as Saved and recorded Caltech SURF and KAUST as Application started, because those official pages were opened from the track action. Neither was marked Applied.
+
+`origin/main` still runs the old fetcher every six hours (`python scripts/fetch_jobs.py` with no `--kind`). That copy can rewrite experience and city. The new workflows are on this branch only. GitHub runs schedules from the default branch, and this branch was not merged. The new research workflow has not executed on GitHub.
+
+## Checks
+
+- `npm run lint` passed.
+- `npx tsc --noEmit` passed.
+- `npm test`: 31 passing.
+- `npm run build` passed on Next.js 16.5. The detail route is `/dashboard/live-jobs/[id]`.
+- `python -m unittest ingest.test_rules` from `scripts`: 26 passing, including funding, injection, annual cycles, closed conflicts, and program-window fields.
+- Explore was checked signed in at 1440 and 390, light and dark. Research, Switzerland, fully funded, visiting, university, international page 2, CERN search, and the closed RIKEN row behaved as the table above. KAUST's official page loaded. Save on the save form stored RIKEN as Saved. The track action stored Application started and did not mark Applied.
+- Advisors still warn about `public.rls_auto_enable`, leaked-password protection, and `auth.uid()` init plans on older tables. New policies use `(select auth.uid())`.
+
+## Database changes
+
+Applied on `dnowwxovvgnqvtjlldmm`. Milestone C added no new migration.
+
+- `20261215053517_opportunity_registry.sql`
+- `20261215064604_discovered_at_default.sql`
+- `20261215065724_correct_internship_word_boundary.sql`
+
+Do not edit or reapply those files.
+
+## Commands
+
+```powershell
+python scripts/discover_organizations.py --research-only
+python scripts/fetch_jobs.py --kind research
+python scripts/fetch_jobs.py --kind boards
+```
+
+Run them from the repository root with `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the environment or `.env.local`. Do not run the full organization discovery. A 404 from that probe disables a board.
+
+## Credentials
+
+Local scripts read `SUPABASE_URL` or `NEXT_PUBLIC_SUPABASE_URL`, plus `SUPABASE_SERVICE_ROLE_KEY`, from the environment or `.env.local`. GitHub Actions uses secrets with those same two names. The service role is not referenced by client components. Gmail still needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. No email provider is configured.

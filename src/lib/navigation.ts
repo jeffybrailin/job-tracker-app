@@ -1,6 +1,6 @@
 export const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview" },
-  { href: "/dashboard/live-jobs", label: "Find jobs" },
+  { href: "/dashboard/live-jobs", label: "Explore" },
   { href: "/dashboard/tracker", label: "Applications" },
   { href: "/dashboard/ats-studio", label: "Resume studio" },
   { href: "/dashboard/mail-agents", label: "Email tracking" },

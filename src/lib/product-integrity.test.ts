@@ -11,7 +11,7 @@ import {
   uniqueCompanyRoleMatch,
   type StatusEventView,
 } from "./application-status.ts";
-import { deleteAlertRule, jobMatchesPreferences, setAlertRulePaused, upsertAlertRule } from "./records.ts";
+import { alertPayload, deleteAlertRule, jobMatchesPreferences, setAlertRulePaused, upsertAlertRule } from "./records.ts";
 import { NAV_ITEMS, isNavActive } from "./navigation.ts";
 import {
   ownsRecord,
@@ -115,6 +115,29 @@ describe("alert rule persistence", () => {
     const ownCity = sampleJob({ role_category: "Backend", city: "Bengaluru" });
     assert.equal(jobMatchesPreferences(ownCity, preferences, Date.parse(ownCity.posted_at) + 1000), true);
   });
+
+  it("collapses duplicate alert rows and lets a category-only rule match", () => {
+    const rows = alertPayload("user", [
+      { id: "job-1", reason: "Matches." },
+      { id: "job-1", reason: "Matches again." },
+      { id: "job-2", reason: "Other." },
+    ]);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0]?.job_id, "job-1");
+    const research = upsertAlertRule([], {
+      id: "research",
+      name: "Research",
+      roles: [],
+      experience: [],
+      locations: [],
+      categories: ["research_internship"],
+      paused: false,
+    });
+    const match = sampleJob({ opportunity_type: "research_internship", role_category: "Not stated", city: "Geneva" });
+    assert.equal(jobMatchesPreferences(match, research, Date.parse(match.posted_at) + 1000), true);
+    const paused = setAlertRulePaused(research.rules, "research", true);
+    assert.equal(jobMatchesPreferences(match, paused, Date.parse(match.posted_at) + 1000), false);
+  });
 });
 
 describe("interface state", () => {
@@ -145,7 +168,7 @@ describe("interface state", () => {
   it("keeps the mobile destinations and isolates another user's record", () => {
     assert.deepEqual(NAV_ITEMS.map((item) => item.label), [
       "Overview",
-      "Find jobs",
+      "Explore",
       "Applications",
       "Resume studio",
       "Email tracking",
@@ -180,6 +203,26 @@ function sampleJob(patch: Partial<Job>): Job {
     company_type: "Product",
     source_portal: "Greenhouse",
     freshness_status: "New (<24h)",
+    opportunity_type: "job",
+    country: "India",
+    work_arrangement: "onsite",
+    remote_eligibility: null,
+    eligibility_for_india: null,
+    education_level: null,
+    published_at: null,
+    discovered_at: "2026-12-15T00:00:00.000Z",
+    last_verified_at: null,
+    application_deadline: null,
+    duration_text: null,
+    funding_details: null,
+    compensation_type: null,
+    stipend_min: null,
+    stipend_max: null,
+    compensation_currency: null,
+    listing_status: "open",
+    verification_status: "verified_source",
+    research_fields: [],
+    required_skills: [],
     ...patch,
   };
 }
