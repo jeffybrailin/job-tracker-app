@@ -117,3 +117,33 @@ Run them from the repository root with `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_
 ## Credentials
 
 Local scripts read `SUPABASE_URL` or `NEXT_PUBLIC_SUPABASE_URL`, plus `SUPABASE_SERVICE_ROLE_KEY`, from the environment or `.env.local`. GitHub Actions uses secrets with those same two names. The service role is not referenced by client components. Gmail still needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. No email provider is configured.
+
+## Milestone D audit, 2026-12-15
+
+The branch was `feat/grow-track-ux-foundation-20261214` at `518fcb0` before this work, with a clean tree and draft PR #1. What was already real: application status transitions through `apply_application_transition`, Explore search with server pagination of 40, Resume Studio estimates, in-app alert rules, and the research pilot above. What was not real yet: a separate availability state, link health, or a scheduled check of application URLs. The bookmark review was four text buttons and a long explanation. Email delivery is still not configured. Reminders and Settings are still not pages.
+
+## Competitor gaps
+
+Reviewed in public positioning, not copied. JobsInternshipsWale's hiring-this-week page, checked 2026-12-15, groups companies that opened roles in the last 7 days (it said 127 companies and 813 roles). It does not show whether each application link still resolves, and it does not keep a person's own application when the posting later closes. Wellfound, LinkedIn Jobs, Indeed, YC Work at a Startup, Internshala, Simplify, and Handshake each cover a slice: startup profiles, professional search, broad aggregation, YC startups, India internships, application autofill, or campus recruiting. A person using them still has to notice a dead link, tell a closed vacancy from a page that merely failed to load, and keep their own applied or saved status when the employer takes the posting down. Grow Track's difference is that availability and the user's application status are stored separately, and a background check records evidence.
+
+## Opportunity health
+
+Migration `20261215125905_opportunity_health` is applied on `dnowwxovvgnqvtjlldmm` and recorded in `supabase_migrations.schema_migrations`. It adds nullable health columns on `public.jobs` and tables `opportunity_health_runs`, `opportunity_health_checks`, `opportunity_notices`, and `organization_follows`. RLS is on. Runs are service-role only. Notices can be read and marked read by the owner. Follows are owner insert and delete. Existing application rows were not rewritten.
+
+`scripts/verify_opportunities.py` is the Grow Track Opportunity Health Agent. It checks HTTPS URLs, blocks private, loopback, link-local, and metadata targets, unwraps DNS64 `64:ff9b::/96` and then checks the embedded IPv4, caps the body at 200 KB, and does not submit forms. A closed or expired result is stored only from an explicit closure phrase or a passed deadline that the page does not contradict. A timeout, 403, 404, 500, or CAPTCHA does not close the vacancy. A stored `field_provenance.deadline_conflict` stops an expired result from hiding the row again.
+
+Two local runs on 2026-12-15 checked 10 distinct stored opportunities. Link health now: 7 working, 1 suspicious redirect (Figma), 2 still needing verification. Availability for all 10 is `requires_manual`. None were marked open, closed, or expired by these checks. RIKEN stayed a conflict: the page says applications are open and the stored deadline is already past. Its listing stays closed and stale. The agent's GitHub workflow is on this branch only and has not run on GitHub.
+
+Application rows were not changed by the agent. At the time of the check, Figma and RIKEN and Stripe were Saved, and Zoho, Caltech, and KAUST were Application started. Figma had already been moved from Applied to Saved by a user correction at 12:02 UTC, before the health run.
+
+## Product surface
+
+Manrope is the interface font, Newsreader is used for page titles, and IBM Plex Mono is used for compact metadata. Light surfaces are warm stone. Dark surfaces are layered charcoal. The accent is teal and is used for actions and status, not for every card. Theme preference stays in `grow-track-theme`.
+
+Save, open, confirm, and more actions are icon buttons with tooltips and accessible names on Overview, Applications, Explore, and the opportunity page. Confirm opens "Did you submit your application?" and only "Yes, submitted" records Applied. Opening the official site still uses the existing started transition. A closed or removed stored listing shows a warning and leaves the application status as it is.
+
+Explore search, freshness, availability, arrangement, and deadline filters are server queries. Organizations are a stored directory at `/dashboard/organizations`. A company is not described as hiring unless a health check left a verified open or closing-soon role. Referral help links to LinkedIn search and saves only a contact the user types. In-app notices say that email is not configured.
+
+## Checks, 2026-12-15
+
+`npm run lint` and `npx tsc --noEmit` exited 0. `npm test` passed 41 tests, including `health.test.ts`. `python -m unittest ingest.test_rules` from `scripts` passed 31 tests. `npm run build` exited 0 on Next.js 16.5.0. The build includes `/dashboard/organizations`. The Milestone C check counts above are unchanged.

@@ -1,8 +1,11 @@
+import ipaddress
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
 
 from ingest.discover import ats_from_url, hiring_label, names_match
+from ingest.health import classify_health
+from verify_opportunities import address_is_blocked
 from ingest.normalize import classify_location, india_eligibility, infer_experience, infer_type
 from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, smartrecruiters_rows
 from ingest.programs import extract_program
@@ -396,6 +399,64 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(infer_type("Technical Studentship"), "internship")
         self.assertEqual(infer_type("Doctoral Student Programme"), "graduate_program")
         self.assertEqual(infer_type("Assistant Manager - Internal Audit"), "job")
+
+
+class HealthTests(unittest.TestCase):
+    def check(self, **patch):
+        payload = {
+            "httpStatus": 200,
+            "timedOut": False,
+            "networkError": False,
+            "captcha": False,
+            "redirect": "none",
+            "bodyText": "",
+            "providerActive": None,
+            "deadline": None,
+            "now": int(NOW.timestamp() * 1000),
+            "previousAvailability": "open",
+        }
+        payload.update(patch)
+        return classify_health(payload)
+
+    def test_active_provider_page_stays_open(self):
+        result = self.check(providerActive=True, bodyText="Apply for this job")
+        self.assertEqual(result["availability"], "open")
+        self.assertEqual(result["linkHealth"], "working")
+        self.assertFalse(result["hideFromActiveFeed"])
+
+    def test_explicit_closed_message(self):
+        result = self.check(bodyText="This position is closed.")
+        self.assertEqual(result["availability"], "closed")
+        self.assertEqual(result["confidence"], "high")
+
+    def test_errors_do_not_close_the_vacancy(self):
+        for sample in (
+            self.check(httpStatus=404),
+            self.check(httpStatus=403),
+            self.check(httpStatus=500),
+            self.check(httpStatus=None, timedOut=True),
+            self.check(captcha=True, bodyText="verify you are human"),
+            self.check(redirect="suspicious", bodyText="This position is closed."),
+        ):
+            self.assertNotIn(sample["availability"], {"closed", "expired"})
+            self.assertFalse(sample["hideFromActiveFeed"])
+        self.assertEqual(self.check(httpStatus=404)["linkHealth"], "broken")
+        self.assertEqual(self.check(httpStatus=301 if False else 200, redirect="same_site", providerActive=True)["linkHealth"], "redirected")
+
+    def test_past_deadline_needs_the_page_to_agree(self):
+        conflict = self.check(deadline="2026-07-09", bodyText="Applications currently open.")
+        self.assertEqual(conflict["availability"], "requires_manual")
+        expired = self.check(deadline="2026-07-09", bodyText="Program description.")
+        self.assertEqual(expired["availability"], "expired")
+
+    def test_nat64_public_address_is_allowed_and_private_targets_are_not(self):
+        public = ipaddress.IPv6Address("64:ff9b::8efa:a1")
+        loopback = ipaddress.IPv6Address("64:ff9b::7f00:1")
+        metadata = ipaddress.IPv4Address("169.254.169.254")
+        self.assertFalse(address_is_blocked(public))
+        self.assertTrue(address_is_blocked(loopback))
+        self.assertTrue(address_is_blocked(metadata))
+        self.assertTrue(address_is_blocked(ipaddress.ip_address("127.0.0.1")))
 
 
 if __name__ == "__main__":

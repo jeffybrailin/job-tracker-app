@@ -20,7 +20,7 @@ async function Tracker() {
   const [{ data, error }, { data: events, error: eventError }] = await Promise.all([
     supabase
       .from("applications")
-      .select("id, status, notes, last_updated, manual_company, manual_title, manual_url, jobs ( title, company, city, apply_url, required_documents )")
+      .select("id, status, notes, last_updated, manual_company, manual_title, manual_url, jobs ( title, company, city, apply_url, required_documents, availability_state, listing_status, application_deadline )")
       .eq("user_id", user.id)
       .is("removed_at", null)
       .order("last_updated", { ascending: false }),
@@ -71,6 +71,9 @@ async function Tracker() {
       updated: row.last_updated,
       needsReview: needsSubmissionReview(row.status, timeline),
       needsHistoryReview: needsHistoryReview(timeline),
+      availability: job?.availability_state ?? null,
+      listingStatus: job?.listing_status ?? null,
+      deadline: job?.application_deadline ?? null,
       history: grouped.get(row.id) ?? [],
     };
   });
@@ -88,8 +91,8 @@ async function Tracker() {
 
 function firstJob(
   value:
-    | { title: string; company: string; city: string; apply_url: string | null; required_documents?: string[] | null }
-    | { title: string; company: string; city: string; apply_url: string | null; required_documents?: string[] | null }[]
+    | { title: string; company: string; city: string; apply_url: string | null; required_documents?: string[] | null; availability_state?: string | null; listing_status?: string | null; application_deadline?: string | null }
+    | { title: string; company: string; city: string; apply_url: string | null; required_documents?: string[] | null; availability_state?: string | null; listing_status?: string | null; application_deadline?: string | null }[]
     | null,
 ) {
   if (!value) {

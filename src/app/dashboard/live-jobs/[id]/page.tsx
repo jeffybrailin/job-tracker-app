@@ -3,7 +3,10 @@ import { notFound } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { TrackButtons } from "@/components/track-buttons";
 import { PageHeader } from "@/components/page-header";
-import { loadJobById, loadRelatedJobs, loadTrackedStatuses, requestTime, requireUser } from "@/lib/dashboard-data";
+import { HealthMark } from "@/components/health-mark";
+import { ReferralPanel } from "@/components/referral-panel";
+import { loadJobById, loadProfile, loadRelatedJobs, loadTrackedStatuses, requestTime, requireUser } from "@/lib/dashboard-data";
+import { explainMatch, referralDraft, sourceProvenance } from "@/lib/health";
 import { fundingLabel, actionLabel, type OpportunityType } from "@/lib/opportunity";
 import { postedLabel } from "@/lib/jobs";
 
@@ -21,7 +24,7 @@ async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
     notFound();
   }
   const { user } = await requireUser();
-  const [job, tracked, now] = await Promise.all([loadJobById(id), loadTrackedStatuses(user.id), requestTime()]);
+  const [job, tracked, profile, now] = await Promise.all([loadJobById(id), loadTrackedStatuses(user.id), loadProfile(user.id), requestTime()]);
   if (!job || job.source_ats === "mail") {
     notFound();
   }
@@ -39,7 +42,8 @@ async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
       <div className="mt-6 flex flex-wrap gap-3">
         <TrackButtons
           jobId={job.id}
-          status={tracked.get(job.id) ?? null}
+          applicationId={tracked.get(job.id)?.applicationId ?? null}
+          status={tracked.get(job.id)?.status ?? null}
           applyUrl={job.apply_url}
           actionLabel={actionLabel(job.opportunity_type as OpportunityType)}
         />
@@ -111,10 +115,25 @@ async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
           <p>Portal: {job.source_portal}.</p>
         </Section>
         <Section title="Verification">
-          <p>Status: {job.verification_status.replaceAll("_", " ")}.</p>
-          <p>{job.last_verified_at ? `Last verified ${postedLabel(job.last_verified_at, now).replace(/^Posted /, "")}.` : "Last verification time is not recorded."}</p>
-          <p>{job.discovered_at ? `First stored ${job.discovered_at.slice(0, 10)}.` : "Discovery time is not recorded."}</p>
+          <p>{sourceProvenance({ sourceAts: job.source_ats, verificationStatus: job.verification_status, organizationType: job.organization_type })}.</p>
+          <p>Source trust: {job.verification_status.replaceAll("_", " ")}.</p>
+          <p>
+            <HealthMark availability={job.availability_state} linkHealth={job.link_health} checkedAt={job.health_checked_at} evidence={job.health_evidence} deadline={job.application_deadline} now={now} />
+            {job.health_checked_at ? null : " The health agent has not checked this link yet."}
+          </p>
+          {job.health_evidence ? <p>{job.health_evidence}</p> : null}
+          <p>{job.published_at ? `Originally published ${job.published_at.slice(0, 10)}.` : `Source date ${job.posted_at.slice(0, 10)}. Grow Track does not treat the day it stored this row as the publication date.`}</p>
+          <p>{job.discovered_at ? `First stored by Grow Track ${job.discovered_at.slice(0, 10)}.` : "Discovery time is not recorded."}</p>
+          <p>{job.last_verified_at ? `Last source verification ${postedLabel(job.last_verified_at, now).replace(/^Posted /, "")}.` : "Last source verification time is not recorded."}</p>
+          <p>{job.health_checked_at ? `Link checked ${postedLabel(job.health_checked_at, now).replace(/^Posted /, "")}.` : null}</p>
+          {job.organization_id ? <p><Link href={`/dashboard/organizations/${job.organization_id}`} className="text-primary">Organization record</Link></p> : null}
         </Section>
+        <Fit job={job} profile={profile?.student_profile_json ?? null} />
+        <ReferralPanel
+          applicationId={tracked.get(job.id)?.applicationId ?? null}
+          company={job.company}
+          draft={referralDraft({ title: job.title, company: job.company, skills: profile?.student_profile_json.skills ?? [] })}
+        />
         <Section title="Related opportunities">
           {related.length === 0 ? <p>No other stored records from {job.company}.</p> : (
             <ul className="space-y-2">
@@ -129,6 +148,35 @@ async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
         </Section>
       </div>
     </div>
+  );
+}
+
+function Fit({
+  job,
+  profile,
+}: {
+  job: { title: string; description_snippet: string | null; required_skills: string[]; research_fields: string[]; education_level: string | null; country: string | null };
+  profile: { skills: string[]; degree: string; preferredCountries: string[]; researchInterests: string[] } | null;
+}) {
+  const match = explainMatch({
+    profileSkills: profile?.skills ?? [],
+    degree: profile?.degree ?? "",
+    preferredCountries: profile?.preferredCountries ?? [],
+    interests: profile?.researchInterests ?? [],
+    title: job.title,
+    description: job.description_snippet ?? "",
+    requiredSkills: job.required_skills,
+    researchFields: job.research_fields,
+    educationLevel: job.education_level,
+    country: job.country,
+  });
+  return (
+    <Section title="Fit">
+      <p>{match.percent === null ? "No match percentage." : `Skill overlap ${match.percent}%.`}</p>
+      <p>{match.matchedSkills.length ? `Matching stated skills: ${match.matchedSkills.join(", ")}.` : "No stated required skill matched."}</p>
+      <p>{match.missingSkills.length ? `Missing stated skills: ${match.missingSkills.join(", ")}.` : "No missing required skill is stored."}</p>
+      {match.notes.map((note) => <p key={note}>{note}</p>)}
+    </Section>
   );
 }
 

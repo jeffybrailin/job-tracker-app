@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { needsHistoryReview, needsSubmissionReview } from "@/lib/application-status";
 import { EXPERIENCE_BANDS, mapJob } from "@/lib/jobs";
+import { freshnessWindow } from "@/lib/health";
 import { categoryTypes, defaultCityForCategory, FUNDING_TYPES, RESEARCH_FIELD_TAGS, type ExploreCategory } from "@/lib/opportunity";
 import { emptyLinks, parseLinks } from "@/lib/profile";
 import { parseStudentProfile } from "@/lib/opportunity";
@@ -16,7 +17,7 @@ import {
 import type { ApplicationStatus, Job, Profile } from "@/lib/types/database";
 
 const JOB_COLUMNS =
-  "id, external_id, company, title, location, apply_url, source_ats, description_snippet, posted_at, is_stale, created_at, role_category, experience_band, city, company_type, source_portal, freshness_status, opportunity_type, country, work_arrangement, remote_eligibility, eligibility_for_india, education_level, published_at, discovered_at, last_verified_at, application_deadline, duration_text, funding_details, compensation_type, stipend_min, stipend_max, compensation_currency, listing_status, verification_status, research_fields, required_skills, required_documents, official_source_url, deadline_timezone, travel_support, accommodation_support, visa_support, compensation_period, eligible_countries, field_provenance, organization_type, program_start_date";
+  "id, external_id, company, title, location, apply_url, source_ats, description_snippet, posted_at, is_stale, created_at, role_category, experience_band, city, company_type, source_portal, freshness_status, opportunity_type, country, work_arrangement, remote_eligibility, eligibility_for_india, education_level, published_at, discovered_at, last_verified_at, application_deadline, duration_text, funding_details, compensation_type, stipend_min, stipend_max, compensation_currency, listing_status, verification_status, research_fields, required_skills, required_documents, official_source_url, deadline_timezone, travel_support, accommodation_support, visa_support, compensation_period, eligible_countries, field_provenance, organization_type, organization_id, program_start_date, availability_state, link_health, health_checked_at, health_http_status, health_final_url, health_method, health_confidence, health_evidence, health_failure";
 
 export async function requestTime() {
   await connection();
@@ -103,6 +104,9 @@ export type JobSearch = {
   duration?: string;
   stipend?: string;
   starts?: string;
+  availability?: string;
+  arrangement?: string;
+  deadline?: string;
 };
 
 function searchToken(value: string | undefined) {
@@ -182,12 +186,24 @@ export async function searchJobs(query: JobSearch = {}) {
     request = request.eq("company_type", "High-Growth Startup").eq("is_stale", false);
   }
   const now = await requestTime();
-  if (query.freshness === "24h") {
-    request = request.gte("posted_at", new Date(now - 24 * 60 * 60 * 1000).toISOString()).eq("is_stale", false);
-  } else if (query.freshness === "7d") {
-    request = request.gte("posted_at", new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString()).eq("is_stale", false);
-  } else if (query.freshness !== "any") {
+  const window = freshnessWindow(query.freshness || "active", now);
+  if (window.since) {
+    request = request.gte("posted_at", window.since);
+  }
+  const availabilityHides = query.availability === "closed" || query.availability === "expired" || query.availability === "paused";
+  if (window.stale === "hide" && !availabilityHides) {
     request = request.eq("is_stale", false);
+  } else if (window.stale === "only") {
+    request = request.eq("is_stale", true);
+  }
+  if (query.availability && ["open", "closing_soon", "closed", "expired", "upcoming", "paused", "unknown", "requires_manual"].includes(query.availability)) {
+    request = request.eq("availability_state", query.availability);
+  }
+  if (query.arrangement && ["onsite", "hybrid", "remote"].includes(query.arrangement)) {
+    request = request.eq("work_arrangement", query.arrangement);
+  }
+  if (query.deadline === "14d") {
+    request = request.gte("application_deadline", new Date(now).toISOString()).lte("application_deadline", new Date(now + 14 * 24 * 60 * 60 * 1000).toISOString());
   }
   if (query.sort === "discovered") {
     request = request.order("discovered_at", { ascending: false, nullsFirst: false });
@@ -253,16 +269,16 @@ export async function loadTrackedStatuses(userId: string) {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("applications")
-    .select("job_id, status")
+    .select("id, job_id, status")
     .eq("user_id", userId)
     .is("removed_at", null);
   if (error) {
     throw new Error(error.message);
   }
-  const tracked = new Map<string, ApplicationStatus>();
+  const tracked = new Map<string, { applicationId: string; status: ApplicationStatus }>();
   for (const row of data ?? []) {
     if (row.job_id) {
-      tracked.set(row.job_id, row.status as ApplicationStatus);
+      tracked.set(row.job_id, { applicationId: row.id, status: row.status as ApplicationStatus });
     }
   }
   return tracked;
@@ -311,6 +327,8 @@ export type DeskCard = {
   atsScore: number | null;
   needsReview: boolean;
   needsHistoryReview: boolean;
+  availability: string | null;
+  listingStatus: string | null;
 };
 
 export type MailRow = {
@@ -332,7 +350,7 @@ export async function loadDesk(userId: string) {
   const [applications, fresh, analyses, events, history] = await Promise.all([
     supabase
       .from("applications")
-      .select("id, status, job_id, manual_company, manual_title, manual_url, jobs ( title, company, city, apply_url )")
+      .select("id, status, job_id, manual_company, manual_title, manual_url, jobs ( title, company, city, apply_url, availability_state, listing_status, health_evidence )")
       .eq("user_id", userId)
       .is("removed_at", null)
       .order("last_updated", { ascending: false })
@@ -425,6 +443,8 @@ export async function loadDesk(userId: string) {
       atsScore: row.job_id ? scores.get(row.job_id) ?? null : null,
       needsReview: needsSubmissionReview(row.status, timeline),
       needsHistoryReview: needsHistoryReview(timeline),
+      availability: job?.availability_state ?? null,
+      listingStatus: job?.listing_status ?? null,
     };
   });
 
@@ -461,11 +481,22 @@ function embedJob(value: unknown) {
   if (!row || typeof row !== "object") {
     return null;
   }
-  const job = row as { title?: string; company?: string; city?: string; apply_url?: string };
+  const job = row as {
+    title?: string;
+    company?: string;
+    city?: string;
+    apply_url?: string;
+    availability_state?: string | null;
+    listing_status?: string | null;
+    health_evidence?: string | null;
+  };
   return {
     title: job.title ?? "",
     company: job.company ?? "",
     city: job.city ?? "",
     apply_url: job.apply_url ?? "",
+    availability_state: job.availability_state ?? null,
+    listing_status: job.listing_status ?? null,
+    health_evidence: job.health_evidence ?? null,
   };
 }

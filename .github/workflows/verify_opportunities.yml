@@ -1,0 +1,29 @@
+name: Verify opportunity health
+
+# GitHub schedules this file only after it is on the default branch.
+# The feature branch can be run with workflow_dispatch once the file is on that branch,
+# but a schedule on a non-default branch does not run.
+
+on:
+  schedule:
+    - cron: "15 */12 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: opportunity-health
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check a bounded set of opportunity links
+        run: python scripts/verify_opportunities.py --limit 40
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

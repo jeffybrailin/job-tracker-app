@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { ApplicationReview } from "@/components/application-review";
+import { AvailabilityNote } from "@/components/availability-note";
 import { StatusBadge } from "@/components/ui/badge";
 import { loadDesk, loadJobs, requestTime, requireUser } from "@/lib/dashboard-data";
 import { postedLabel } from "@/lib/jobs";
@@ -48,8 +49,9 @@ async function Overview() {
                     </div>
                     <StatusBadge status={card.status} />
                   </div>
-                  {card.needsReview ? <ApplicationReview applicationId={card.id} /> : null}
-                  {card.needsHistoryReview ? <ApplicationReview applicationId={card.id} variant="history" /> : null}
+                  {card.needsReview ? <ApplicationReview applicationId={card.id} applyUrl={card.applyUrl} /> : null}
+                  {card.needsHistoryReview ? <ApplicationReview applicationId={card.id} applyUrl={card.applyUrl} variant="history" /> : null}
+                  <AvailabilityNote availability={card.availability} listingStatus={card.listingStatus} status={card.status} />
                 </li>
               ))}
             </ul>

@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { AlertsBoard } from "@/components/alerts-board";
+import { OpportunityNotices } from "@/components/opportunity-notices";
 import { PageHeader } from "@/components/page-header";
 import {
   blankProfile,
@@ -34,10 +35,11 @@ async function Alerts() {
         description="Choose roles, experience, and cities. New matches are marked when they fit the rule you save."
       />
       <div className="mt-8">
+        <OpportunityNotices userId={user.id} />
         <AlertsBoard
           jobs={jobs}
           preferences={record.alert_preferences_json}
-          tracked={Object.fromEntries(tracked)}
+          tracked={Object.fromEntries([...tracked].map(([id, row]) => [id, row.status]))}
           now={await requestTime()}
         />
       </div>

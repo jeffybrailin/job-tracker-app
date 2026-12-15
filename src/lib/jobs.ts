@@ -99,7 +99,17 @@ export function mapJob(row: Record<string, unknown>): Job {
     deadline_state: deadlineState(row.field_provenance),
     deadline_conflict: provenanceText(row.field_provenance, "deadline_conflict"),
     organization_type: textOrNull(row.organization_type),
+    organization_id: textOrNull(row.organization_id),
     program_start_date: textOrNull(row.program_start_date),
+    availability_state: textOrNull(row.availability_state),
+    link_health: textOrNull(row.link_health),
+    health_checked_at: textOrNull(row.health_checked_at),
+    health_http_status: numberOrNull(row.health_http_status),
+    health_final_url: textOrNull(row.health_final_url),
+    health_method: textOrNull(row.health_method),
+    health_confidence: textOrNull(row.health_confidence),
+    health_evidence: textOrNull(row.health_evidence),
+    health_failure: textOrNull(row.health_failure),
   };
 }
 

@@ -5,6 +5,7 @@ import { setApplicationStatus, type ProfileActionState } from "@/app/dashboard/a
 import { ApplicationReview } from "@/components/application-review";
 import { Button } from "@/components/ui/button";
 import { APPLICATION_STATUSES, statusLabel } from "@/lib/application-status";
+import { AvailabilityNote } from "@/components/availability-note";
 import type { DeskCard } from "@/lib/dashboard-data";
 import type { ApplicationStatus } from "@/lib/types/database";
 
@@ -31,8 +32,9 @@ export function KanbanBoard({ cards }: { cards: DeskCard[] }) {
                     {card.atsScore !== null ? <span>Match {card.atsScore}</span> : null}
                     {card.mailed ? <span>Email linked</span> : null}
                   </div>
-                  {card.needsReview ? <ApplicationReview applicationId={card.id} /> : null}
-                  {card.needsHistoryReview ? <ApplicationReview applicationId={card.id} variant="history" /> : null}
+                  {card.needsReview ? <ApplicationReview applicationId={card.id} applyUrl={card.applyUrl} /> : null}
+                  {card.needsHistoryReview ? <ApplicationReview applicationId={card.id} applyUrl={card.applyUrl} variant="history" /> : null}
+                  <AvailabilityNote availability={card.availability} listingStatus={card.listingStatus} status={card.status} />
                   <StageSelect id={card.id} status={card.status} />
                 </article>
               ))}

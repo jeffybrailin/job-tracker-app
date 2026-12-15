@@ -862,6 +862,107 @@ export async function addManualApplication(
   return { saved: true, message: "Application added." };
 }
 
+export async function followOrganization(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const organizationId = String(formData.get("organization_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(organizationId)) {
+    return;
+  }
+  const { error } = await supabase.from("organization_follows").insert({
+    user_id: user.id,
+    organization_id: organizationId,
+  });
+  if (error && !/duplicate|23505/i.test(error.message)) {
+    throw new Error(error.message);
+  }
+  revalidatePath("/dashboard/organizations");
+  revalidatePath(`/dashboard/organizations/${organizationId}`);
+}
+
+export async function unfollowOrganization(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const organizationId = String(formData.get("organization_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(organizationId)) {
+    return;
+  }
+  const { error } = await supabase
+    .from("organization_follows")
+    .delete()
+    .eq("user_id", user.id)
+    .eq("organization_id", organizationId);
+  if (error) {
+    throw new Error(error.message);
+  }
+  revalidatePath("/dashboard/organizations");
+  revalidatePath(`/dashboard/organizations/${organizationId}`);
+}
+
+export async function markNoticeRead(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const noticeId = String(formData.get("notice_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(noticeId)) {
+    return;
+  }
+  const { error } = await supabase
+    .from("opportunity_notices")
+    .update({ read_at: new Date().toISOString() })
+    .eq("id", noticeId)
+    .eq("user_id", user.id)
+    .is("read_at", null);
+  if (error) {
+    throw new Error(error.message);
+  }
+  revalidatePath("/dashboard/alerts");
+}
+
+export async function saveReferralContact(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const applicationId = String(formData.get("application_id") ?? "");
+  const contact = String(formData.get("contact") ?? "").trim();
+  const note = String(formData.get("note") ?? "").trim();
+  if (!/^[0-9a-f-]{36}$/i.test(applicationId)) {
+    return { error: "Save the opportunity before recording a contact." };
+  }
+  if (!contact || contact.length > 200) {
+    return { error: "Enter a contact you already know, in 200 characters or fewer." };
+  }
+  if (note.length > 500) {
+    return { error: "The note must be 500 characters or fewer." };
+  }
+  const { data, error: readError } = await supabase
+    .from("applications")
+    .select("id, notes, user_id")
+    .eq("id", applicationId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (readError) {
+    return { error: readError.message };
+  }
+  if (!data || !ownsRecord(user.id, data.user_id)) {
+    return { error: "That application is not in your account." };
+  }
+  const line = note
+    ? `Referral contact (entered by you): ${contact} — ${note}`
+    : `Referral contact (entered by you): ${contact}`;
+  const next = [data.notes?.trim(), line].filter(Boolean).join("\n");
+  if (next.length > 2000) {
+    return { error: "Notes are full. Shorten the existing note before adding a contact." };
+  }
+  const { error } = await supabase
+    .from("applications")
+    .update({ notes: next })
+    .eq("id", applicationId)
+    .eq("user_id", user.id);
+  if (error) {
+    return { error: error.message };
+  }
+  revalidatePipeline();
+  return { saved: true, message: "Contact saved on this application." };
+}
+
 export async function signOut() {
   const supabase = await createClient();
   await supabase.auth.signOut();

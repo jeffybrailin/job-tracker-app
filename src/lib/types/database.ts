@@ -155,7 +155,17 @@ export interface Job {
   deadline_state: string | null;
   deadline_conflict: string | null;
   organization_type: string | null;
+  organization_id: string | null;
   program_start_date: string | null;
+  availability_state: string | null;
+  link_health: string | null;
+  health_checked_at: string | null;
+  health_http_status: number | null;
+  health_final_url: string | null;
+  health_method: string | null;
+  health_confidence: string | null;
+  health_evidence: string | null;
+  health_failure: string | null;
 }
 
 export type ApplicationStatus =

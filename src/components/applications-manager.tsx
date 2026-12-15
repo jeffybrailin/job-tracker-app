@@ -9,6 +9,7 @@ import {
   type ProfileActionState,
 } from "@/app/dashboard/actions";
 import { ApplicationReview } from "@/components/application-review";
+import { AvailabilityNote } from "@/components/availability-note";
 import { KanbanBoard } from "@/components/kanban-board";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -31,6 +32,9 @@ export type ManagedApplication = {
   updated: string;
   needsReview: boolean;
   needsHistoryReview: boolean;
+  availability: string | null;
+  listingStatus: string | null;
+  deadline: string | null;
   history: { id: string; previous: string | null; next: string; source: string; at: string }[];
 };
 
@@ -76,6 +80,8 @@ export function ApplicationsManager({ rows }: { rows: ManagedApplication[] }) {
     atsScore: null,
     needsReview: row.needsReview,
     needsHistoryReview: row.needsHistoryReview,
+    availability: row.availability,
+    listingStatus: row.listingStatus,
   }));
 
   return (
@@ -159,7 +165,7 @@ function ApplicationRow({ row }: { row: ManagedApplication }) {
   const [noteState, noteAction, notePending] = useActionState(saveApplicationNotes, initial);
   const link = safeApplyUrl(row.applyUrl);
   return (
-    <li className="px-4 py-4">
+    <li id={`application-${row.id}`} className="px-4 py-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-[15px] font-semibold leading-5">{row.title}</h2>
@@ -171,8 +177,10 @@ function ApplicationRow({ row }: { row: ManagedApplication }) {
         <Button type="button" size="sm" variant="ghost" onClick={() => setOpen((value) => !value)}>{open ? "Hide details" : "View details"}</Button>
         {link ? <a href={link} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-[9px] px-3 text-sm font-medium text-primary">Open listing</a> : null}
       </div>
-      {row.needsReview ? <ApplicationReview applicationId={row.id} /> : null}
-      {row.needsHistoryReview ? <ApplicationReview applicationId={row.id} variant="history" /> : null}
+      <AvailabilityNote availability={row.availability} listingStatus={row.listingStatus} status={row.status} />
+      {row.deadline ? <p className="mt-1 font-mono text-[12px] text-muted">Deadline {row.deadline.slice(0, 10)}</p> : null}
+      {row.needsReview ? <ApplicationReview applicationId={row.id} applyUrl={row.applyUrl} /> : null}
+      {row.needsHistoryReview ? <ApplicationReview applicationId={row.id} applyUrl={row.applyUrl} variant="history" /> : null}
       {open ? (
         <div className="mt-3 space-y-4 border-t border-rule pt-3">
           <form action={statusAction} className="flex flex-wrap items-center gap-2">

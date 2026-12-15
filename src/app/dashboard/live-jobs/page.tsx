@@ -1,6 +1,7 @@
+import Link from "next/link";
 import { Suspense } from "react";
+import { ExploreIntro } from "@/components/explore-intro";
 import { LiveJobsBoard } from "@/components/live-jobs-board";
-import { PageHeader } from "@/components/page-header";
 import { loadDismissedIds, loadProfile, loadTrackedStatuses, requestTime, requireUser, searchJobs } from "@/lib/dashboard-data";
 import { defaultCityForCategory, profileHasPreferences, recommendationReasons, type ExploreCategory, type OpportunityFacts, type OpportunityType } from "@/lib/opportunity";
 import type { Job } from "@/lib/types/database";
@@ -39,6 +40,9 @@ async function LiveJobs({
     duration: one(params.duration),
     stipend: one(params.stipend),
     starts: one(params.starts),
+    availability: one(params.availability),
+    arrangement: one(params.arrangement),
+    deadline: one(params.deadline),
   };
   const page = Math.max(1, Number(one(params.page)) || 1);
   const { user } = await requireUser();
@@ -63,12 +67,19 @@ async function LiveJobs({
     result.jobs.map((job) => [job.id, student ? recommendationReasons(student, toFacts(job), now) : []]),
   );
 
+  const storedToday = result.jobs.filter((job) => {
+    const discovered = Date.parse(job.discovered_at || "");
+    return !Number.isNaN(discovered) && now - discovered < 24 * 60 * 60 * 1000;
+  }).length;
+  const statuses = Object.fromEntries([...tracked].map(([id, row]) => [id, row.status]));
+  const applicationIds = Object.fromEntries([...tracked].map(([id, row]) => [id, row.applicationId]));
+
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-      <PageHeader
-        title="Explore"
-        description="Stored opportunities from permitted career pages and checked research programs. India is the default for jobs. Research, fellowships, and scholarships show every stored country. A missing deadline is not treated as an open call."
-      />
+      <ExploreIntro storedToday={storedToday} />
+      <p className="mt-3 text-sm">
+        <Link href="/dashboard/organizations" className="text-primary">Organizations</Link>
+      </p>
       <div className="mt-6">
         <LiveJobsBoard
           jobs={result.jobs}
@@ -76,7 +87,8 @@ async function LiveJobs({
           page={result.page}
           filters={filters}
           now={now}
-          tracked={Object.fromEntries(tracked)}
+          tracked={statuses}
+          applicationIds={applicationIds}
           reasons={reasons}
           forYouReady={guided || Boolean(filters.q)}
         />

@@ -13,6 +13,9 @@ export function isNavActive(pathname: string, href: string) {
 }
 
 export function pageTitle(pathname: string) {
+  if (pathname.startsWith("/dashboard/organizations")) {
+    return "Organizations";
+  }
   const match = NAV_ITEMS.find((item) => isNavActive(pathname, item.href));
   return match?.label ?? "Grow Track";
 }
