@@ -4,6 +4,9 @@ import { useMemo, useState } from "react";
 import { useActionState } from "react";
 import { JobCard } from "@/components/job-card";
 import { saveAlertPreferences, type ProfileActionState } from "@/app/dashboard/actions";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { saveButtonLabel } from "@/lib/ui-state";
 import {
   EXPERIENCE_BANDS,
   INDIA_CITIES,
@@ -32,7 +35,10 @@ export function AlertsBoard({
   const [location, setLocation] = useState("all");
   const [source, setSource] = useState("all");
   const [hideStale, setHideStale] = useState(true);
+  const [paused, setPaused] = useState(preferences.rules[0]?.paused ?? false);
+  const [editing, setEditing] = useState(preferences.rules[0]?.id ?? "");
   const [state, action, pending] = useActionState(saveAlertPreferences, initial);
+  const editingRule = editing ? preferences.rules.find((rule) => rule.id === editing) ?? null : null;
 
   const visible = useMemo(
     () =>
@@ -57,7 +63,7 @@ export function AlertsBoard({
   return (
     <div className="space-y-8">
       <section className="border border-rule bg-card p-4 sm:p-5">
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <Select label="Job role" value={role} onChange={setRole} options={["all", ...ROLE_CATEGORIES]} />
           <Select
             label="Experience"
@@ -78,14 +84,9 @@ export function AlertsBoard({
             options={SOURCE_OPTIONS.map((option) => option.value)}
             labels={Object.fromEntries(SOURCE_OPTIONS.map((option) => [option.value, option.label]))}
           />
-          <label className="flex items-end gap-2 pb-2 text-sm text-ink">
-            <input
-              type="checkbox"
-              checked={hideStale}
-              onChange={(event) => setHideStale(event.target.checked)}
-            />
-            Hide stale (&gt;30 days)
-          </label>
+        </div>
+        <div className="mt-4">
+          <Switch checked={hideStale} onChange={setHideStale} label="Hide roles older than 30 days" />
         </div>
         <p className="mt-4 text-xs text-muted">
           {visible.length} role{visible.length === 1 ? "" : "s"} on this desk.
@@ -93,36 +94,42 @@ export function AlertsBoard({
       </section>
 
       <section className="border border-rule p-5">
-        <p className="text-[0.7rem] uppercase tracking-[0.22em] text-muted">Alert rule</p>
-        <h2 className="mt-2 font-display text-3xl tracking-tight">Watch the cities and roles you want.</h2>
-        <form action={action} className="mt-6 space-y-5">
-          <CheckGroup name="roles" legend="Roles" options={ROLE_CATEGORIES} selected={preferences.roles} />
-          <CheckGroup
-            name="experience"
-            legend="Experience"
-            options={EXPERIENCE_BANDS}
-            selected={preferences.experience}
-          />
-          <CheckGroup
-            name="locations"
-            legend="India cities"
-            options={INDIA_CITIES}
-            selected={preferences.locations}
-          />
-          <label className="flex items-center gap-2 text-sm text-ink">
-            <input type="checkbox" name="enabled" defaultChecked={preferences.enabled} />
-            Alerts enabled
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold text-ink">Alert rules</h2>
+          <Button type="button" variant="outline" size="sm" onClick={() => { setEditing(""); setPaused(false); }}>New rule</Button>
+        </div>
+        <ul className="mt-4 space-y-2">
+          {preferences.rules.length === 0 ? <li className="text-sm text-muted">No alert rules yet.</li> : preferences.rules.map((rule) => (
+            <li key={rule.id} className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] bg-surface px-3 py-2">
+              <button type="button" className="text-left text-sm font-medium" onClick={() => { setEditing(rule.id); setPaused(rule.paused); }}>{rule.name}</button>
+              <form action={action}>
+                <input type="hidden" name="intent" value="pause" />
+                <input type="hidden" name="rule_id" value={rule.id} />
+                <input type="hidden" name="paused" value={rule.paused ? "" : "on"} />
+                <Button type="submit" size="sm" variant="ghost">{rule.paused ? "Resume" : "Pause"}</Button>
+              </form>
+            </li>
+          ))}
+        </ul>
+        <form key={editingRule?.id ?? "new"} action={action} className="mt-6 space-y-5">
+          <input type="hidden" name="intent" value="save" />
+          <input type="hidden" name="rule_id" value={editingRule?.id ?? ""} />
+          <label className="block text-sm text-ink">Rule name
+            <input name="rule_name" defaultValue={editingRule?.name ?? "Job alerts"} className="mt-2 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
           </label>
+          <CheckGroup name="roles" legend="Roles" options={ROLE_CATEGORIES} selected={editingRule?.roles ?? []} />
+          <CheckGroup name="experience" legend="Experience" options={EXPERIENCE_BANDS} selected={editingRule?.experience ?? []} />
+          <CheckGroup name="locations" legend="Cities" options={INDIA_CITIES} selected={editingRule?.locations ?? []} />
+          <Switch checked={paused} onChange={setPaused} name="paused" label={paused ? "Rule paused" : "Rule active"} />
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="submit"
-              disabled={pending}
-              className="bg-ink px-4 py-2 text-sm text-paper disabled:opacity-60"
-            >
-              {pending ? "Saving…" : "Save alert rule"}
-            </button>
-            {state.message ? <p className="text-sm text-ink">{state.message}</p> : null}
-            {state.error ? <p className="text-sm text-accent">{state.error}</p> : null}
+            <Button type="submit" loading={pending} tone={state.error ? "error" : "default"}>
+              {saveButtonLabel(pending, Boolean(state.saved) && !pending && !state.error)}
+            </Button>
+            {editingRule ? (
+              <Button type="submit" name="intent" value="delete" variant="ghost" disabled={pending}>Delete rule</Button>
+            ) : null}
+            {!pending && state.saved && !state.error ? <p className="text-sm text-fresh" role="status">{state.message}</p> : null}
+            {state.error ? <p className="text-sm text-stale" role="alert">{state.error}</p> : null}
           </div>
         </form>
       </section>
@@ -191,7 +198,7 @@ function CheckGroup({
 }) {
   return (
     <fieldset>
-      <legend className="text-xs uppercase tracking-[0.16em] text-muted">{legend}</legend>
+      <legend className="text-sm font-medium text-ink">{legend}</legend>
       <div className="mt-3 flex flex-wrap gap-3">
         {options.map((option) => (
           <label key={option} className="flex items-center gap-2 text-sm text-ink">

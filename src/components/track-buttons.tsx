@@ -1,7 +1,15 @@
 "use client";
 
 import { useActionState } from "react";
-import { trackJob, type ProfileActionState } from "@/app/dashboard/actions";
+import {
+  confirmApplication,
+  saveJob,
+  startApplication,
+  type ProfileActionState,
+} from "@/app/dashboard/actions";
+import { Button } from "@/components/ui/button";
+import { StatusBadge } from "@/components/ui/badge";
+import { safeApplyUrl } from "@/lib/application-status";
 import type { ApplicationStatus } from "@/lib/types/database";
 
 const initial: ProfileActionState = {};
@@ -9,44 +17,75 @@ const initial: ProfileActionState = {};
 export function TrackButtons({
   jobId,
   status,
+  applyUrl,
 }: {
   jobId: string;
   status: ApplicationStatus | null;
+  applyUrl: string;
 }) {
-  const [state, action, pending] = useActionState(trackJob, initial);
-  const label = state.message ?? (status ? `In pipeline · ${status}` : null);
+  const [saved, saveAction, savePending] = useActionState(saveJob, initial);
+  const [started, startAction, startPending] = useActionState(startApplication, initial);
+  const [confirmed, confirmAction, confirmPending] = useActionState(confirmApplication, initial);
+  const pending = savePending || startPending || confirmPending;
+  const safeUrl = safeApplyUrl(applyUrl);
+  const showPrompt = Boolean(started.prompt) && !confirmed.message;
+  const message = confirmed.message ?? started.message ?? saved.message;
+  const error = confirmed.error ?? started.error ?? saved.error;
 
   return (
-    <form action={action} className="flex flex-wrap items-center gap-2">
-      <input type="hidden" name="job_id" value={jobId} />
-      <button
-        type="submit"
-        name="status"
-        value="saved"
-        disabled={pending}
-        className="bg-ink px-3 py-1.5 text-xs text-paper disabled:opacity-60"
-      >
-        {pending ? "Saving…" : "Track"}
-      </button>
-      <button
-        type="submit"
-        name="status"
-        value="applied"
-        disabled={pending}
-        className="border border-rule px-3 py-1.5 text-xs text-ink hover:border-ink disabled:opacity-60"
-      >
-        Applied
-      </button>
-      {label ? (
-        <span className="text-xs text-ink" role="status">
-          {label}
-        </span>
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <form action={saveAction}>
+          <input type="hidden" name="job_id" value={jobId} />
+          <Button type="submit" variant="outline" size="sm" loading={savePending} disabled={pending && !savePending}>
+            Save job
+          </Button>
+        </form>
+        <form
+          action={startAction}
+          onSubmit={() => {
+            if (safeUrl) {
+              window.open(safeUrl, "_blank", "noopener,noreferrer");
+            }
+          }}
+        >
+          <input type="hidden" name="job_id" value={jobId} />
+          <Button type="submit" size="sm" loading={startPending} disabled={!safeUrl || (pending && !startPending)}>
+            Apply
+          </Button>
+        </form>
+        {status ? <StatusBadge status={status} /> : null}
+      </div>
+      {safeUrl ? null : (
+        <p className="text-[13px] text-muted">This role has no verified application link.</p>
+      )}
+      {showPrompt ? (
+        <form action={confirmAction} className="rounded-[10px] bg-surface px-3 py-3">
+          <input type="hidden" name="job_id" value={jobId} />
+          <p className="text-sm text-ink">Did you submit this application?</p>
+          <p className="mt-1 text-[13px] leading-5 text-muted">
+            Opening the career site does not mean it was submitted. Grow Track cannot see that page.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button type="submit" name="submitted" value="yes" size="sm" loading={confirmPending}>
+              Yes, I submitted it
+            </Button>
+            <Button type="submit" name="submitted" value="no" size="sm" variant="outline" disabled={confirmPending}>
+              Not yet
+            </Button>
+          </div>
+        </form>
       ) : null}
-      {state.error ? (
-        <span className="text-xs text-accent" role="alert">
-          {state.error}
-        </span>
+      {message ? (
+        <p className="text-[13px] text-ink" role="status">
+          {message}
+        </p>
       ) : null}
-    </form>
+      {error ? (
+        <p className="text-[13px] text-stale" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
   );
 }

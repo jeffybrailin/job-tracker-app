@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { KanbanBoard } from "@/components/kanban-board";
-import { LiveTicker } from "@/components/live-ticker";
+import { ApplicationReview } from "@/components/application-review";
+import { StatusBadge } from "@/components/ui/badge";
 import { loadDesk, loadJobs, requestTime, requireUser } from "@/lib/dashboard-data";
 import { postedLabel } from "@/lib/jobs";
 
 export default function DashboardPage() {
   return (
-    <Suspense fallback={<p className="px-6 py-10 text-sm text-muted">Opening the ledger…</p>}>
+    <Suspense fallback={<p className="px-6 py-10 text-sm text-muted">Loading overview…</p>}>
       <Overview />
     </Suspense>
   );
@@ -19,30 +19,48 @@ async function Overview() {
   const now = await requestTime();
   const drops = jobs.filter((job) => !job.is_stale).slice(0, 5);
 
+  const attention = desk.cards.filter((card) => card.needsReview || card.needsHistoryReview);
+
   return (
-    <div>
-      <LiveTicker jobs={jobs} />
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-4 py-8 sm:px-6">
-        <div>
-          <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">Overview</p>
-          <h1 className="mt-3 font-display text-3xl font-semibold leading-tight sm:text-4xl tracking-tight">Your career, in motion.</h1>
-        </div>
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6">
+        <h1 className="text-[28px] font-semibold leading-8 text-ink">Overview</h1>
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Metric label="Active applications" value={String(desk.active)} detail="Saved through offer" />
-          <Metric label="Interviews / assessments" value={String(desk.interviews)} detail="Waiting on you or them" />
+          <Metric label="Interviews and assessments" value={String(desk.interviews)} detail="Waiting on you or the company" />
           <Metric label="Fresh India roles" value={String(desk.fresh)} detail="Posted in the last 24 hours" />
-          <Metric label="Avg ATS score" value={desk.avgAts === null ? "—" : String(desk.avgAts)} detail="Across saved tailoring runs" />
+          <Metric label="Average match score" value={desk.avgAts === null ? "—" : String(desk.avgAts)} detail="From resume checks you have run" />
         </section>
         <section>
-          <h2 className="mb-3 font-display text-3xl tracking-tight">Pipeline</h2>
-          <KanbanBoard cards={desk.cards} />
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="text-lg font-semibold text-ink">Needs a decision</h2>
+            <Link href="/dashboard/tracker" className="text-sm text-primary">Applications</Link>
+          </div>
+          {attention.length === 0 ? (
+            <p className="rounded-[10px] border border-rule bg-card px-4 py-4 text-sm text-muted">Nothing needs a status correction.</p>
+          ) : (
+            <ul className="divide-y divide-rule rounded-[10px] border border-rule bg-card">
+              {attention.map((card) => (
+                <li key={card.id} className="px-4 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-[15px] font-medium">{card.title}</p>
+                      <p className="text-[13px] text-muted">{card.company}</p>
+                    </div>
+                    <StatusBadge status={card.status} />
+                  </div>
+                  {card.needsReview ? <ApplicationReview applicationId={card.id} /> : null}
+                  {card.needsHistoryReview ? <ApplicationReview applicationId={card.id} variant="history" /> : null}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
         <div className="grid gap-6 lg:grid-cols-2">
-          <section className="border border-rule bg-card">
+          <section className="rounded-xl border border-rule bg-card">
             <header className="flex items-baseline justify-between border-b border-rule px-4 py-3">
-              <h2 className="font-display text-2xl tracking-tight">Recently discovered jobs</h2>
-              <Link href="/dashboard/live-jobs" className="text-sm underline decoration-rule underline-offset-4">
-                View all in live feed
+              <h2 className="text-lg font-semibold text-ink">Recent jobs</h2>
+              <Link href="/dashboard/live-jobs" className="text-sm text-primary underline decoration-primary/30 underline-offset-4">
+                Find jobs
               </Link>
             </header>
             <ul className="divide-y divide-rule">
@@ -51,18 +69,18 @@ async function Overview() {
                   <p className="text-sm text-ink">
                     {job.title} <span className="text-muted">· {job.company}</span>
                   </p>
-                  <p className="mt-1 font-mono text-[0.68rem] text-muted">
+                  <p className="mt-1 text-[13px] text-muted">
                     {job.city} · {postedLabel(job.posted_at, now)}
                   </p>
                 </li>
               ))}
             </ul>
           </section>
-          <section className="border border-rule bg-card">
+          <section className="rounded-xl border border-rule bg-card">
             <header className="flex items-baseline justify-between border-b border-rule px-4 py-3">
-              <h2 className="font-display text-2xl tracking-tight">Recruitment updates</h2>
-              <Link href="/dashboard/mail-agents" className="text-sm underline decoration-rule underline-offset-4">
-                Open email tracking
+              <h2 className="text-lg font-semibold text-ink">Email tracking</h2>
+              <Link href="/dashboard/mail-agents" className="text-sm text-primary underline decoration-primary/30 underline-offset-4">
+                Open
               </Link>
             </header>
             <ul className="divide-y divide-rule">
@@ -81,17 +99,16 @@ async function Overview() {
             </ul>
           </section>
         </div>
-      </div>
     </div>
   );
 }
 
 function Metric({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
-    <div className="rounded-2xl border border-rule bg-card px-5 py-5 shadow-sm transition-transform hover:-translate-y-0.5">
-      <p className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-muted">{label}</p>
-      <p className="mt-3 font-display text-4xl tracking-tight">{value}</p>
-      <p className="mt-2 text-xs text-muted">{detail}</p>
+    <div className="rounded-xl border border-rule bg-card px-4 py-4">
+      <p className="text-[13px] text-muted">{label}</p>
+      <p className="mt-2 text-[22px] font-semibold leading-none text-ink">{value}</p>
+      <p className="mt-2 text-[13px] text-muted">{detail}</p>
     </div>
   );
 }

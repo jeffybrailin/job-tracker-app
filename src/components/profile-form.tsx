@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useActionState } from "react";
 import { saveProfile, type ProfileActionState } from "@/app/dashboard/actions";
+import { Button } from "@/components/ui/button";
 import {
   isValidProfileUrl,
   profileCompleteness,
@@ -36,9 +37,7 @@ export function ProfileForm({ profile }: { profile: Profile }) {
     <form action={action} className="space-y-8">
       <div className="border border-rule bg-card px-4 py-4">
         <div className="flex items-baseline justify-between gap-4">
-          <p className="text-[0.7rem] uppercase tracking-[0.22em] text-muted">
-            Profile completeness
-          </p>
+          <p className="text-[13px] text-muted">Profile completeness</p>
           <p className="font-mono text-sm text-ink">
             {completeness.done}/{completeness.total}
           </p>
@@ -86,9 +85,7 @@ export function ProfileForm({ profile }: { profile: Profile }) {
       </div>
 
       <fieldset className="space-y-6">
-        <legend className="text-[0.7rem] uppercase tracking-[0.22em] text-muted">
-          Proof of work
-        </legend>
+        <legend className="text-sm font-medium text-ink">Links</legend>
         <div className="grid gap-6 sm:grid-cols-2">
           {linkFields.map((field) => {
             const value = links[field.name];
@@ -113,13 +110,9 @@ export function ProfileForm({ profile }: { profile: Profile }) {
       </fieldset>
 
       <div className="border-t border-rule pt-6">
-        <button
-          type="submit"
-          disabled={pending || Boolean(invalidLink)}
-          className="bg-ink px-5 py-2.5 text-sm text-paper disabled:opacity-60"
-        >
-          {pending ? "Saving…" : "Save profile"}
-        </button>
+        <Button type="submit" loading={pending} disabled={Boolean(invalidLink)}>
+          Update profile
+        </Button>
       </div>
     </form>
   );

@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useActionState } from "react";
 import { saveParsedResume, type ProfileActionState } from "@/app/dashboard/actions";
+import { Button } from "@/components/ui/button";
 import type { ParsedResume } from "@/lib/types/database";
 
 const initial: ProfileActionState = {};
@@ -39,12 +40,18 @@ export function ResumeStudio({ initialResume }: { initialResume: ParsedResume })
 
   return (
     <section className="border border-rule bg-card p-5 sm:p-6">
-      <p className="text-[0.7rem] uppercase tracking-[0.22em] text-muted">Resume</p>
-      <h2 className="mt-2 font-display text-3xl tracking-tight">LinkedIn PDF or a resume.</h2>
+      <h2 className="text-lg font-semibold text-ink">Resume</h2>
       <p className="mt-2 max-w-xl text-sm leading-6 text-muted">
         Drop a PDF. The parser fills experience, education, skills, and projects, then you can edit the cards.
       </p>
-      <label className="mt-6 flex cursor-pointer flex-col items-center border border-dashed border-rule bg-paper px-4 py-8 text-center">
+      <label
+        className="mt-6 flex cursor-pointer flex-col items-center rounded-[10px] border border-dashed border-rule bg-paper px-4 py-8 text-center"
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          onFile(event.dataTransfer.files?.[0] ?? null);
+        }}
+      >
         <span className="text-sm text-ink">{pending ? "Reading the PDF…" : "Drop a PDF here, or choose a file"}</span>
         <input
           type="file"
@@ -93,7 +100,7 @@ export function ResumeStudio({ initialResume }: { initialResume: ParsedResume })
               <input
                 value={item.role}
                 onChange={(event) => updateExperience(index, { role: event.target.value })}
-                className="w-full bg-transparent font-display text-xl"
+                className="w-full bg-transparent text-base font-medium text-ink"
                 aria-label="Role"
               />
               <input
@@ -141,10 +148,10 @@ export function ResumeStudio({ initialResume }: { initialResume: ParsedResume })
               <input
                 value={item.name}
                 onChange={(event) => updateProject(index, { name: event.target.value })}
-                className="w-full bg-transparent font-display text-xl"
+                className="w-full bg-transparent text-base font-medium text-ink"
                 aria-label="Project"
               />
-              <p className="mt-2 text-xs uppercase tracking-[0.14em] text-muted">
+              <p className="mt-2 text-xs text-muted">
                 {item.tech_stack.join(" · ")}
               </p>
               <textarea
@@ -157,13 +164,7 @@ export function ResumeStudio({ initialResume }: { initialResume: ParsedResume })
           ))}
         </CardList>
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="submit"
-            disabled={saving}
-            className="border border-ink px-4 py-2 text-sm text-ink disabled:opacity-60"
-          >
-            {saving ? "Saving…" : "Save resume cards"}
-          </button>
+          <Button type="submit" variant="outline" loading={saving}>Save resume</Button>
           {state.message ? <p className="text-sm">{state.message}</p> : null}
           {state.error ? <p className="text-sm text-accent">{state.error}</p> : null}
         </div>
@@ -202,7 +203,7 @@ export function ResumeStudio({ initialResume }: { initialResume: ParsedResume })
 function CardList({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div>
-      <h3 className="text-xs uppercase tracking-[0.16em] text-muted">{title}</h3>
+      <h3 className="text-sm font-medium text-ink">{title}</h3>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">{children}</div>
     </div>
   );

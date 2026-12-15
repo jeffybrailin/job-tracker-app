@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
+import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 
 export function SignInPanel() {
@@ -59,20 +60,12 @@ export function SignInPanel() {
 
   return (
     <section className="border border-rule bg-card p-6 sm:p-8">
-      <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">Sign in</p>
-      <h2 className="mt-3 font-display text-3xl tracking-tight text-ink">Open the ledger</h2>
-      <p className="mt-3 text-sm leading-6 text-muted">
-        Magic link or GitHub. The desk stays on this browser.
-      </p>
+      <h2 className="text-xl font-semibold text-ink">Sign in</h2>
+      <p className="mt-2 text-[15px] leading-6 text-muted">Use a magic link or GitHub.</p>
 
-      <button
-        type="button"
-        disabled={pending !== null}
-        onClick={signInWithGitHub}
-        className="mt-8 w-full bg-ink px-4 py-2.5 text-sm text-paper disabled:opacity-60"
-      >
-        {pending === "github" ? "Redirecting…" : "Sign in with GitHub"}
-      </button>
+      <Button type="button" className="mt-8 w-full" loading={pending === "github"} disabled={pending !== null && pending !== "github"} onClick={signInWithGitHub}>
+        Sign in with GitHub
+      </Button>
 
       <form onSubmit={sendMagicLink} className="mt-8 space-y-3 border-t border-rule pt-8">
         <label className="block text-sm text-ink" htmlFor="email">
@@ -89,13 +82,9 @@ export function SignInPanel() {
           placeholder="you@example.com"
           className="w-full border border-rule bg-paper px-3 py-2.5 text-sm text-ink outline-none placeholder:text-muted/70 focus:border-ink"
         />
-        <button
-          type="submit"
-          disabled={pending !== null}
-          className="w-full border border-rule px-4 py-2.5 text-sm text-ink hover:border-ink disabled:opacity-60"
-        >
-          {pending === "email" ? "Sending…" : "Email me a link"}
-        </button>
+        <Button type="submit" variant="outline" className="w-full" loading={pending === "email"} disabled={pending !== null && pending !== "email"}>
+          Email me a link
+        </Button>
       </form>
 
       {message ? (

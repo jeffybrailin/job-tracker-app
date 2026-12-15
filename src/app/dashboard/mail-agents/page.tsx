@@ -1,7 +1,8 @@
 import { headers } from "next/headers";
 import { Suspense } from "react";
 import { MailConsole } from "@/components/mail-console";
-import { loadDesk, requireUser } from "@/lib/dashboard-data";
+import { PageHeader } from "@/components/page-header";
+import { loadDesk, requestTime, requireUser } from "@/lib/dashboard-data";
 import { mailWebhookToken } from "@/lib/mail/token";
 
 export default function MailAgentsPage() {
@@ -27,19 +28,17 @@ async function MailAgents() {
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-      <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">Email tracking</p>
-      <h1 className="mt-3 max-w-3xl font-display text-3xl font-semibold leading-tight sm:text-4xl tracking-tight">
-        Never miss an application update.
-      </h1>
-      <p className="mt-4 max-w-2xl text-sm leading-6 text-muted">
-        Paste a recruitment email and Grow Track will connect it to an application when the match is clear.
-        Automatic Gmail sync is not connected.
-      </p>
+      <PageHeader
+        title="Email tracking"
+        description="See whether Gmail is connected, then paste a recruitment email when you want Grow Track to read it."
+      />
       <div className="mt-6">
         <MailConsole
           events={desk.mail}
           endpoint={`${proto}://${host}/api/agents/mail-webhook`}
           token={token || "Set SUPABASE_SERVICE_ROLE_KEY to mint a webhook token."}
+          gmailConfigured={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)}
+          now={await requestTime()}
         />
       </div>
     </div>

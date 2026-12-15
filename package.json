@@ -6,11 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --experimental-strip-types --test src/lib/application-status.test.ts src/lib/product-integrity.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
+    "lucide-react": "^0.562.0",
     "next": "16.5.0",
     "pdf-parse": "^1.1.1",
     "react": "19.3.1",

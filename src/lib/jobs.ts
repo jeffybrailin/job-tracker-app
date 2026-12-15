@@ -1,4 +1,4 @@
-import type { AlertPreferences, Job } from "@/lib/types/database";
+import type { Job } from "@/lib/types/database";
 import { parseFreshness } from "@/lib/records";
 
 export const ROLE_CATEGORIES = [
@@ -56,7 +56,7 @@ export function mapJob(row: Record<string, unknown>): Job {
     apply_url: String(row.apply_url ?? ""),
     source_ats: String(row.source_ats ?? ""),
     description_snippet:
-      typeof row.description_snippet === "string" ? row.description_snippet : null,
+      typeof row.description_snippet === "string" ? plainSnippet(row.description_snippet) : null,
     posted_at: String(row.posted_at ?? ""),
     is_stale: Boolean(row.is_stale),
     created_at: String(row.created_at ?? ""),
@@ -67,6 +67,17 @@ export function mapJob(row: Record<string, unknown>): Job {
     source_portal: String(row.source_portal ?? "Direct Career Portal"),
     freshness_status: parseFreshness(row.freshness_status),
   };
+}
+
+function plainSnippet(value: string) {
+  const decoded = value
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, " ");
+  return decoded.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 700);
 }
 
 export function postedLabel(iso: string, now: number) {
@@ -128,36 +139,4 @@ export function matchesSource(job: Job, source: string) {
   return job.company_type === source;
 }
 
-export function jobMatchesPreferences(job: Job, preferences: AlertPreferences, now: number) {
-  if (!preferences.enabled) {
-    return false;
-  }
-  const hasRule =
-    preferences.roles.length > 0 ||
-    preferences.experience.length > 0 ||
-    preferences.locations.length > 0;
-  if (!hasRule || job.is_stale) {
-    return false;
-  }
-  const roleOk =
-    preferences.roles.length === 0 || preferences.roles.includes(job.role_category);
-  const experienceOk =
-    preferences.experience.length === 0 ||
-    preferences.experience.includes(job.experience_band);
-  const locationOk =
-    preferences.locations.length === 0 || preferences.locations.includes(job.city);
-  const age = now - new Date(job.posted_at).getTime();
-  const recent = age >= 0 && age <= 7 * 24 * 3_600_000;
-  return roleOk && experienceOk && locationOk && recent;
-}
-
-export function alertReason(job: Job, preferences: AlertPreferences) {
-  const parts = [
-    preferences.roles.includes(job.role_category) ? job.role_category : "",
-    preferences.experience.includes(job.experience_band) ? job.experience_band : "",
-    preferences.locations.includes(job.city) ? job.city : "",
-  ].filter(Boolean);
-  return parts.length > 0
-    ? `Matches your alert for ${parts.join(", ")}.`
-    : "Matches your India alert rule.";
-}
+export { alertReason, jobMatchesPreferences } from "@/lib/records";

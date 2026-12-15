@@ -2,12 +2,28 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import {
+  confirmRecordedSubmission,
+  confirmSubmitted,
+  historyReviewDecision,
+  portalTransition,
+  revertUnconfirmedApplication,
+  safeApplyUrl,
+  stageChange,
+  type StatusSource,
+} from "@/lib/application-status";
 import { alertReason, jobMatchesPreferences, mapJob } from "@/lib/jobs";
 import { isValidProfileUrl, readLink } from "@/lib/profile";
-import { parseResume } from "@/lib/records";
+import {
+  deleteAlertRule,
+  parseAlertPreferences,
+  parseResume,
+  setAlertRulePaused,
+  upsertAlertRule,
+} from "@/lib/records";
+import { ownsRecord } from "@/lib/ui-state";
+import { createClient } from "@/lib/supabase/server";
 import type {
-  AlertPreferences,
   ApplicationStatus,
   ParsedResume,
   ProfileLinks,
@@ -17,6 +33,7 @@ export type ProfileActionState = {
   error?: string;
   saved?: boolean;
   message?: string;
+  prompt?: boolean;
 };
 
 const LIMITS = {
@@ -100,64 +117,235 @@ export async function saveProfile(
   return { saved: true };
 }
 
-export async function trackJob(
+export async function saveJob(
   _previous: ProfileActionState,
   formData: FormData,
 ): Promise<ProfileActionState> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    redirect("/");
-  }
-
+  const { supabase, user } = await requireActionUser();
   const jobId = String(formData.get("job_id") ?? "");
-  const requested = formData.get("status") === "applied" ? "applied" : "saved";
   if (!jobId) {
-    return { error: "Choose a role to track." };
+    return { error: "Choose a role to save." };
   }
 
-  const { data: existing } = await supabase
-    .from("applications")
-    .select("status")
-    .eq("user_id", user.id)
-    .eq("job_id", jobId)
-    .maybeSingle();
-
-  if (existing?.status) {
-    if (requested === "applied" && existing.status === "saved") {
-      const { error } = await supabase
-        .from("applications")
-        .update({
-          status: "applied",
-          applied_at: new Date().toISOString(),
-        })
-        .eq("user_id", user.id)
-        .eq("job_id", jobId);
-      if (error) {
-        return { error: error.message };
-      }
-      revalidatePipeline();
-      return { saved: true, message: "Marked as applied." };
+  const existing = await loadApplication(supabase, user.id, jobId);
+  if (existing && !existing.removed_at) {
+    return { saved: true, message: "Already in your applications." };
+  }
+  if (existing?.removed_at) {
+    const { error: restoreError } = await supabase
+      .from("applications")
+      .update({ removed_at: null })
+      .eq("id", existing.id)
+      .eq("user_id", user.id);
+    if (restoreError) {
+      return { error: restoreError.message };
     }
-    return { saved: true, message: "Already in your pipeline." };
+    revalidatePipeline();
+    return { saved: true, message: "Saved." };
   }
 
-  const { error } = await supabase.from("applications").insert({
-    user_id: user.id,
-    job_id: jobId,
-    status: requested satisfies ApplicationStatus,
-    applied_at: requested === "applied" ? new Date().toISOString() : null,
+  const recorded = await recordTransition(supabase, {
+    userId: user.id,
+    jobId,
+    status: "saved",
+    source: "user_correction",
+    evidence: { reason: "saved" },
   });
-  if (error) {
-    return { error: error.message };
+  if (recorded.error) {
+    return { error: recorded.error };
   }
+  revalidatePipeline();
+  return { saved: true, message: "Saved." };
+}
+
+export async function startApplication(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const jobId = String(formData.get("job_id") ?? "");
+  if (!jobId) {
+    return { error: "Choose a role to apply for." };
+  }
+
+  const { data: job, error: jobError } = await supabase
+    .from("jobs")
+    .select("apply_url")
+    .eq("id", jobId)
+    .maybeSingle();
+  if (jobError) {
+    return { error: jobError.message };
+  }
+  if (!safeApplyUrl(job?.apply_url)) {
+    return { error: "This role has no verified application link." };
+  }
+
+  const existing = await loadApplication(supabase, user.id, jobId);
+  const decision = portalTransition((existing?.status as ApplicationStatus | undefined) ?? null);
+  if (decision.status && decision.source) {
+    const recorded = await recordTransition(supabase, {
+      userId: user.id,
+      applicationId: existing?.id ?? null,
+      jobId,
+      status: decision.status,
+      source: decision.source,
+      evidence: { reason: "portal_opened" },
+    });
+    if (recorded.error) {
+      return { error: recorded.error };
+    }
+  }
+
   revalidatePipeline();
   return {
     saved: true,
-    message: requested === "applied" ? "Marked as applied." : "Saved to your pipeline.",
+    prompt: decision.prompt,
+    message: decision.prompt
+      ? "The application page is open. Did you submit it?"
+      : "The posting is open. Your current status was left as it is.",
   };
+}
+
+export async function confirmApplication(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const jobId = String(formData.get("job_id") ?? "");
+  const submitted = formData.get("submitted") === "yes";
+  if (!jobId) {
+    return { error: "Choose a role first." };
+  }
+
+  const existing = await loadApplication(supabase, user.id, jobId);
+  if (!existing) {
+    return { error: "Start the application before confirming it." };
+  }
+  const current = existing.status as ApplicationStatus;
+  if (!submitted) {
+    return { saved: true, prompt: false, message: `Kept as ${current === "saved" ? "saved" : "application started"}.` };
+  }
+
+  const decision = confirmSubmitted(current);
+  if (!decision.status) {
+    return { saved: true, prompt: false, message: "Your current status was left as it is." };
+  }
+  const recorded = await recordTransition(supabase, {
+    userId: user.id,
+    applicationId: existing.id,
+    status: decision.status,
+    source: "manual_confirmation",
+    evidence: { reason: "user_confirmed_submission" },
+  });
+  if (recorded.error) {
+    return { error: recorded.error };
+  }
+  revalidatePipeline();
+  return { saved: true, prompt: false, message: "Marked as applied." };
+}
+
+export async function resolveApplicationReview(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const applicationId = String(formData.get("application_id") ?? "");
+  const decision = String(formData.get("decision") ?? "");
+  if (!applicationId) {
+    return { error: "Choose an application to review." };
+  }
+
+  const { data: existing, error: readError } = await supabase
+    .from("applications")
+    .select("id, status")
+    .eq("id", applicationId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (readError) {
+    return { error: readError.message };
+  }
+  if (!existing) {
+    return { error: "That application is not in your account." };
+  }
+
+  const current = existing.status as ApplicationStatus;
+  if (decision === "submitted") {
+    if (current === "applied") {
+      const next = confirmRecordedSubmission(current);
+      if (!next) {
+        return { error: "Only an applied role can be confirmed from review." };
+      }
+      const recorded = await recordTransition(supabase, {
+        userId: user.id,
+        applicationId,
+        status: next.status,
+        source: "manual_confirmation",
+        allowSameStatusEvent: true,
+        evidence: { reason: "user_confirmed_existing_application" },
+      });
+      if (recorded.error) {
+        return { error: recorded.error };
+      }
+      revalidatePipeline();
+      return { saved: true, message: "Submission confirmed." };
+    }
+    const next = confirmSubmitted(current);
+    if (!next.status) {
+      return { error: "This stage cannot be confirmed as submitted from review." };
+    }
+    const recorded = await recordTransition(supabase, {
+      userId: user.id,
+      applicationId,
+      status: next.status,
+      source: "manual_confirmation",
+      evidence: { reason: "user_confirmed_submission" },
+    });
+    if (recorded.error) {
+      return { error: recorded.error };
+    }
+    revalidatePipeline();
+    return { saved: true, message: "Marked as applied." };
+  }
+
+  if (decision === "not_submitted") {
+    const next = revertUnconfirmedApplication(current);
+    if (!next) {
+      return { error: "Only an applied role can be moved back from review." };
+    }
+    const recorded = await recordTransition(supabase, {
+      userId: user.id,
+      applicationId,
+      status: next.status,
+      source: next.source,
+      clearAppliedAt: next.clearAppliedAt,
+      evidence: { reason: "user_rejected_false_applied" },
+    });
+    if (recorded.error) {
+      return { error: recorded.error };
+    }
+    revalidatePipeline();
+    return { saved: true, message: "Moved back to saved." };
+  }
+
+  if (decision === "opened" || decision === "keep") {
+    const next = historyReviewDecision(decision);
+    const recorded = await recordTransition(supabase, {
+      userId: user.id,
+      applicationId,
+      status: next.status,
+      source: next.source,
+      clearAppliedAt: next.clearAppliedAt,
+      allowSameStatusEvent: next.sameStatusEvent,
+      evidence: { reason: decision === "opened" ? "user_confirmed_portal_opened" : "history_reviewed" },
+    });
+    if (recorded.error) {
+      return { error: recorded.error };
+    }
+    revalidatePipeline();
+    return { saved: true, message: decision === "opened" ? "Marked as application started." : "Kept as saved." };
+  }
+
+  return { error: "Choose whether you submitted this application." };
 }
 
 export async function saveAlertPreferences(
@@ -172,12 +360,41 @@ export async function saveAlertPreferences(
     redirect("/");
   }
 
-  const preferences: AlertPreferences = {
-    roles: formData.getAll("roles").map(String),
-    experience: formData.getAll("experience").map(String),
-    locations: formData.getAll("locations").map(String),
-    enabled: formData.get("enabled") === "on",
-  };
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("alert_preferences_json")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (profileError) {
+    return { error: profileError.message };
+  }
+  const current = parseAlertPreferences(profile?.alert_preferences_json);
+  const intents = formData.getAll("intent").map(String);
+  const intent = intents.includes("delete") ? "delete" : intents.includes("pause") ? "pause" : "save";
+  const ruleId = String(formData.get("rule_id") ?? "").trim().slice(0, 80);
+  const ruleName = String(formData.get("rule_name") ?? "").trim().slice(0, 80) || "Job alert";
+  let preferences = current;
+  if (intent === "delete") {
+    if (!ruleId) {
+      return { error: "Choose an alert rule to delete." };
+    }
+    preferences = deleteAlertRule(current.rules, ruleId);
+  } else if (intent === "pause") {
+    if (!ruleId) {
+      return { error: "Choose an alert rule to pause." };
+    }
+    preferences = setAlertRulePaused(current.rules, ruleId, formData.get("paused") === "on");
+  } else {
+    const id = ruleId || crypto.randomUUID();
+    preferences = upsertAlertRule(current.rules, {
+      id,
+      name: ruleName,
+      roles: formData.getAll("roles").map(String),
+      experience: formData.getAll("experience").map(String),
+      locations: formData.getAll("locations").map(String),
+      paused: formData.get("paused") === "on",
+    });
+  }
 
   const { error } = await supabase
     .from("profiles")
@@ -187,16 +404,29 @@ export async function saveAlertPreferences(
     return { error: error.message };
   }
 
-  const { data: rows } = await supabase
-    .from("jobs")
-    .select(
-      "id, external_id, company, title, location, apply_url, source_ats, description_snippet, posted_at, is_stale, created_at, role_category, experience_band, city, company_type, source_portal, freshness_status",
-    )
-    .eq("is_stale", false)
-    .order("posted_at", { ascending: false })
-    .limit(200);
+  const rows = [];
+  for (let page = 0; page < 8; page += 1) {
+    const from = page * 100;
+    const { data, error: jobsError } = await supabase
+      .from("jobs")
+      .select(
+        "id, external_id, company, title, location, apply_url, source_ats, description_snippet, posted_at, is_stale, created_at, role_category, experience_band, city, company_type, source_portal, freshness_status",
+      )
+      .eq("is_stale", false)
+      .neq("source_ats", "mail")
+      .order("posted_at", { ascending: false })
+      .range(from, from + 99);
+    if (jobsError) {
+      return { error: jobsError.message };
+    }
+    const batch = data ?? [];
+    rows.push(...batch);
+    if (batch.length < 100) {
+      break;
+    }
+  }
 
-  const matches = (rows ?? [])
+  const matches = rows
     .map((row) => mapJob(row as Record<string, unknown>))
     .filter((job) => jobMatchesPreferences(job, preferences, Date.now()));
 
@@ -267,33 +497,107 @@ export async function setApplicationStatus(
   const status = String(formData.get("status") ?? "");
   const allowed: ApplicationStatus[] = [
     "saved",
+    "started",
     "applied",
     "assessment",
     "interview",
     "offer",
     "rejected",
+    "withdrawn",
   ];
   if (!applicationId || !allowed.includes(status as ApplicationStatus)) {
-    return { error: "Choose a pipeline stage." };
+    return { error: "Choose an application status." };
   }
 
-  const patch: { status: ApplicationStatus; applied_at?: string } = {
-    status: status as ApplicationStatus,
-  };
-  if (status === "applied") {
-    patch.applied_at = new Date().toISOString();
-  }
-
-  const { error } = await supabase
+  const { data: existing, error: readError } = await supabase
     .from("applications")
-    .update(patch)
+    .select("status")
     .eq("id", applicationId)
-    .eq("user_id", user.id);
-  if (error) {
-    return { error: error.message };
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (readError) {
+    return { error: readError.message };
+  }
+  if (!existing) {
+    return { error: "That application is not in your account." };
+  }
+
+  const next = stageChange(existing.status as ApplicationStatus, status as ApplicationStatus);
+  if (!next.status) {
+    return { saved: true, message: "Status left unchanged." };
+  }
+
+  const recorded = await recordTransition(supabase, {
+    userId: user.id,
+    applicationId,
+    status: next.status,
+    source: next.source,
+    clearAppliedAt: next.clearAppliedAt,
+    evidence: { reason: "stage_change" },
+  });
+  if (recorded.error) {
+    return { error: recorded.error };
   }
   revalidatePipeline();
-  return { saved: true, message: `Moved to ${status}.` };
+  return { saved: true, message: "Status updated." };
+}
+
+async function requireActionUser() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    redirect("/");
+  }
+  return { supabase, user };
+}
+
+async function loadApplication(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  jobId: string,
+) {
+  const { data, error } = await supabase
+    .from("applications")
+    .select("id, status, removed_at")
+    .eq("user_id", userId)
+    .eq("job_id", jobId)
+    .maybeSingle();
+  if (error) {
+    throw new Error(error.message);
+  }
+  return data;
+}
+
+async function recordTransition(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  input: {
+    userId: string;
+    applicationId?: string | null;
+    jobId?: string | null;
+    status: ApplicationStatus;
+    source: StatusSource;
+    emailEventId?: string | null;
+    confidence?: number | null;
+    evidence?: Record<string, unknown>;
+    clearAppliedAt?: boolean;
+    allowSameStatusEvent?: boolean;
+  },
+) {
+  const { data, error } = await supabase.rpc("apply_application_transition", {
+    p_user_id: input.userId,
+    p_application_id: input.applicationId ?? null,
+    p_job_id: input.jobId ?? null,
+    p_new_status: input.status,
+    p_source: input.source,
+    p_email_event_id: input.emailEventId ?? null,
+    p_confidence: input.confidence ?? null,
+    p_evidence: input.evidence ?? {},
+    p_clear_applied_at: input.clearAppliedAt ?? false,
+    p_allow_same_status_event: input.allowSameStatusEvent ?? false,
+  });
+  return { id: typeof data === "string" ? data : null, error: error?.message };
 }
 
 function revalidatePipeline() {
@@ -302,6 +606,124 @@ function revalidatePipeline() {
   revalidatePath("/dashboard/tracker");
   revalidatePath("/dashboard/live-jobs");
   revalidatePath("/dashboard/mail-agents");
+}
+
+export async function removeApplication(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const applicationId = String(formData.get("application_id") ?? "");
+  if (!applicationId) {
+    return { error: "Choose an application to remove." };
+  }
+  const { data: existing, error: readError } = await supabase
+    .from("applications")
+    .select("id, user_id")
+    .eq("id", applicationId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (readError) {
+    return { error: readError.message };
+  }
+  if (!existing || !ownsRecord(user.id, existing.user_id)) {
+    return { error: "That application is not in your account." };
+  }
+  const { error } = await supabase
+    .from("applications")
+    .update({ removed_at: new Date().toISOString() })
+    .eq("id", applicationId)
+    .eq("user_id", user.id);
+  if (error) {
+    return { error: error.message };
+  }
+  revalidatePipeline();
+  return { saved: true, message: "Removed from tracker." };
+}
+
+export async function restoreApplication(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const applicationId = String(formData.get("application_id") ?? "");
+  if (!applicationId) {
+    return { error: "Choose an application to restore." };
+  }
+  const { error } = await supabase
+    .from("applications")
+    .update({ removed_at: null })
+    .eq("id", applicationId)
+    .eq("user_id", user.id);
+  if (error) {
+    return { error: error.message };
+  }
+  revalidatePipeline();
+  return { saved: true, message: "Restored." };
+}
+
+export async function saveApplicationNotes(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const applicationId = String(formData.get("application_id") ?? "");
+  const notes = String(formData.get("notes") ?? "").trim();
+  if (!applicationId) {
+    return { error: "Choose an application first." };
+  }
+  if (notes.length > 2000) {
+    return { error: "Notes must be 2,000 characters or fewer." };
+  }
+  const { error } = await supabase
+    .from("applications")
+    .update({ notes })
+    .eq("id", applicationId)
+    .eq("user_id", user.id);
+  if (error) {
+    return { error: error.message };
+  }
+  revalidatePipeline();
+  return { saved: true, message: "Notes saved." };
+}
+
+export async function addManualApplication(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const company = String(formData.get("company") ?? "").trim();
+  const title = String(formData.get("title") ?? "").trim();
+  const url = String(formData.get("url") ?? "").trim();
+  if (!company || company.length > 160 || !title || title.length > 180) {
+    return { error: "Enter a company and a role title." };
+  }
+  if (url && !safeApplyUrl(url)) {
+    return { error: "The listing link must be an https URL." };
+  }
+  const recorded = await recordTransition(supabase, {
+    userId: user.id,
+    status: "saved",
+    source: "user_correction",
+    evidence: { reason: "added_manually" },
+  });
+  if (recorded.error || !recorded.id) {
+    return { error: recorded.error ?? "The application could not be added." };
+  }
+  const { error } = await supabase
+    .from("applications")
+    .update({
+      manual_company: company,
+      manual_title: title,
+      manual_url: url || null,
+    })
+    .eq("id", recorded.id)
+    .eq("user_id", user.id);
+  if (error) {
+    return { error: error.message };
+  }
+  revalidatePipeline();
+  return { saved: true, message: "Application added." };
 }
 
 export async function signOut() {

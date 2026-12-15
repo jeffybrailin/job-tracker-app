@@ -1,7 +1,8 @@
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { mapJob } from "@/lib/jobs";
+import { needsHistoryReview, needsSubmissionReview } from "@/lib/application-status";
+import { EXPERIENCE_BANDS, mapJob } from "@/lib/jobs";
 import { emptyLinks, parseLinks } from "@/lib/profile";
 import {
   emptyGitHubData,
@@ -80,18 +81,74 @@ export function blankProfile(userId: string): Profile {
   };
 }
 
-export async function loadJobs(): Promise<Job[]> {
+export type JobSearch = {
+  q?: string;
+  city?: string;
+  experience?: string;
+  freshness?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+function searchToken(value: string | undefined) {
+  return (value ?? "").replace(/[%(),]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+export async function searchJobs(query: JobSearch = {}) {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("jobs")
-    .select(JOB_COLUMNS)
-    .neq("source_ats", "mail")
-    .order("posted_at", { ascending: false })
-    .limit(200);
+  const pageSize = Math.min(50, Math.max(1, query.pageSize ?? 40));
+  const page = Math.max(1, query.page ?? 1);
+  const from = (page - 1) * pageSize;
+  const q = searchToken(query.q);
+  const city = query.city || "india";
+  let request = supabase.from("jobs").select(JOB_COLUMNS, { count: "exact" }).neq("source_ats", "mail");
+  const text = q ? `or(title.ilike.%${q}%,company.ilike.%${q}%,location.ilike.%${q}%)` : "";
+  const india = city === "india" ? "or(location.ilike.%India%,city.ilike.%India%)" : "";
+  if (text && india) {
+    request = request.or(`and(${text},location.ilike.%India%),and(${text},city.ilike.%India%)`);
+  } else if (text) {
+    request = request.or(text.slice(3, -1));
+  } else if (india) {
+    request = request.or(india.slice(3, -1));
+  }
+  if (city !== "all" && city !== "india") {
+    request = request.eq("city", city);
+  }
+  if (query.experience && (EXPERIENCE_BANDS as readonly string[]).includes(query.experience)) {
+    request = request.eq("experience_band", query.experience);
+  }
+  const now = await requestTime();
+  if (query.freshness === "24h") {
+    request = request.gte("posted_at", new Date(now - 24 * 60 * 60 * 1000).toISOString()).eq("is_stale", false);
+  } else if (query.freshness === "7d") {
+    request = request.gte("posted_at", new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString()).eq("is_stale", false);
+  } else if (query.freshness !== "any") {
+    request = request.eq("is_stale", false);
+  }
+  const { data, error, count } = await request.order("posted_at", { ascending: false }).range(from, from + pageSize - 1);
   if (error) {
     throw new Error(error.message);
   }
-  return (data ?? []).map((row) => mapJob(row as Record<string, unknown>));
+  return {
+    jobs: (data ?? []).map((row) => mapJob(row as Record<string, unknown>)),
+    total: count ?? 0,
+    page,
+    pageSize,
+  };
+}
+
+export async function loadJobs(): Promise<Job[]> {
+  const { jobs } = await searchJobs({ page: 1, pageSize: 40, city: "india" });
+  return jobs;
+}
+
+export async function loadJobById(id: string): Promise<Job | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("jobs").select(JOB_COLUMNS).eq("id", id).maybeSingle();
+  if (error) {
+    throw new Error(error.message);
+  }
+  return data ? mapJob(data as Record<string, unknown>) : null;
 }
 
 export async function loadTrackedStatuses(userId: string) {
@@ -99,7 +156,8 @@ export async function loadTrackedStatuses(userId: string) {
   const { data, error } = await supabase
     .from("applications")
     .select("job_id, status")
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .is("removed_at", null);
   if (error) {
     throw new Error(error.message);
   }
@@ -120,13 +178,17 @@ export async function loadMetrics(userId: string) {
       .from("jobs")
       .select("id", { count: "exact", head: true })
       .eq("is_stale", false)
-      .gte("posted_at", since),
+      .gte("posted_at", since)
+      .neq("source_ats", "mail")
+      .or("location.ilike.%India%,city.ilike.%India%"),
     supabase.from("jobs").select("id", { count: "exact", head: true }).eq("is_stale", true),
     supabase
       .from("applications")
       .select("id", { count: "exact", head: true })
       .eq("user_id", userId)
-      .neq("status", "rejected"),
+      .is("removed_at", null)
+      .neq("status", "rejected")
+      .neq("status", "withdrawn"),
   ]);
   const error = fresh.error ?? ghosts.error ?? pipeline.error;
   if (error) {
@@ -149,6 +211,8 @@ export type DeskCard = {
   jobId: string | null;
   mailed: boolean;
   atsScore: number | null;
+  needsReview: boolean;
+  needsHistoryReview: boolean;
 };
 
 export type MailRow = {
@@ -161,16 +225,18 @@ export type MailRow = {
   deadline: string | null;
   confidence: number;
   created_at: string;
+  applicationId: string | null;
 };
 
 export async function loadDesk(userId: string) {
   const supabase = await createClient();
   const since = await freshSinceIso();
-  const [applications, fresh, analyses, events] = await Promise.all([
+  const [applications, fresh, analyses, events, history] = await Promise.all([
     supabase
       .from("applications")
-      .select("id, status, job_id, jobs ( title, company, city, apply_url )")
+      .select("id, status, job_id, manual_company, manual_title, manual_url, jobs ( title, company, city, apply_url )")
       .eq("user_id", userId)
+      .is("removed_at", null)
       .order("last_updated", { ascending: false })
       .limit(200),
     supabase
@@ -178,7 +244,8 @@ export async function loadDesk(userId: string) {
       .select("id", { count: "exact", head: true })
       .eq("is_stale", false)
       .gte("posted_at", since)
-      .neq("source_ats", "mail"),
+      .neq("source_ats", "mail")
+      .or("location.ilike.%India%,city.ilike.%India%"),
     supabase
       .from("ats_analyses")
       .select("ats_score, job_id")
@@ -193,8 +260,19 @@ export async function loadDesk(userId: string) {
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .limit(12),
+    supabase
+      .from("application_status_events")
+      .select("application_id, source, new_status, evidence")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .limit(400),
   ]);
-  const error = applications.error ?? fresh.error ?? analyses.error ?? events.error;
+  const error =
+    applications.error ??
+    fresh.error ??
+    analyses.error ??
+    events.error ??
+    history.error;
   if (error) {
     throw new Error(error.message);
   }
@@ -210,6 +288,16 @@ export async function loadDesk(userId: string) {
     }
   }
 
+  const historyByApp = new Map<string, { source: string; new_status: string | null; evidence: { legacy_marker?: string } | null }[]>();
+  for (const row of history.data ?? []) {
+    if (!row.application_id) {
+      continue;
+    }
+    const list = historyByApp.get(row.application_id) ?? [];
+    const evidence = row.evidence && typeof row.evidence === "object" ? (row.evidence as { legacy_marker?: string }) : null;
+    list.push({ source: row.source, new_status: row.new_status, evidence });
+    historyByApp.set(row.application_id, list);
+  }
   const mailed = new Set(
     (events.data ?? []).map((row) => row.application_id).filter((id): id is string => Boolean(id)),
   );
@@ -226,16 +314,19 @@ export async function loadDesk(userId: string) {
   const cards: DeskCard[] = (applications.data ?? []).map((row) => {
     const job = embedJob(row.jobs);
     const memory = companyByApp.get(row.id);
+    const timeline = historyByApp.get(row.id) ?? [];
     return {
       id: row.id,
       status: row.status as ApplicationStatus,
-      company: job?.company || memory?.company || "Unlinked role",
-      title: job?.title || memory?.role || "From mail",
+      company: job?.company || row.manual_company || memory?.company || "Unlinked role",
+      title: job?.title || row.manual_title || memory?.role || "From mail",
       city: job?.city || "",
-      applyUrl: job?.apply_url || null,
+      applyUrl: job?.apply_url || row.manual_url || null,
       jobId: row.job_id,
       mailed: mailed.has(row.id),
       atsScore: row.job_id ? scores.get(row.job_id) ?? null : null,
+      needsReview: needsSubmissionReview(row.status, timeline),
+      needsHistoryReview: needsHistoryReview(timeline),
     };
   });
 
@@ -249,9 +340,10 @@ export async function loadDesk(userId: string) {
     deadline: row.deadline_at,
     confidence: row.confidence_score,
     created_at: row.created_at,
+    applicationId: row.application_id,
   }));
 
-  const active = cards.filter((card) => card.status !== "rejected").length;
+  const active = cards.filter((card) => card.status !== "rejected" && card.status !== "withdrawn").length;
   const interviews = cards.filter(
     (card) => card.status === "interview" || card.status === "assessment",
   ).length;

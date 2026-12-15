@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { AlertsBoard } from "@/components/alerts-board";
+import { PageHeader } from "@/components/page-header";
 import {
   blankProfile,
   loadJobs,
@@ -11,7 +12,7 @@ import {
 
 export default function AlertsPage() {
   return (
-    <Suspense fallback={<p className="px-6 py-10 text-sm text-muted">Loading India roles…</p>}>
+    <Suspense fallback={<p className="px-6 py-10 text-sm text-muted">Loading job alerts…</p>}>
       <Alerts />
     </Suspense>
   );
@@ -28,14 +29,10 @@ async function Alerts() {
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-      <p className="text-[0.7rem] uppercase tracking-[0.22em] text-muted">India career portal</p>
-      <h1 className="mt-3 max-w-3xl font-display text-5xl leading-[0.98] tracking-tight">
-        MNC and startup roles, with the ghosts kept out.
-      </h1>
-      <p className="mt-4 max-w-2xl text-sm leading-6 text-muted">
-        Filter by role, years, Indian city, and where the listing came from. Hide anything older
-        than 30 days. Save a rule and new matches pick up a badge.
-      </p>
+      <PageHeader
+        title="Job alerts"
+        description="Choose roles, experience, and cities. New matches are marked when they fit the rule you save."
+      />
       <div className="mt-8">
         <AlertsBoard
           jobs={jobs}

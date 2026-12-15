@@ -1,91 +1,65 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { TrackButtons } from "@/components/track-buttons";
-import { EXPERIENCE_BANDS, INDIA_CITIES, matchesPlatform, platformLabel, postedLabel } from "@/lib/jobs";
+import { Button } from "@/components/ui/button";
+import { EXPERIENCE_BANDS, INDIA_CITIES, platformLabel, postedLabel } from "@/lib/jobs";
 import type { ApplicationStatus, Job } from "@/lib/types/database";
-
-const PLATFORMS = ["All", "LinkedIn", "Naukri", "Direct Career Portal", "Startup ATS"] as const;
-const FRESHNESS = ["Last 24 Hours", "Last 7 Days", "All Active (Ghost Jobs >30d Hidden)"] as const;
 
 export function LiveJobsBoard({
   jobs,
   tracked,
   now,
+  total,
+  page,
+  filters,
 }: {
   jobs: Job[];
   tracked: Record<string, ApplicationStatus>;
   now: number;
+  total: number;
+  page: number;
+  filters: { q: string; city: string; experience: string; freshness: string };
 }) {
-  const [query, setQuery] = useState("");
-  const [platform, setPlatform] = useState<(typeof PLATFORMS)[number]>("All");
-  const [experience, setExperience] = useState("All");
-  const [location, setLocation] = useState("All India");
-  const [freshness, setFreshness] = useState<(typeof FRESHNESS)[number]>("All Active (Ghost Jobs >30d Hidden)");
   const [openId, setOpenId] = useState<string | null>(null);
-
-  const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return jobs.filter((job) => {
-      if (job.is_stale || job.freshness_status === "Stale (>30d)") {
-        return false;
-      }
-      const age = now - new Date(job.posted_at).getTime();
-      if (freshness === "Last 24 Hours" && age > 24 * 3_600_000) {
-        return false;
-      }
-      if (freshness === "Last 7 Days" && age > 7 * 24 * 3_600_000) {
-        return false;
-      }
-      if (!matchesPlatform(job, platform === "All" ? "all" : platform)) {
-        return false;
-      }
-      if (experience !== "All" && job.experience_band !== experience) {
-        return false;
-      }
-      if (location !== "All India" && job.city !== location) {
-        return false;
-      }
-      if (!needle) {
-        return true;
-      }
-      const haystack = `${job.title} ${job.company} ${job.description_snippet ?? ""} ${job.role_category}`.toLowerCase();
-      return haystack.includes(needle);
-    });
-  }, [experience, freshness, jobs, location, now, platform, query]);
-
+  const visible = jobs;
+  const pages = Math.max(1, Math.ceil(total / 40));
   const open = jobs.find((job) => job.id === openId) ?? null;
 
   return (
     <div>
-      <div className="grid gap-3 border border-rule bg-card p-4 md:grid-cols-2 xl:grid-cols-5">
-        <label className="xl:col-span-1">
-          <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-muted">Search</span>
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Role, company, stack"
-            className="mt-2 w-full border border-rule bg-card px-2 py-2 text-sm outline-none focus:border-ink"
-          />
+      <form method="get" className="grid gap-3 rounded-[10px] border border-rule bg-card p-4 md:grid-cols-2 xl:grid-cols-5">
+        <label className="text-sm text-ink">Search
+          <input name="q" defaultValue={filters.q} placeholder="Role or company" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
         </label>
-        <Filter label="Platform" value={platform} options={PLATFORMS} onChange={setPlatform} />
-        <Filter
-          label="Experience"
-          value={experience}
-          options={["All", ...EXPERIENCE_BANDS]}
-          onChange={setExperience}
-        />
-        <Filter
-          label="Location"
-          value={location}
-          options={["All India", ...INDIA_CITIES]}
-          onChange={setLocation}
-        />
-        <Filter label="Freshness" value={freshness} options={FRESHNESS} onChange={setFreshness} />
-      </div>
-      <p className="mt-3 font-mono text-xs text-muted">{visible.length} open roles</p>
-      <ul className="mt-3 divide-y divide-rule border border-rule bg-card">
+        <label className="text-sm text-ink">Location
+          <select name="city" defaultValue={filters.city || "india"} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+            <option value="india">India and remote India</option>
+            <option value="all">All stored locations</option>
+            {INDIA_CITIES.map((city) => <option key={city} value={city}>{city}</option>)}
+          </select>
+        </label>
+        <label className="text-sm text-ink">Experience
+          <select name="experience" defaultValue={filters.experience} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+            <option value="">Any</option>
+            {EXPERIENCE_BANDS.map((band) => <option key={band} value={band}>{band}</option>)}
+          </select>
+        </label>
+        <label className="text-sm text-ink">Freshness
+          <select name="freshness" defaultValue={filters.freshness || "active"} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+            <option value="active">Active</option>
+            <option value="24h">Last 24 hours</option>
+            <option value="7d">Last 7 days</option>
+            <option value="any">Include older roles</option>
+          </select>
+        </label>
+        <div className="flex items-end">
+          <Button type="submit" className="w-full">Search</Button>
+        </div>
+      </form>
+      <p className="mt-3 text-[13px] text-muted">{total} matching roles. Page {page} of {pages}.</p>
+      <ul className={`mt-3 divide-y divide-rule border border-rule bg-card ${visible.length === 0 ? "hidden" : ""}`}>
         {visible.map((job) => (
           <li key={job.id}>
             <button
@@ -100,7 +74,7 @@ export function LiveJobsBoard({
                 </span>
               </span>
               <span className="shrink-0 text-right">
-                <span className="block font-mono text-[0.65rem] uppercase tracking-[0.12em] text-ink">
+                <span className="block text-xs text-ink">
                   {platformLabel(job.source_portal)}
                 </span>
                 <span className={`mt-1 block font-mono text-[0.65rem] ${job.freshness_status.startsWith("New") ? "text-fresh" : "text-muted"}`}>
@@ -115,64 +89,63 @@ export function LiveJobsBoard({
         <div className="fixed inset-0 z-30 flex justify-end">
           <button type="button" aria-label="Close role" className="absolute inset-0 bg-ink/25" onClick={() => setOpenId(null)} />
           <aside className="relative flex h-full w-full max-w-md flex-col border-l border-rule bg-card p-6">
-            <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">
+            <p className="text-[13px] text-muted">
               {platformLabel(open.source_portal)} · {open.company_type}
             </p>
-            <h2 className="mt-3 font-display text-4xl leading-none tracking-tight">{open.title}</h2>
+            <h2 className="mt-3 text-xl font-semibold leading-snug text-ink">{open.title}</h2>
             <p className="mt-3 text-sm text-muted">
               {open.company} · {open.city} · {open.experience_band}
             </p>
             <p className="mt-6 text-sm leading-6 text-ink">{open.description_snippet}</p>
             <p className="mt-4 font-mono text-xs text-muted">{postedLabel(open.posted_at, now)}</p>
             <div className="mt-8 flex flex-col gap-3">
-              <TrackButtons jobId={open.id} status={tracked[open.id] ?? null} />
+              <TrackButtons jobId={open.id} status={tracked[open.id] ?? null} applyUrl={open.apply_url} />
               <a
                 href={open.apply_url}
                 target="_blank"
                 rel="noreferrer"
-                className="border border-ink px-3 py-2 text-center text-sm text-ink"
+                className="text-sm text-muted underline decoration-rule underline-offset-4 hover:text-ink"
               >
-                Direct career portal
+                View posting
               </a>
-              <Link
-                href={`/dashboard/ats-studio?job=${open.id}`}
-                className="bg-ink px-3 py-2 text-center text-sm text-paper"
-              >
-                Check ATS match and tailor resume
+              <Link href={`/dashboard/ats-studio?job=${open.id}`} className="text-sm font-medium text-primary">
+                Check the estimated resume match
               </Link>
             </div>
           </aside>
         </div>
       ) : null}
+      <div className="mt-3 flex items-center justify-between gap-3">
+        {page > 1 ? (
+          <Link href={pageHref(filters, page - 1)} className="inline-flex h-8 items-center rounded-[9px] border border-rule bg-card px-3.5 text-sm font-medium text-ink hover:bg-surface">
+            Previous
+          </Link>
+        ) : <span />}
+        {page < pages ? (
+          <Link href={pageHref(filters, page + 1)} className="inline-flex h-8 items-center rounded-[9px] border border-rule bg-card px-3.5 text-sm font-medium text-ink hover:bg-surface">
+            Next
+          </Link>
+        ) : null}
+      </div>
+      {visible.length === 0 ? (
+        <p className="mt-3 rounded-[10px] border border-rule bg-card px-4 py-8 text-sm text-muted">
+          No stored roles match these filters.
+        </p>
+      ) : null}
     </div>
   );
 }
 
-function Filter<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: readonly T[];
-  onChange: (value: T) => void;
-}) {
-  return (
-    <label>
-      <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-muted">{label}</span>
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value as T)}
-        className="mt-2 w-full border border-rule bg-card px-2 py-2 text-sm"
-      >
-        {options.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
+function pageHref(
+  filters: { q: string; city: string; experience: string; freshness: string },
+  page: number,
+) {
+  const params = new URLSearchParams();
+  if (filters.q) params.set("q", filters.q);
+  if (filters.city && filters.city !== "india") params.set("city", filters.city);
+  if (filters.experience) params.set("experience", filters.experience);
+  if (filters.freshness && filters.freshness !== "active") params.set("freshness", filters.freshness);
+  if (page > 1) params.set("page", String(page));
+  const query = params.toString();
+  return query ? `/dashboard/live-jobs?${query}` : "/dashboard/live-jobs";
 }

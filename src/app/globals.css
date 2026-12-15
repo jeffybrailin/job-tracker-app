@@ -1,32 +1,38 @@
 @import "tailwindcss";
 
 :root {
-  --paper: #f5f7fd;
-  --ink: #17213c;
-  --muted: #62708b;
-  --rule: #e2e8f4;
+  --paper: #fafafa;
+  --ink: #18181b;
+  --muted: #71717a;
+  --rule: #e4e4e7;
   --card: #ffffff;
-  --fresh: #079a76;
-  --warn: #c77b13;
-  --stale: #d94b60;
+  --surface: #f4f4f5;
+  --elevated: #ffffff;
+  --fresh: #15803d;
+  --warn: #b45309;
+  --stale: #b91c1c;
   --primary: #4f46e5;
-  --primary-soft: #eeedff;
+  --primary-soft: #eef2ff;
+  --on-primary: #ffffff;
   --background: var(--paper);
   --foreground: var(--ink);
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --paper: #101421;
-  --ink: #edf0ff;
-  --muted: #a2acc6;
-  --rule: #293249;
-  --card: #191f31;
-  --fresh: #42d7a8;
-  --warn: #f1b563;
-  --stale: #ff8798;
-  --primary: #a5a0ff;
-  --primary-soft: #302b54;
+  --paper: #111113;
+  --ink: #f4f4f5;
+  --muted: #a1a1aa;
+  --rule: #2e2e32;
+  --card: #18181b;
+  --surface: #222225;
+  --elevated: #222225;
+  --fresh: #4ade80;
+  --warn: #fbbf24;
+  --stale: #f87171;
+  --primary: #818cf8;
+  --primary-soft: #2e2a4a;
+  --on-primary: #111113;
   --background: var(--paper);
   --foreground: var(--ink);
   color-scheme: dark;
@@ -38,17 +44,20 @@
   --color-muted: var(--muted);
   --color-rule: var(--rule);
   --color-card: var(--card);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
   --color-fresh: var(--fresh);
   --color-warn: var(--warn);
   --color-stale: var(--stale);
   --color-accent: var(--stale);
   --color-primary: var(--primary);
   --color-primary-soft: var(--primary-soft);
+  --color-on-primary: var(--on-primary);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-inter), sans-serif;
+  --font-sans: var(--font-inter), "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains), ui-monospace, monospace;
-  --font-display: var(--font-plus-jakarta), sans-serif;
+  --font-display: var(--font-inter), "Inter", ui-sans-serif, system-ui, sans-serif;
 }
 
 html {
@@ -65,6 +74,7 @@ body {
 }
 button, input, textarea, select {
   font: inherit;
+  border-radius: 8px;
 }
 button:not(:disabled), select:not(:disabled) {
   cursor: pointer;
