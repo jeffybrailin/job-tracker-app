@@ -15,6 +15,18 @@ from ingest.registry import slug_ok
 CAREER_PATHS = ("/careers", "/jobs", "/join-us", "/work-with-us")
 
 # Checked again at runtime. A token is not treated as live until the probe returns 200.
+def should_disable_source(status: object, last_successful_at: str | None = None) -> bool:
+    """Discovery probes never disable a source.
+
+    One HTTP 404, 429, 5xx, or timeout is not enough to turn a board off.
+    Repeated fetch failures already set health to degraded or down and leave
+    enabled true. last_successful_at is accepted so callers can pass the
+    stored timestamp without this function using it as a reason to disable.
+    """
+    del status, last_successful_at
+    return False
+
+
 GREENHOUSE_CANDIDATES = [
     "stripe",
     "figma",

@@ -3,8 +3,8 @@ import json
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from ingest.discover import ats_from_url, hiring_label, names_match
-from ingest.health import classify_health
+from ingest.discover import ats_from_url, hiring_label, names_match, should_disable_source
+from ingest.health import classify_health, provider_api_url, provider_target
 from verify_opportunities import address_is_blocked
 from ingest.normalize import classify_location, india_eligibility, infer_experience, infer_type
 from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, smartrecruiters_rows
@@ -457,6 +457,47 @@ class HealthTests(unittest.TestCase):
         self.assertTrue(address_is_blocked(loopback))
         self.assertTrue(address_is_blocked(metadata))
         self.assertTrue(address_is_blocked(ipaddress.ip_address("127.0.0.1")))
+
+    def test_provider_api_urls_match_known_boards_only(self):
+        self.assertEqual(
+            provider_api_url("https://job-boards.greenhouse.io/stripe/jobs/401"),
+            "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/401",
+        )
+        self.assertIsNone(provider_api_url("https://stripe.com/jobs/search"))
+        self.assertEqual(
+            provider_api_url("https://jobs.lever.co/spotify/abc-1"),
+            "https://api.lever.co/v0/postings/spotify/abc-1",
+        )
+        self.assertEqual(
+            provider_api_url("https://jobs.ashbyhq.com/notion/job-9"),
+            "https://api.ashbyhq.com/posting-api/job-board/notion",
+        )
+        self.assertIsNone(provider_api_url("https://example.com/jobs/401"))
+        mapped, posting = provider_target("https://instacart.careers/job?gh_jid=99", "", "greenhouse:instacart:99")
+        self.assertEqual(mapped, "https://boards-api.greenhouse.io/v1/boards/instacart/jobs/99")
+        self.assertEqual(posting, "99")
+        self.assertEqual(provider_target("https://evil.example/job", "", "greenhouse:../admin:99"), (None, None))
+        board, ashby_id = provider_target("https://jobs.ashbyhq.com/notion/job-9", "", "")
+        self.assertEqual(board, "https://api.ashbyhq.com/posting-api/job-board/notion")
+        self.assertEqual(ashby_id, "job-9")
+
+    def test_provider_listing_outranks_an_unusable_page(self):
+        missing_page = self.check(providerActive=True, httpStatus=404, bodyText="This position is closed.")
+        self.assertEqual(missing_page["availability"], "open")
+        self.assertEqual(missing_page["linkHealth"], "broken")
+        self.assertEqual(missing_page["confidence"], "high")
+        self.assertFalse(missing_page["hideFromActiveFeed"])
+        blocked = self.check(providerActive=True, httpStatus=None, timedOut=True)
+        self.assertEqual(blocked["availability"], "open")
+        self.assertEqual(blocked["linkHealth"], "timed_out")
+        self.assertEqual(self.check(providerActive=False, httpStatus=404)["availability"], "requires_manual")
+
+    def test_probe_404_does_not_disable_a_source(self):
+        self.assertFalse(should_disable_source(404, "2026-12-01T00:00:00Z"))
+        self.assertFalse(should_disable_source(404, None))
+        self.assertFalse(should_disable_source(429, None))
+        self.assertFalse(should_disable_source("URLError", None))
+        self.assertFalse(should_disable_source(200, None))
 
 
 if __name__ == "__main__":

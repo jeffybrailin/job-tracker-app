@@ -76,9 +76,45 @@ function linkFromRedirect(redirect: HealthInput["redirect"], fallback: LinkHealt
   return fallback;
 }
 
+function transportLink(input: HealthInput, captcha: boolean): LinkHealthState {
+  if (input.redirect === "suspicious") return "suspicious_redirect";
+  if (captcha) return "requires_verification";
+  if (input.timedOut || input.networkError) return "timed_out";
+  if (input.httpStatus === 404) return "broken";
+  if (input.httpStatus === 403) return "access_restricted";
+  if (input.httpStatus !== null && input.httpStatus >= 500) return "requires_verification";
+  if (input.httpStatus === 200 || input.httpStatus === 304) return linkFromRedirect(input.redirect, "working");
+  return "requires_verification";
+}
+
 export function classifyOpportunityHealth(input: HealthInput): HealthResult {
   const body = input.bodyText ?? "";
   const captcha = input.captcha || pageAsksForCaptcha(body);
+  const usable = (input.httpStatus === 200 || input.httpStatus === 304) && !input.timedOut && !input.networkError && !captcha && input.redirect !== "suspicious";
+  if (input.providerActive === true && !usable) {
+    const deadline = input.deadline ? Date.parse(input.deadline) : Number.NaN;
+    const deadlinePassed = !Number.isNaN(deadline) && deadline < input.now;
+    const deadlineSoon = !Number.isNaN(deadline) && deadline >= input.now && deadline - input.now <= 14 * DAY;
+    const linkHealth = transportLink(input, captcha);
+    if (deadlinePassed) {
+      return {
+        availability: "requires_manual",
+        linkHealth,
+        confidence: "low",
+        evidence: "The stored deadline has passed, and the provider still lists the posting.",
+        failure: "deadline_conflict",
+        hideFromActiveFeed: false,
+      };
+    }
+    return {
+      availability: deadlineSoon ? "closing_soon" : "open",
+      linkHealth,
+      confidence: "high",
+      evidence: "Checked against the official provider listing, which still includes this posting.",
+      failure: null,
+      hideFromActiveFeed: false,
+    };
+  }
   if (input.timedOut || input.networkError) {
     return {
       availability: keep(input.previousAvailability),
@@ -281,14 +317,20 @@ export function healthSummary(input: {
   const hours = Number.isNaN(checked) ? null : Math.max(1, Math.round((input.now - checked) / 3_600_000));
   const ago = hours === null ? "recently" : hours < 24 ? `${hours}h ago` : `${Math.max(1, Math.round(hours / 24))}d ago`;
   const detail = input.evidence || "No evidence sentence was stored.";
-  if (input.linkHealth === "broken" || input.linkHealth === "suspicious_redirect") {
+  if (input.linkHealth === "suspicious_redirect") {
+    return { label: "Suspicious redirect", detail, tone: "warning" as const };
+  }
+  if (input.linkHealth === "broken") {
     return { label: "Link unavailable", detail, tone: "warning" as const };
   }
-  if (input.linkHealth === "timed_out" || input.availability === "unknown") {
-    return { label: "Availability unknown", detail, tone: "neutral" as const };
+  if (input.linkHealth === "timed_out") {
+    return { label: "Temporarily unavailable", detail, tone: "neutral" as const };
+  }
+  if (input.availability === "unknown") {
+    return { label: "Unknown", detail, tone: "neutral" as const };
   }
   if (input.availability === "requires_manual") {
-    return { label: "Requires verification", detail, tone: "warning" as const };
+    return { label: "Requires review", detail, tone: "warning" as const };
   }
   if (input.availability === "closed") {
     return { label: "Application closed", detail, tone: "expired" as const };

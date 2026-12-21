@@ -56,6 +56,18 @@ describe("opportunity health", () => {
     assert.equal(result.availability, "open");
   });
 
+  it("keeps a provider listing open when the public page is unusable", () => {
+    const missingPage = check({ providerActive: true, httpStatus: 404, bodyText: "This position is closed." });
+    assert.equal(missingPage.availability, "open");
+    assert.equal(missingPage.linkHealth, "broken");
+    assert.equal(missingPage.confidence, "high");
+    assert.equal(missingPage.hideFromActiveFeed, false);
+    const blocked = check({ providerActive: true, httpStatus: null, timedOut: true });
+    assert.equal(blocked.availability, "open");
+    assert.equal(blocked.linkHealth, "timed_out");
+    assert.equal(check({ providerActive: false, httpStatus: 404 }).availability, "requires_manual");
+  });
+
   it("does not close a vacancy on HTTP 404, 403, 500, timeout, or captcha", () => {
     for (const sample of [
       check({ httpStatus: 404 }),

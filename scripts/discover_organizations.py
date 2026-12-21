@@ -26,6 +26,7 @@ from ingest.discover import (
     careers_url_for,
     host_allowed,
     names_match,
+    should_disable_source,
 )
 from ingest.programs import PROGRAMS, phrases_present
 from ingest.registry import rest_json, slug_ok
@@ -367,7 +368,7 @@ def main() -> int:
     sources = list_rows(
         url,
         key,
-        "/rest/v1/sources?select=id,provider,external_key,enabled,organizations(name,website)&source_type=eq.job_board_api",
+        "/rest/v1/sources?select=id,provider,external_key,enabled,last_successful_at,organizations(name,website)&source_type=eq.job_board_api",
     )
     seen = {(row.get("provider"), row.get("external_key")) for row in sources}
     for row in sources:
@@ -377,9 +378,11 @@ def main() -> int:
         token = row.get("external_key") or ""
         status, _name = probe_board(provider, token)
         print(f"probe {provider}:{token} {status}")
-        if status == 404:
+        if should_disable_source(status, row.get("last_successful_at")):
             disable_source(url, key, row["id"])
-            print(f"disabled {provider}:{token} after HTTP 404; stored jobs were kept")
+            print(f"disabled {provider}:{token}; stored jobs were kept")
+        elif status != 200:
+            print(f"kept {provider}:{token} enabled after probe status {status}")
         time.sleep(0.4)
     for token in GREENHOUSE_CANDIDATES:
         if ("greenhouse", token) in seen:

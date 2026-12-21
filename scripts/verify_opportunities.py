@@ -21,7 +21,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ingest.health import classify_health, page_asks_for_captcha, unchanged_health
+from ingest.health import classify_health, page_asks_for_captcha, provider_target, unchanged_health
 from ingest.registry import rest_json
 
 USER_AGENT = "GrowTrackHealthCheck/1.0"
@@ -104,28 +104,53 @@ def public_url_problem(value: str) -> str | None:
     return public_host_problem(parsed.hostname)
 
 
-def provider_probe(apply_url: str) -> tuple[bool | None, str | None]:
-    parsed = urllib.parse.urlparse(apply_url)
-    host = (parsed.hostname or "").lower()
-    parts = [part for part in parsed.path.split("/") if part]
-    target = None
-    if host.endswith("greenhouse.io") and len(parts) >= 3 and parts[-2] == "jobs":
-        target = f"https://boards-api.greenhouse.io/v1/boards/{parts[0]}/jobs/{parts[-1]}"
-    elif host.endswith("lever.co") and len(parts) >= 2:
-        target = f"https://api.lever.co/v0/postings/{parts[0]}/{parts[1]}"
-    elif host.endswith("smartrecruiters.com") and "postings" in parts:
-        company = parts[0]
-        posting = parts[-1]
-        target = f"https://api.smartrecruiters.com/v1/companies/{company}/postings/{posting}"
+def _listed_id(payload: object, posting_id: str | None) -> bool | None:
+    if not isinstance(payload, dict) or not posting_id:
+        return None
+    identity = str(payload.get("id") or payload.get("uuid") or "")
+    if identity == posting_id:
+        return True
+    return None
+
+
+def provider_probe(job: dict) -> tuple[bool | None, str | None]:
+    target, posting_id = provider_target(job.get("apply_url") or "", job.get("official_source_url") or "", job.get("external_id") or "")
     if not target:
         return None, None
     fetched = fetch(target, None)
     if fetched.get("timedOut") or fetched.get("networkError") or fetched.get("httpStatus") is None:
         return None, None
-    if fetched.get("httpStatus") == 200 and fetched.get("redirect") != "suspicious":
-        return True, "provider_api"
+    if fetched.get("redirect") == "suspicious" or fetched.get("truncated"):
+        return None, None
+    host = (urllib.parse.urlparse(target).hostname or "").lower()
+    if host.endswith("ashbyhq.com"):
+        if fetched.get("httpStatus") != 200:
+            return None, None
+        try:
+            payload = json.loads(fetched.get("bodyText") or "")
+        except json.JSONDecodeError:
+            return None, None
+        jobs = payload.get("jobs") if isinstance(payload, dict) else None
+        if not isinstance(jobs, list) or not posting_id:
+            return None, None
+        for item in jobs:
+            if not isinstance(item, dict):
+                continue
+            identity = " ".join(str(item.get(key) or "") for key in ("id", "jobUrl", "applyUrl"))
+            if posting_id in identity:
+                return True, "provider_api"
+        return False, "provider_api"
     if fetched.get("httpStatus") == 404:
         return False, "provider_api"
+    if fetched.get("httpStatus") != 200:
+        return None, None
+    try:
+        payload = json.loads(fetched.get("bodyText") or "")
+    except json.JSONDecodeError:
+        return None, None
+    listed = _listed_id(payload, posting_id)
+    if listed is True:
+        return True, "provider_api"
     return None, None
 
 
@@ -150,13 +175,17 @@ def fetch(url: str, etag: str | None) -> dict:
     request = urllib.request.Request(url, headers=headers, method="GET")
     try:
         with opener.open(request, timeout=TIMEOUT) as response:
-            raw = response.read(MAX_BYTES + 1)[:MAX_BYTES]
+            raw = response.read(MAX_BYTES + 1)
+            truncated = len(raw) > MAX_BYTES
+            raw = raw[:MAX_BYTES]
             body = raw.decode("utf-8", "replace")
             final = response.geturl()
             status = response.status
             response_etag = response.headers.get("ETag")
     except urllib.error.HTTPError as error:
-        raw = error.read(MAX_BYTES + 1)[:MAX_BYTES]
+        raw = error.read(MAX_BYTES + 1)
+        truncated = len(raw) > MAX_BYTES
+        raw = raw[:MAX_BYTES]
         body = raw.decode("utf-8", "replace")
         final = error.geturl() or url
         status = error.code
@@ -186,6 +215,7 @@ def fetch(url: str, etag: str | None) -> dict:
         "networkError": False,
         "captcha": page_asks_for_captcha(body),
         "method": "safe_http",
+        "truncated": truncated,
     }
 
 
@@ -223,8 +253,8 @@ def finish_run(url: str, key: str, run_id: str, count: int, status: str) -> None
     )
 
 
-def select_jobs(url: str, key: str, limit: int) -> list[dict]:
-    columns = "id,title,company,apply_url,official_source_url,organization_id,availability_state,link_health,application_deadline,field_provenance,health_etag,discovered_at,verification_status"
+def select_jobs(url: str, key: str, limit: int, spread: bool = False) -> list[dict]:
+    columns = "id,title,company,apply_url,official_source_url,external_id,organization_id,availability_state,link_health,application_deadline,field_provenance,health_etag,discovered_at,verification_status,source_ats"
     saved_status, saved = rest_json(
         url,
         key,
@@ -244,18 +274,41 @@ def select_jobs(url: str, key: str, limit: int) -> list[dict]:
         _status, payload = rest_json(url, key, "GET", f"/rest/v1/jobs?select={columns}&id=in.({quoted})")
         if isinstance(payload, list):
             jobs.extend(payload)
+    seen = {row["id"] for row in jobs}
+    cutoff = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(hours=12)).isoformat())
+    if spread and len(jobs) < limit:
+        per = max(1, limit // 5)
+        for provider in ("greenhouse", "lever", "ashby", "smartrecruiters", "official_page"):
+            _status, extra = rest_json(
+                url,
+                key,
+                "GET",
+                f"/rest/v1/jobs?select={columns}&source_ats=eq.{provider}&is_stale=eq.false&or=(health_checked_at.is.null,health_checked_at.lt.{cutoff})&order=posted_at.desc&limit={per}",
+            )
+            if isinstance(extra, list):
+                for row in extra:
+                    if row.get("id") not in seen:
+                        jobs.append(row)
+                        seen.add(row["id"])
+            if len(jobs) >= limit:
+                break
     if len(jobs) < limit:
         remaining = limit - len(jobs)
-        cutoff = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(hours=12)).isoformat())
+        fetch_limit = min(1000, remaining + 40)
         _status, extra = rest_json(
             url,
             key,
             "GET",
-            f"/rest/v1/jobs?select={columns}&source_ats=neq.mail&is_stale=eq.false&or=(health_checked_at.is.null,health_checked_at.lt.{cutoff})&order=health_checked_at.asc.nullsfirst&limit={remaining}",
+            f"/rest/v1/jobs?select={columns}&source_ats=neq.mail&is_stale=eq.false&or=(health_checked_at.is.null,health_checked_at.lt.{cutoff})&order=health_checked_at.asc.nullsfirst&limit={fetch_limit}",
         )
-        seen = {row["id"] for row in jobs}
         if isinstance(extra, list):
-            jobs.extend(row for row in extra if row.get("id") not in seen)
+            for row in extra:
+                if row.get("id") in seen:
+                    continue
+                jobs.append(row)
+                seen.add(row["id"])
+                if len(jobs) >= limit:
+                    break
     return jobs[:limit]
 
 
@@ -282,9 +335,10 @@ def insert_notices(url: str, key: str, rows: list[dict]) -> None:
 
 
 def check_job(job: dict, now_ms: int) -> dict:
-    target = job.get("official_source_url") or job.get("apply_url") or ""
-    provider_active, provider_method = provider_probe(target) if target else (None, None)
-    fetched = fetch(target, job.get("health_etag")) if target else {
+    page_url = job.get("official_source_url") or job.get("apply_url") or ""
+    apply_url = job.get("apply_url") or page_url
+    provider_active, provider_method = provider_probe(job)
+    fetched = fetch(page_url, job.get("health_etag")) if page_url else {
         "httpStatus": None, "bodyText": "", "finalUrl": None, "redirect": "none", "etag": None,
         "failure": "no_application_url", "timedOut": False, "networkError": False, "captcha": False, "method": "rejected",
     }
@@ -395,8 +449,9 @@ def discovered_recently(value: str | None) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check stored opportunity links.")
     parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--spread", action="store_true")
     args = parser.parse_args()
-    limit = max(1, min(args.limit, 40))
+    limit = max(1, min(args.limit, 100))
     root = Path(__file__).resolve().parents[1]
     load_dotenv(root / ".env.local")
     url, key = credentials()
@@ -405,7 +460,7 @@ def main() -> int:
         return 0
     counts = {"checked": 0}
     try:
-        jobs = select_jobs(url, key, limit)
+        jobs = select_jobs(url, key, limit, spread=args.spread)
         now = datetime.now(timezone.utc)
         now_ms = int(now.timestamp() * 1000)
         now_iso = now.isoformat()
@@ -438,7 +493,7 @@ def main() -> int:
                         "summary": f"{job.get('company') or 'A followed organization'} has a newly stored opening: {job.get('title') or 'role'}.",
                     })
             insert_notices(url, key, notice_rows)
-            print(f"checked {job.get('company') or ''} | {availability} | {link} | {checked['result']['confidence']}")
+            print(f"checked {job.get('source_ats') or ''} | {job.get('company') or ''} | {availability} | {link} | {checked['result']['confidence']}")
         finish_run(url, key, run_id, counts["checked"], "finished")
     except Exception:
         finish_run(url, key, run_id, counts["checked"], "failed")
