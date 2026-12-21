@@ -3,7 +3,8 @@ import { Suspense } from "react";
 import { ApplicationReview } from "@/components/application-review";
 import { AvailabilityNote } from "@/components/availability-note";
 import { StatusBadge } from "@/components/ui/badge";
-import { loadDesk, loadJobs, loadProfile, requestTime, requireUser, searchJobs } from "@/lib/dashboard-data";
+import { loadDesk, loadHomeQueues, loadJobs, loadProfile, requestTime, requireUser, searchJobs } from "@/lib/dashboard-data";
+import { openRemindersDue } from "@/lib/home-queues";
 import { postedLabel } from "@/lib/jobs";
 import { jobToFacts, profileHasPreferences, scoreOpportunity } from "@/lib/opportunity";
 
@@ -17,8 +18,13 @@ export default function DashboardPage() {
 
 async function Overview() {
   const { user } = await requireUser();
-  const [desk, jobs, profile] = await Promise.all([loadDesk(user.id), loadJobs(), loadProfile(user.id)]);
   const now = await requestTime();
+  const [desk, jobs, profile, queues] = await Promise.all([
+    loadDesk(user.id),
+    loadJobs(),
+    loadProfile(user.id),
+    loadHomeQueues(user.id, now),
+  ]);
   const student = profile?.student_profile_json ?? null;
   const guided = student ? profileHasPreferences(student) : false;
   const showSetup = !student || (student.onboardingStatus === "" && !guided);
@@ -43,6 +49,7 @@ async function Overview() {
   }).slice(0, 4);
 
   const attention = desk.cards.filter((card) => card.needsReview || card.needsHistoryReview);
+  const dueReminders = openRemindersDue(student?.reminders ?? [], now);
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6">
@@ -68,6 +75,45 @@ async function Overview() {
               ))}
             </ul>
             <p className="mt-2 text-[13px] text-muted">The overlap uses your stated preferences. It is not a probability of being hired.</p>
+          </section>
+        ) : null}
+        {queues.closing.length > 0 ? (
+          <section>
+            <h2 className="mb-3 text-lg font-semibold text-ink">Saved roles closing soon</h2>
+            <ul className="divide-y divide-rule border border-rule bg-card">
+              {queues.closing.map((row) => (
+                <li key={row.applicationId} className="px-4 py-3">
+                  <Link href={`/dashboard/live-jobs/${row.jobId}`} className="text-[15px] font-medium text-ink">{row.title}</Link>
+                  <p className="text-[13px] text-muted">{row.company} · deadline {row.deadline.slice(0, 10)} · still Saved</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        {queues.followed.length > 0 ? (
+          <section>
+            <h2 className="mb-3 text-lg font-semibold text-ink">Followed organizations</h2>
+            <ul className="divide-y divide-rule border border-rule bg-card">
+              {queues.followed.map((row) => (
+                <li key={row.id} className="px-4 py-3">
+                  <Link href={row.href} className="text-[15px] font-medium text-ink">{row.title}</Link>
+                  <p className="text-[13px] text-muted">{row.company ? `${row.company} · ` : ""}{row.detail}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        {dueReminders.length > 0 ? (
+          <section>
+            <div className="mb-3 flex items-baseline justify-between">
+              <h2 className="text-lg font-semibold text-ink">Reminders</h2>
+              <Link href="/dashboard/settings" className="text-sm text-primary">Settings</Link>
+            </div>
+            <ul className="divide-y divide-rule border border-rule bg-card">
+              {dueReminders.map((row) => (
+                <li key={row.id} className="px-4 py-3 text-sm">{row.title} · {row.dueAt.slice(0, 10)}</li>
+              ))}
+            </ul>
           </section>
         ) : null}
         {deadlines.length > 0 ? (

@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { needsHistoryReview, needsSubmissionReview } from "@/lib/application-status";
 import { EXPERIENCE_BANDS, mapJob } from "@/lib/jobs";
 import { freshnessWindow } from "@/lib/health";
+import { followedOrgUpdates, savedClosingSoon } from "@/lib/home-queues";
 import { categoryTypes, defaultCityForCategory, FUNDING_TYPES, RESEARCH_FIELD_TAGS, type ExploreCategory } from "@/lib/opportunity";
 import { emptyLinks, parseLinks } from "@/lib/profile";
 import { parseStudentProfile } from "@/lib/opportunity";
@@ -498,5 +499,82 @@ function embedJob(value: unknown) {
     availability_state: job.availability_state ?? null,
     listing_status: job.listing_status ?? null,
     health_evidence: job.health_evidence ?? null,
+  };
+}
+
+export async function loadHomeQueues(userId: string, now: number) {
+  const supabase = await createClient();
+  const since = new Date(now - 14 * 24 * 60 * 60 * 1000).toISOString();
+  const [savedResult, followResult, noticeResult] = await Promise.all([
+    supabase
+      .from("applications")
+      .select("id, status, jobs ( id, title, company, application_deadline, availability_state, listing_status )")
+      .eq("user_id", userId)
+      .eq("status", "saved")
+      .is("removed_at", null)
+      .limit(40),
+    supabase.from("organization_follows").select("organization_id").eq("user_id", userId).limit(30),
+    supabase
+      .from("opportunity_notices")
+      .select("id, summary, job_id")
+      .eq("user_id", userId)
+      .eq("kind", "followed_company_hiring")
+      .is("read_at", null)
+      .order("created_at", { ascending: false })
+      .limit(4),
+  ]);
+  const error = savedResult.error ?? followResult.error ?? noticeResult.error;
+  if (error) {
+    throw new Error(error.message);
+  }
+  const closing = savedClosingSoon(
+    (savedResult.data ?? []).map((row) => {
+      const embedded = Array.isArray(row.jobs) ? row.jobs[0] : row.jobs;
+      return {
+        id: row.id,
+        status: row.status,
+        job: embedded
+          ? {
+              id: embedded.id,
+              title: embedded.title,
+              company: embedded.company,
+              applicationDeadline: embedded.application_deadline,
+              availability: embedded.availability_state,
+              listingStatus: embedded.listing_status,
+            }
+          : null,
+      };
+    }),
+    now,
+  );
+  const orgIds = (followResult.data ?? []).map((row) => row.organization_id).filter((id): id is string => Boolean(id));
+  let listed: Array<{ id: string; title: string; company: string; discovered_at: string | null }> = [];
+  if (orgIds.length > 0) {
+    const jobs = await supabase
+      .from("jobs")
+      .select("id, title, company, discovered_at")
+      .in("organization_id", orgIds)
+      .eq("is_stale", false)
+      .in("availability_state", ["open", "closing_soon"])
+      .gte("discovered_at", since)
+      .order("discovered_at", { ascending: false })
+      .limit(8);
+    if (jobs.error) {
+      throw new Error(jobs.error.message);
+    }
+    listed = jobs.data ?? [];
+  }
+  return {
+    closing,
+    followed: followedOrgUpdates(
+      (noticeResult.data ?? []).map((row) => ({ id: row.id, summary: row.summary, jobId: row.job_id })),
+      listed.map((row) => ({
+        id: row.id,
+        title: row.title,
+        company: row.company,
+        discoveredAt: row.discovered_at,
+      })),
+      now,
+    ),
   };
 }

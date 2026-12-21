@@ -9,8 +9,8 @@ A file existing is not treated as a working feature. Counts below come from Post
 There are 40 acceptance criteria in the table below. A criterion counts as completed only when it is `pass`. `partial`, `blocked`, and `unstarted` do not count.
 
 - Previous score, at commit `64be24a` before this milestone: 19 pass / 40 = 47.5%.
-- Current score: 29 pass / 40 = 72.5%.
-- Partial: 2. Blocked: 2. Unstarted: 7.
+- Current score: 31 pass / 40 = 77.5%.
+- Partial: 2. Blocked: 2. Unstarted: 5.
 
 Beta-launch readiness uses a separate list of 10 launch gates at the end of this file. That score is 5 / 10 = 50%. It is not the same number as the product-completion score.
 
@@ -36,7 +36,7 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 | UI and typography | FUNCTIONAL | Interface font is Geist. The wordmark is Plus Jakarta Sans. Geist Mono is only the mono token. Dashboard titles measure 28px / 600. Body text measures 15px. Newsreader is gone from the dashboard. | A few filter panels are still dense. |
 | Mobile | FUNCTIONAL | Widths 360, 390, 768, 1024, 1440, and 1920 had no horizontal overflow on the signed-in screens. The 390px menu opens and lists every sidebar destination, including Settings. | Landing was not screenshotted while signed in, because `/` redirects to the dashboard. |
 | Security | FUNCTIONAL | Provider and page fetches stay on public HTTPS. Private and loopback targets stay blocked in unit tests. Service-role credentials were not printed and are not committed. | Supabase advisors were not re-run. Account deletion is not available in the app. |
-| Automated testing | PARTIALLY FUNCTIONAL | `npm test` 48 pass and Python 34 pass, both re-run after the final edits. `tsc` passed after the Suspense wrappers. Lint and the production build passed earlier in the session. | Playwright is not installed. The production build was not repeated after the Suspense wrappers. The 13 scripted browser journeys were not automated. |
+| Automated testing | PARTIALLY FUNCTIONAL | `npm test` 52 pass, Python 34 pass, lint pass, `tsc` pass, and `npm run build` pass on Next.js 16.5.0 after the home-queue change. | Playwright is not installed. The 13 scripted browser journeys were not automated. |
 | Production deployment | NOT STARTED | Local production build succeeded. | No production host was verified for this branch. |
 
 ## Acceptance criteria
@@ -73,8 +73,8 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 | 28 | The service-role key stays out of the client and out of git | pass | pass |
 | 29 | Reminder create, edit, complete, and delete exercised on an account | unstarted | partial |
 | 30 | Onboarding choices saved on a real profile | unstarted | partial |
-| 31 | Home shows saved roles that are closing soon | unstarted | unstarted |
-| 32 | Home shows updates from followed organizations | unstarted | unstarted |
+| 31 | Home shows saved roles that are closing soon | unstarted | pass |
+| 32 | Home shows updates from followed organizations | unstarted | pass |
 | 33 | At least 100 real opportunities have a stored health check | unstarted | pass |
 | 34 | At least 1,000 vacancies are confirmed open | unstarted | unstarted |
 | 35 | At least 100 verified hiring organizations | unstarted | unstarted |
@@ -165,11 +165,11 @@ Remaining release action, not done: merge the reviewed feature branch into the d
 
 ## Tests this session
 
-- `npm test`: 48 pass, 0 fail. Re-run after the final edits.
-- `python -m unittest ingest.test_rules` from `scripts`: 34 pass, 0 fail. Re-run after the selection backfill.
-- `npx tsc --noEmit`: pass, including after the Settings and Onboarding Suspense wrappers.
-- `npm run lint`: pass, before the last class-name and Suspense edits.
-- `npm run build`: pass, Next.js 16.5.0, including `/dashboard/onboarding` and `/dashboard/settings`. That build ran before the Suspense wrappers and before the health-selection backfill. It was not repeated after those edits.
+- `npm test`: 52 pass, 0 fail, including `home-queues.test.ts`.
+- `python -m unittest ingest.test_rules` from `scripts`: 34 pass, 0 fail.
+- `npx tsc --noEmit`: pass.
+- `npm run lint`: pass.
+- `npm run build`: pass, Next.js 16.5.0, including `/dashboard`, `/dashboard/onboarding`, and `/dashboard/settings`.
 
 ## Beta-launch gates
 

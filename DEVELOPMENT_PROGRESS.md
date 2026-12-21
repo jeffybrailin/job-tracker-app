@@ -22,7 +22,9 @@ Not done, and not counted as done:
 
 Score: 29 / 40 criteria pass = 72.5%. Before this milestone the same list was 19 / 40 = 47.5%. Beta-launch gates: 5 / 10 = 50%.
 
-Next action: review and merge this branch into the default branch when the release is approved, so the new ingestion and verification workflows actually schedule. Until then, health checks stay manual.
+Home queues, 2026-12-21: Overview now includes saved roles closing within 14 days, unread followed-organization notices, and newly listed openings from followed organizations. Open reminders due within 14 days appear when they exist. Empty sections stay hidden. The signed-in account had no matching rows, so those sections stayed hidden at 1440 and 390. Selection is covered by `src/lib/home-queues.test.ts`. Application status was not written.
+
+Next action: review and merge this branch into the default branch when the release is approved, so the new ingestion and verification workflows actually schedule. Until then, health checks stay manual. The first Milestone F gap that is still open is inline resume upload inside onboarding. Gmail still needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 
 Milestone C is implemented on hosted Supabase as of 2026-12-15 and is committed on `feat/grow-track-ux-foundation-20261214`. The research rows below were fetched from official pages and the public CERN SmartRecruiters API. The hosted database is Supabase project Job-tracker-app, ref `dnowwxovvgnqvtjlldmm`.
 
