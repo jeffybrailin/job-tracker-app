@@ -86,7 +86,7 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 
 Before: 19 pass, 0 partial, 2 blocked, 19 unstarted. 19 / 40 = 47.5%.
 
-Now: 29 pass, 2 partial, 2 blocked, 7 unstarted. 29 / 40 = 72.5%.
+Now: 31 pass, 2 partial, 2 blocked, 5 unstarted. 31 / 40 = 77.5%. Criteria 31 and 32 pass because the home sections and their selection tests exist. This account had no closing saved role, followed organization, or due reminder, so those sections stayed hidden.
 
 ## Opportunity catalog
 
