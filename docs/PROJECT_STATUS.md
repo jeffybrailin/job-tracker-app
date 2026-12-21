@@ -1,0 +1,191 @@
+# Grow Track project status
+
+Audit date: 2026-12-21. Branch `feat/grow-track-ux-foundation-20261214`. Hosted Supabase project `dnowwxovvgnqvtjlldmm`. No database was reset. No migration was added in Milestone E. Migration `20261215125905_opportunity_health` was already applied and was not reapplied.
+
+A file existing is not treated as a working feature. Counts below come from PostgREST `Content-Range` reads and from the health-agent logs of this session.
+
+## How the percentage is calculated
+
+There are 40 acceptance criteria in the table below. A criterion counts as completed only when it is `pass`. `partial`, `blocked`, and `unstarted` do not count.
+
+- Previous score, at commit `64be24a` before this milestone: 19 pass / 40 = 47.5%.
+- Current score: 29 pass / 40 = 72.5%.
+- Partial: 2. Blocked: 2. Unstarted: 7.
+
+Beta-launch readiness uses a separate list of 10 launch gates at the end of this file. That score is 5 / 10 = 50%. It is not the same number as the product-completion score.
+
+## Feature status
+
+| Area | State | What is true now | What is still missing |
+| --- | --- | --- | --- |
+| Authentication | FUNCTIONAL | The signed-in dashboard, Explore, applications, settings, and onboarding routes loaded in the browser for the existing account. | Sign-out and a fresh sign-in were not repeated this session. |
+| Database architecture | FUNCTIONAL | `public.jobs` remains the opportunity table. Health fields from the existing migration are in use. Reminders and onboarding live in `profiles.student_profile_json`, so no new table was required. | No `next_check` column. The next check is the scheduled job, which is not running from this branch. |
+| Opportunity registry | FUNCTIONAL | 6,831 stored jobs, 47 organizations, 41 enabled sources with health ok. | Coverage targets are not met. |
+| Live job ingestion | PARTIALLY FUNCTIONAL | Permitted Greenhouse, Lever, Ashby, and SmartRecruiters adapters remain. A discovery probe can no longer disable a source: `should_disable_source` returns false and is unit-tested. | The scheduled GitHub job on `main` is still the old “Sync India jobs” workflow. The new fetcher is not scheduled. Broad discovery was not run. |
+| Startup discovery | PARTIALLY FUNCTIONAL | Known permitted boards stay enabled. Transient probe failures do not turn a board off. | 50 verified startup sources were not reached. Candidate portfolios without an official careers API stay inactive. |
+| International research discovery | PARTIALLY FUNCTIONAL | The Milestone C sources remain: CERN, KAUST, Mitacs, Caltech, RIKEN. 10 research-internship rows are stored. | 30 research-institution sources were not reached. Official pages without an explicit open phrase stay “requires review”. |
+| Opportunity verification | PARTIALLY FUNCTIONAL | Provider listing checks now cover Greenhouse (including `external_id` for custom domains), Lever, Ashby board membership, and SmartRecruiters. A live provider listing can confirm open when the HTML page is unusable. HTTP 200 alone, HTTP 404, timeouts, and captcha do not close a vacancy. | 6,715 jobs have never been checked. The GitHub verification workflow has not run. |
+| Application tracking | FUNCTIONAL | Bookmark, portal, and confirmation rules were not changed. The Stripe saved role still says the status stays Saved when the listing is gone. No application row was written during this milestone. | Confirm-submission was not clicked, on purpose, so the real rows stay as they are. |
+| Resume Studio | FUNCTIONAL | The existing studio route loads. Onboarding links to it. Parsing still depends on `GEMINI_API_KEY` or `GROQ_API_KEY`. | Inline resume upload inside onboarding is not built. ATS numbers remain estimates. |
+| Email tracking | PARTIALLY FUNCTIONAL | The email screen and webhook route remain. | Gmail is not connected. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are not in the repository secrets. |
+| Alerts | FUNCTIONAL | In-app job-alert rules and the alerts page remain. | Email delivery of alerts is not configured. |
+| Reminders | PARTIALLY FUNCTIONAL | Settings can create, edit, complete, and delete an in-app reminder. Duplicates are rejected in unit tests. Timezone is stored on the reminder. | Create, edit, and delete were not submitted against the live account. Email reminders are not sent. |
+| User profile | FUNCTIONAL | Profile save keeps onboarding fields and reminders. The profile page loads. | The live profile was not edited. |
+| Personalized recommendations | PARTIALLY FUNCTIONAL | `scoreOpportunity` is deterministic. Employment weights are skills 40, experience 20, interests 15, location 15, freshness 10. Research uses a different weight set. An eligibility conflict removes the percentage. A closed listing is excluded. Explore and Overview call it for the current page only. | This account has no saved career preferences, so Overview correctly does not invent matches. The percentage is an overlap with stated preferences, not a hire probability. |
+| Onboarding | PARTIALLY FUNCTIONAL | Optional five-step page: career stage, what you want, preferences, resume link, then a redirect to For you. Skip is available. Completed or skipped onboarding is what the overview uses to decide whether to show the setup line. | Saving the form was not exercised on the live profile. Resume step links to Resume studio. It does not upload inline. |
+| UI and typography | FUNCTIONAL | Interface font is Geist. The wordmark is Plus Jakarta Sans. Geist Mono is only the mono token. Dashboard titles measure 28px / 600. Body text measures 15px. Newsreader is gone from the dashboard. | A few filter panels are still dense. |
+| Mobile | FUNCTIONAL | Widths 360, 390, 768, 1024, 1440, and 1920 had no horizontal overflow on the signed-in screens. The 390px menu opens and lists every sidebar destination, including Settings. | Landing was not screenshotted while signed in, because `/` redirects to the dashboard. |
+| Security | FUNCTIONAL | Provider and page fetches stay on public HTTPS. Private and loopback targets stay blocked in unit tests. Service-role credentials were not printed and are not committed. | Supabase advisors were not re-run. Account deletion is not available in the app. |
+| Automated testing | PARTIALLY FUNCTIONAL | `npm test` 48 pass and Python 34 pass, both re-run after the final edits. `tsc` passed after the Suspense wrappers. Lint and the production build passed earlier in the session. | Playwright is not installed. The production build was not repeated after the Suspense wrappers. The 13 scripted browser journeys were not automated. |
+| Production deployment | NOT STARTED | Local production build succeeded. | No production host was verified for this branch. |
+
+## Acceptance criteria
+
+| # | Criterion | Before `64be24a` | Now |
+| --- | --- | --- | --- |
+| 1 | Signed-in dashboard loads | pass | pass |
+| 2 | Explore returns stored jobs | pass | pass |
+| 3 | Viewing a role does not change application status | pass | pass |
+| 4 | A closed or removed listing does not rewrite application history | pass | pass |
+| 5 | Compact application actions remain | pass | pass |
+| 6 | A provider listing can confirm that a vacancy is still listed | unstarted | pass |
+| 7 | An explicit closed phrase can confirm closed | pass | pass |
+| 8 | A captcha or a timeout does not close a vacancy | pass | pass |
+| 9 | HTTP 200 without an open or closed statement stays “requires review” | pass | pass |
+| 10 | HTTP 404 alone does not close a vacancy | pass | pass |
+| 11 | A confirmed provider listing outranks an unusable HTML page | unstarted | pass |
+| 12 | A discovery 404 does not disable a healthy source | unstarted | pass |
+| 13 | Vacancy availability and link health stay separate | pass | pass |
+| 14 | Dashboard titles use Geist at 28px and are not a serif | unstarted | pass |
+| 15 | Light and dark themes both change the page color | pass | pass |
+| 16 | No horizontal overflow from 360px through 1920px | unstarted | pass |
+| 17 | Mobile navigation opens with the signed-in destinations | pass | pass |
+| 18 | Settings includes account, preferences, appearance, notifications, connected accounts, privacy, resume, and data | unstarted | pass |
+| 19 | Overview does not lead with empty metric cards | unstarted | pass |
+| 20 | Recommendation score is deterministic and drops on an eligibility conflict | unstarted | pass |
+| 21 | Onboarding is optional and stays quiet once preferences exist | unstarted | pass |
+| 22 | Production build succeeds | pass | pass |
+| 23 | TypeScript check succeeds | pass | pass |
+| 24 | Lint succeeds | pass | pass |
+| 25 | JavaScript unit tests pass | pass | pass |
+| 26 | Python unit tests pass | pass | pass |
+| 27 | Private-address URL checks remain | pass | pass |
+| 28 | The service-role key stays out of the client and out of git | pass | pass |
+| 29 | Reminder create, edit, complete, and delete exercised on an account | unstarted | partial |
+| 30 | Onboarding choices saved on a real profile | unstarted | partial |
+| 31 | Home shows saved roles that are closing soon | unstarted | unstarted |
+| 32 | Home shows updates from followed organizations | unstarted | unstarted |
+| 33 | At least 100 real opportunities have a stored health check | unstarted | pass |
+| 34 | At least 1,000 vacancies are confirmed open | unstarted | unstarted |
+| 35 | At least 100 verified hiring organizations | unstarted | unstarted |
+| 36 | At least 50 verified startup sources and 30 research sources | unstarted | unstarted |
+| 37 | New ingestion, research, and verification schedules run from the default branch | blocked | blocked |
+| 38 | Gmail connection and email reminder delivery | blocked | blocked |
+| 39 | Playwright journeys for sign-in through mobile navigation | unstarted | unstarted |
+| 40 | A production deployment of this branch is verified | unstarted | unstarted |
+
+Before: 19 pass, 0 partial, 2 blocked, 19 unstarted. 19 / 40 = 47.5%.
+
+Now: 29 pass, 2 partial, 2 blocked, 7 unstarted. 29 / 40 = 72.5%.
+
+## Opportunity catalog
+
+Read on 2026-12-21 after the health pilot.
+
+| Fact | Count |
+| --- | --- |
+| Stored jobs | 6831 |
+| Active, not removed, closed, or expired | 5751 |
+| Listing status open and not stale | 5738 |
+| Availability confirmed open | 54 |
+| Availability confirmed open and country India | 3 |
+| Availability confirmed closed | 1 |
+| Availability expired | 0 |
+| Availability requires review | 61 |
+| Availability not checked | 6715 |
+| Jobs with a health timestamp | 116 |
+| Link working | 74 |
+| Link needs verification | 41 |
+| Link access restricted | 1 |
+| Link suspicious, broken, or timed out | 0 |
+| Country India | 353 |
+| Remote workplace | 1575 |
+| Remote and country India | 32 |
+| Internships | 157 |
+| Research internships | 10 |
+| Enabled sources | 41 |
+| Enabled sources with health ok | 41 |
+| Organizations | 47 |
+
+54 + 1 + 61 = 116 checked jobs. 6,715 + 116 = 6,831 stored jobs. The active-feed count of 5,751 is not a verified-open count. Most of those rows have never been checked.
+
+### Health pilot
+
+Two local runs, rate-limited at 0.4 seconds, no form submissions.
+
+First run, `--limit 100 --spread`, selected 98 jobs because the fill query could drop rows it had already chosen. Result: 47 open, 1 closed, 50 requires review, 63 working links, 34 links needing verification, 1 access restricted.
+
+Second run, after the fill query asks for extra rows, `--limit 20 --spread`: 8 open, 12 requires review, 14 working links, 6 links needing verification. Some of these were saved roles checked again.
+
+Stored result after both runs: 116 jobs have a health timestamp, 54 confirmed open, 1 confirmed closed.
+
+Sample of stored evidence, not a click-through of all 54:
+
+- Instacart, Greenhouse, open, high confidence, method `provider_api+safe_http`. The official provider listing still includes the posting. The public page itself needed verification.
+- Bosch Global Software Technologies, open, medium confidence, because the page contained an explicit apply phrase and there is no provider API for that host.
+- SmartRecruiters Inc, closed, high confidence. The page returned a closed-position message. The link still loaded.
+- Ramp, Ashby, requires review. The page asked for a human check.
+- Microsoft, requires review. The page loaded and did not say whether the vacancy is open.
+
+CERN rows in the second run were mixed: a posting still present in the public API can be open, and a page that does not say is left as requires review. RIKEN stayed requires review because of the stored deadline conflict. Ambiguous rows were not forced to open or closed.
+
+Limitations: JavaScript-only pages are not executed. A provider 404 is not treated as closed. Research pages without an explicit status stay requires review. The agent does not submit applications, solve captchas, or sign in.
+
+## Automation
+
+Workflows on this feature branch:
+
+- `.github/workflows/sync_jobs.yml`, “Sync permitted opportunity sources”, `python scripts/fetch_jobs.py --kind boards`.
+- `.github/workflows/sync_research.yml`, “Sync research programs”, `--kind research`.
+- `.github/workflows/verify_opportunities.yml`, “Verify opportunity health”, `python scripts/verify_opportunities.py --limit 100 --spread`.
+
+GitHub’s workflow API for this repository returns only one workflow, and it is the default-branch file: “Sync India jobs”, path `.github/workflows/sync_jobs.yml`, state active. Recent successful scheduled runs of that old workflow include:
+
+- https://github.com/jeffybrailin/job-tracker-app/actions/runs/50730409987 at 2026-12-21T04:46:20Z
+- https://github.com/jeffybrailin/job-tracker-app/actions/runs/50681047690
+- https://github.com/jeffybrailin/job-tracker-app/actions/runs/50653918674
+
+Those runs execute the fetcher on `main`, not the fetcher on this branch. The health workflow has no GitHub run. `workflow_dispatch` cannot start a workflow that exists only on a non-default branch.
+
+Repository Actions are enabled. Secret names present, values not printed: `GEMINI_API_KEY`, `MAIL_WEBHOOK_SECRET`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are absent.
+
+Deadline checks happen inside the health agent when a stored deadline is present. There is no second scheduler. Source health is updated by the fetcher, which is not the job GitHub is scheduling.
+
+Remaining release action, not done: merge the reviewed feature branch into the default branch so the three workflows above become the scheduled jobs. This milestone does not merge.
+
+## Tests this session
+
+- `npm test`: 48 pass, 0 fail. Re-run after the final edits.
+- `python -m unittest ingest.test_rules` from `scripts`: 34 pass, 0 fail. Re-run after the selection backfill.
+- `npx tsc --noEmit`: pass, including after the Settings and Onboarding Suspense wrappers.
+- `npm run lint`: pass, before the last class-name and Suspense edits.
+- `npm run build`: pass, Next.js 16.5.0, including `/dashboard/onboarding` and `/dashboard/settings`. That build ran before the Suspense wrappers and before the health-selection backfill. It was not repeated after those edits.
+
+## Beta-launch gates
+
+| # | Gate | Result |
+| --- | --- | --- |
+| 1 | Signed-in product screens load | pass |
+| 2 | Explore shows real stored jobs | pass |
+| 3 | Application status rules still hold | pass |
+| 4 | Geist typography and both themes work | pass |
+| 5 | At least some vacancies are confirmed open from evidence | pass |
+| 6 | The current ingestion and verification jobs are what GitHub schedules | fail |
+| 7 | Onboarding and reminders have been saved on a real account | fail |
+| 8 | Email delivery is configured | fail |
+| 9 | At least 1,000 vacancies are confirmed open | fail |
+| 10 | This branch is verified on a production host | fail |
+
+Beta-launch readiness: 5 / 10 = 50%.
+
+The product is usable for a signed-in person reviewing stored jobs and their own applications. It is not ready to treat the catalog as verified, and it is not ready for unattended updates until the default branch runs these workflows.

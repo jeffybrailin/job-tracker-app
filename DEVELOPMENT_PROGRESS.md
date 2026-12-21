@@ -1,5 +1,29 @@
 # Grow Track development progress
 
+## Milestone E — 2026-12-21
+
+Branch `feat/grow-track-ux-foundation-20261214`. Health work is `f6dbbd0`. Product work is `05508a7`. Both sit on `64be24a`. The full matrix, the 40-criterion score, and the catalog counts are in `docs/PROJECT_STATUS.md`.
+
+Completed on this branch:
+
+- Provider-specific health checks for Greenhouse, Lever, Ashby, and SmartRecruiters. Custom Greenhouse domains use `external_id` (`greenhouse:board:id`). A live provider listing can confirm open when the HTML page is unusable. HTTP 200, HTTP 404, timeouts, and captcha still do not close a vacancy by themselves.
+- Discovery probes no longer disable a source. `should_disable_source` returns false.
+- Local health pilot. First run checked 98. Follow-up checked 20. Stored result: 116 jobs have a health timestamp, 54 confirmed open, 1 confirmed closed, 61 requires review, 6,715 never checked. See the status doc for the evidence sample.
+- Geist, Plus Jakarta Sans for the wordmark, and Geist Mono. Dashboard titles are 28px. Overview no longer leads with metric cards.
+- Optional onboarding, deterministic recommendations, and a Settings page with in-app reminders. Email delivery is not configured. Gmail is not connected.
+- Tests after the final health-selection and Suspense edits: JavaScript 48 pass, Python 34 pass, `npx tsc --noEmit` pass. Lint and `npm run build` passed earlier in the session, before those last edits. The production build was not repeated after the Suspense wrappers.
+
+Not done, and not counted as done:
+
+- GitHub schedules still run “Sync India jobs” from `main`. The new sync and verification workflows are on this branch only. Do not merge until that release is reviewed. Latest old-fetcher run: https://github.com/jeffybrailin/job-tracker-app/actions/runs/50730409987
+- Coverage targets are missed: 54 confirmed open, 47 organizations, 41 enabled sources, 10 research internships.
+- Onboarding save and reminder create were not submitted on the live account. Playwright is not installed.
+- No new migration. No application row was modified. No Docker. The database was not reset.
+
+Score: 29 / 40 criteria pass = 72.5%. Before this milestone the same list was 19 / 40 = 47.5%. Beta-launch gates: 5 / 10 = 50%.
+
+Next action: review and merge this branch into the default branch when the release is approved, so the new ingestion and verification workflows actually schedule. Until then, health checks stay manual.
+
 Milestone C is implemented on hosted Supabase as of 2026-12-15 and is committed on `feat/grow-track-ux-foundation-20261214`. The research rows below were fetched from official pages and the public CERN SmartRecruiters API. The hosted database is Supabase project Job-tracker-app, ref `dnowwxovvgnqvtjlldmm`.
 
 Milestones A and B are in this same working tree. A is the opportunity registry. B is the permitted board ingestion. C stores research programs in that same `public.jobs` table. No second database was added.
