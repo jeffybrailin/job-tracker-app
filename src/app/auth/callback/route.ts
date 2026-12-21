@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { EmailOtpType } from "@supabase/supabase-js";
+import { supabaseConfigured } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
 const OTP_TYPES = new Set<EmailOtpType>([
@@ -11,18 +12,24 @@ const OTP_TYPES = new Set<EmailOtpType>([
   "email",
 ]);
 
+// A relative Location preserves the browser origin and its newly issued session
+// cookie even when a proxy rewrites the request URL to an internal host.
+function redirectWithinApp(location: "/" | "/dashboard" | "/?error=auth_callback_failed") {
+  return new NextResponse(null, { status: 303, headers: { Location: location } });
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
+  if (!supabaseConfigured()) return redirectWithinApp("/");
   const code = url.searchParams.get("code");
   const tokenHash = url.searchParams.get("token_hash");
   const type = url.searchParams.get("type");
   const supabase = await createClient();
-  const destination = new URL("/dashboard", url.origin);
 
   if (code) {
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
-      return NextResponse.redirect(destination);
+      return redirectWithinApp("/dashboard");
     }
   }
 
@@ -32,11 +39,9 @@ export async function GET(request: Request) {
       type: type as EmailOtpType,
     });
     if (!error) {
-      return NextResponse.redirect(destination);
+      return redirectWithinApp("/dashboard");
     }
   }
 
-  const failed = new URL("/", url.origin);
-  failed.searchParams.set("error", "auth_callback_failed");
-  return NextResponse.redirect(failed);
+  return redirectWithinApp("/?error=auth_callback_failed");
 }

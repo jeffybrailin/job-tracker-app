@@ -111,7 +111,7 @@ async function Overview() {
             </div>
             <ul className="divide-y divide-rule border border-rule bg-card">
               {dueReminders.map((row) => (
-                <li key={row.id} className="px-4 py-3 text-sm">{row.title} · {row.dueAt.slice(0, 10)}</li>
+                <li key={row.id} className="px-4 py-3 text-sm">{row.title} · <time dateTime={new Date(row.due).toISOString()}>{new Intl.DateTimeFormat("en-IN", { timeZone: row.timezone ?? "UTC", dateStyle: "medium", timeStyle: "short" }).format(row.due)}</time> · {row.timezone ?? "UTC"}</li>
               ))}
             </ul>
           </section>

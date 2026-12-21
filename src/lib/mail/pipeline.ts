@@ -61,6 +61,7 @@ export async function runMailPipeline(
   supabase: SupabaseClient,
   userId: string,
   input: MailInput,
+  options: { applyStatus?: boolean; useAi?: boolean } = {},
 ) {
   const raw = [input.subject, input.sender, input.text].filter(Boolean).join("\n").slice(0, 12000);
   if (raw.trim().length < 20) {
@@ -68,14 +69,14 @@ export async function runMailPipeline(
   }
 
   const steps: AgentStep[] = [];
-  const extracted = await step("Extractor", () => extractEntities(raw, input));
+  const extracted = await step("Extractor", () => extractEntities(raw, input, options.useAi === true));
   steps.push(extracted.trace);
 
-  const classified = await step("Classifier", () => classifyEmail(raw, extracted.value));
+  const classified = await step("Classifier", () => classifyEmail(raw, extracted.value, options.useAi === true));
   steps.push(classified.trace);
 
   const synced = await step("Pipeline Sync", () =>
-    planMailSync(supabase, userId, input, extracted.value, classified.value),
+    planMailSync(supabase, userId, input, extracted.value, classified.value, options.applyStatus === true),
   );
   steps.push(synced.trace);
 
@@ -96,7 +97,7 @@ export async function runMailPipeline(
       deadline_at: classified.value.deadline_at,
       confidence_score: classified.value.confidence,
       agent_trace_json: {
-        model: process.env.GEMINI_API_KEY ? "gemini-2.5-flash" : "local",
+        model: options.useAi && process.env.GEMINI_API_KEY ? "local_with_ai_optional" : "local",
         steps,
       },
     })
@@ -189,14 +190,14 @@ async function step<T extends { confidence: number; summary: string }>(
   };
 }
 
-async function extractEntities(raw: string, input: MailInput): Promise<Extracted & { confidence: number; summary: string }> {
+async function extractEntities(raw: string, input: MailInput, useAi: boolean): Promise<Extracted & { confidence: number; summary: string }> {
   const local = localExtract(raw, input);
   try {
-    const parsed = await geminiJson(
+    const parsed = useAi ? await geminiJson(
       `Extract JSON with keys company, role_title, recruiter_or_sender, received_date.
 Use empty strings when unknown. received_date must be ISO-8601 or empty. Do not invent a company that is not in the email.`,
       raw,
-    );
+    ) : null;
     if (parsed) {
       const company = text(parsed.company) || local.company;
       const role = text(parsed.role_title) || local.role_title;
@@ -243,15 +244,16 @@ function localExtract(raw: string, input: MailInput): Extracted {
 async function classifyEmail(
   raw: string,
   extracted: Extracted,
+  useAi: boolean,
 ): Promise<Classified & { summary: string }> {
   const local = localClassify(raw);
   try {
-    const parsed = await geminiJson(
+    const parsed = useAi ? await geminiJson(
       `Classify this recruiting email. Return JSON:
 {"stage":"applied|assessment|interview|offer|rejected|general_update","action_required":"","deadline_at":"","confidence":90}
 applied = application received. assessment = OA, HackerRank, or Codility. interview = scheduling a round. offer = an offer. rejected = a rejection. deadline_at is ISO-8601 or empty. Do not invent a deadline that is not stated.`,
       raw,
-    );
+    ) : null;
     if (parsed) {
       const stage = STAGES.has(parsed.stage as MailStage) ? (parsed.stage as MailStage) : local.stage;
       const deadline = text(parsed.deadline_at);
@@ -289,7 +291,7 @@ function localClassify(raw: string): Classified {
 
   let action = "";
   if (stage === "assessment") {
-    action = /48/.test(lower) ? "Complete HackerRank within 48h" : "Complete the assessment before it expires.";
+    action = "Check the assessment deadline in the original email.";
   } else if (stage === "interview") {
     action = "Reply with times for the technical round.";
   } else if (stage === "offer") {
@@ -298,13 +300,7 @@ function localClassify(raw: string): Classified {
     action = "No reply required.";
   }
 
-  const within = lower.match(/within\s+(\d+)\s*h(?:ours?)?/);
-  const deadline_at = within
-    ? new Date(Date.now() + Number(within[1]) * 3_600_000).toISOString()
-    : /48\s*h|48 hours/.test(lower)
-      ? new Date(Date.now() + 48 * 3_600_000).toISOString()
-      : null;
-
+  const deadline_at = null;
   return { stage, action_required: action, deadline_at, confidence: 86 };
 }
 
@@ -314,6 +310,7 @@ async function planMailSync(
   input: MailInput,
   extracted: Extracted,
   classified: Classified,
+  applyStatus: boolean,
 ) {
   const company = extracted.company.replace(/[%_]/g, "");
   const [{ data: applications, error: appError }, { data: events, error: eventError }, { data: jobs, error: jobError }] =
@@ -372,11 +369,11 @@ async function planMailSync(
   }));
   const matchedJob =
     jobRows.length >= 25 ? null : uniqueCompanyRoleMatch(jobRows, extracted.company, extracted.role_title);
-  const nextStatus = emailStatusTransition(
+  const nextStatus = applyStatus ? emailStatusTransition(
     matchedApplication?.status ?? null,
     classified.stage,
     classified.confidence,
-  );
+  ) : null;
   const canCreate = !matchedApplication && nextStatus !== null && matchedJob !== null;
   const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
   const subject = (input.subject || "Job email").slice(0, 140);
@@ -395,7 +392,7 @@ async function planMailSync(
       jobId: null as string | null,
       currentStatus: matchedApplication.status,
       nextStatus: nextStatus === matchedApplication.status ? null : nextStatus,
-      notes,
+      notes: applyStatus ? notes : null,
       evidence,
       confidence: classified.confidence,
       summary: nextStatus

@@ -54,7 +54,7 @@ export function JobCard({
       </dl>
       <p className="mt-4 text-xs text-muted">{postedLabel(job.posted_at, now)}</p>
       <div className="mt-5 flex flex-1 flex-col justify-end gap-3 border-t border-rule pt-4">
-        <TrackButtons jobId={job.id} status={status} applyUrl={job.apply_url} />
+        <TrackButtons jobId={job.id} status={status} applyUrl={job.apply_url} availability={job.availability_state} listingStatus={job.listing_status} />
         <a
           href={job.apply_url}
           target="_blank"

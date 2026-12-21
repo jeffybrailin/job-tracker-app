@@ -1,3 +1,5 @@
+import { reminderInstant } from "./reminders.ts";
+
 const TWO_WEEKS = 14 * 24 * 60 * 60 * 1000;
 const CLOSED = new Set(["closed", "expired", "removed"]);
 
@@ -109,18 +111,13 @@ export function followedOrgUpdates(notices: FollowedNotice[], jobs: FollowedJob[
 }
 
 export function openRemindersDue(
-  reminders: Array<{ id: string; title: string; dueAt: string; status: string }>,
+  reminders: Array<{ id: string; title: string; dueAt: string; status: string; timezone?: string }>,
   now: number,
 ) {
   const horizon = now + TWO_WEEKS;
-  return reminders
-    .filter((row) => {
-      if (row.status !== "open") {
-        return false;
-      }
-      const due = Date.parse(row.dueAt);
-      return !Number.isNaN(due) && due >= now && due <= horizon;
-    })
-    .sort((left, right) => Date.parse(left.dueAt) - Date.parse(right.dueAt))
-    .slice(0, 4);
+  return reminders.flatMap((row) => {
+    if (row.status !== "open") return [];
+    const due = reminderInstant(row.dueAt, row.timezone);
+    return Number.isFinite(due) && due >= now && due <= horizon ? [{ ...row, due }] : [];
+  }).sort((left, right) => left.due - right.due).slice(0, 4);
 }

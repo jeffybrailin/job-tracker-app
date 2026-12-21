@@ -1,10 +1,20 @@
 # Grow Track project status
 
-Audit date: 2026-12-21. Branch `feat/grow-track-ux-foundation-20261214`. Hosted Supabase project `dnowwxovvgnqvtjlldmm`. No database was reset. No migration was added in Milestone E. Migration `20261215125905_opportunity_health` was already applied and was not reapplied.
+Historical catalog and Milestone E audit: 2026-12-21. Branch `feat/grow-track-ux-foundation-20261214`. Hosted Supabase project `dnowwxovvgnqvtjlldmm`. No database was reset. No migration was added in Milestone E. Migration `20261215125905_opportunity_health` was already applied and was not reapplied.
 
-A file existing is not treated as a working feature. Counts below come from PostgREST `Content-Range` reads and from the health-agent logs of this session.
+A file existing is not treated as a working feature. The stored counts below are from the prior PostgREST and health-agent audit, not a new production test.
 
-## How the percentage is calculated
+## Main-flow update
+
+- Career setup can be revisited and pre-fills saved details. PDF imports extract text and save a role-matching profile without storing the original file. Matching runs without an AI provider.
+- Opening an employer site records a start, not a submission. Known closed roles cannot be started; already submitted applications can still be tracked.
+- Reminders use the saved timezone and existing times are kept when the list is full. Pasted recruitment email is review-only unless requested otherwise.
+- No live account writes or new catalog imports took place. A read-only audit of 29 official Greenhouse boards returned 5,974 provider-listed roles worldwide, including 318 with explicit India location text. These are candidate listings, not verified-open jobs or a count of what appears in Explore.
+- Production OAuth, email delivery, Gmail inbox connection, the default-branch ingestion switch, and the 1,000 confirmed-open target are not verified release outcomes.
+
+- Verification on this update: production build, type check, lint, 58 JavaScript tests, and 34 Python rule tests passed. The new Chromium suite exercises sign-in, career setup and PDF/ATS, application confirmation and account isolation, reminders and mobile navigation, and email paste against a local fixture. It does not verify live providers.
+
+## How the Milestone E percentage was calculated
 
 There are 40 acceptance criteria in the table below. A criterion counts as completed only when it is `pass`. `partial`, `blocked`, and `unstarted` do not count.
 

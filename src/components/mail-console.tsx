@@ -29,6 +29,8 @@ export function MailConsole({
   const [subject, setSubject] = useState("");
   const [sender, setSender] = useState("");
   const [text, setText] = useState("");
+  const [applyStatus, setApplyStatus] = useState(false);
+  const [assist, setAssist] = useState(false);
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<RunResult | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -42,7 +44,7 @@ export function MailConsole({
       const response = await fetch("/api/agents/mail-reader", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject, sender, text }),
+        body: JSON.stringify({ subject, sender, text, apply_status: applyStatus, ai_consent: assist }),
       });
       const payload = (await response.json()) as RunResult;
       if (!response.ok) throw new Error(payload.error || "Could not read this email.");
@@ -65,24 +67,20 @@ export function MailConsole({
         <h2 className="text-lg font-semibold text-ink">Gmail</h2>
         <p className="mt-2 text-sm leading-6 text-muted">
           {gmailConfigured
-            ? "Google credentials are present, but this build does not sign in to Gmail. Nothing is being read from an inbox."
-            : "Gmail is not connected. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET before an account can be linked. Until then, paste a recruitment email below."}
+            ? "Gmail account linking is not available in this build. No inbox is being read."
+            : "No inbox is connected. You can still import a recruitment email below."}
         </p>
-        <p className="mt-2 text-[13px] text-muted">Last successful synchronization: not available.</p>
-        <Button type="button" className="mt-4" variant="outline" disabled>
-          Connect Gmail
-        </Button>
       </section>
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Recruitment updates" value={String(events.length)} />
-        <Stat label="Applications updated" value={String(linked.size)} />
+        <Stat label="Applications linked" value={String(linked.size)} />
         <Stat label="Upcoming deadlines" value={String(deadlines.length)} />
         <Stat label="Needs review" value={String(review.length)} />
       </section>
       <section className="rounded-[10px] border border-rule bg-card p-5">
         <h2 className="text-lg font-semibold text-ink">Paste a recruitment email</h2>
         <p className="mt-1 text-sm leading-6 text-muted">
-          A message updates an application only when it matches one company and one role with high confidence. Anything uncertain stays here for you to read. It does not change a status on its own.
+          Imports are saved for review by default. An update is allowed only if you choose it and the message matches one company and role with high confidence.
         </p>
         <div className="mt-4 space-y-3">
           <label className="block text-sm font-medium">Sender
@@ -92,7 +90,15 @@ export function MailConsole({
             <input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Application update" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
           </label>
           <label className="block text-sm font-medium">Email
-            <textarea value={text} onChange={(event) => setText(event.target.value)} placeholder="Paste the message here" rows={7} className="mt-1 w-full rounded-[9px] border border-rule bg-paper px-3 py-2 text-sm leading-6" />
+            <textarea maxLength={12000} value={text} onChange={(event) => setText(event.target.value)} placeholder="Paste the message here" rows={7} className="mt-1 w-full rounded-[9px] border border-rule bg-paper px-3 py-2 text-sm leading-6" />
+          </label>
+          <label className="flex items-start gap-2 text-sm text-muted">
+            <input type="checkbox" checked={applyStatus} onChange={(event) => setApplyStatus(event.target.checked)} />
+            Update my tracker if there is one high-confidence match
+          </label>
+          <label className="flex items-start gap-2 text-sm text-muted">
+            <input type="checkbox" checked={assist} onChange={(event) => setAssist(event.target.checked)} />
+            Optional: send this pasted message to Gemini for classification, if configured
           </label>
           <Button type="button" loading={pending} disabled={text.trim().length < 20} onClick={processEmail}>
             Import email

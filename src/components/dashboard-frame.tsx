@@ -116,6 +116,8 @@ export function DashboardFrame({
   const [drawer, setDrawer] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
 
   useLayoutEffect(() => {
     applyTheme(readThemeStore());
@@ -140,6 +142,37 @@ export function DashboardFrame({
       window.removeEventListener("mousedown", onPointer);
     };
   }, []);
+
+  useEffect(() => {
+    if (!drawer) return;
+    const trigger = menuTrigger.current;
+    const region = drawerRef.current;
+    if (!region) return;
+    const focusable = () => [...region.querySelectorAll<HTMLElement>('button:not([disabled]), a[href]')];
+    focusable()[0]?.focus();
+    function trap(event: KeyboardEvent) {
+      if (event.key !== "Tab") return;
+      const controls = focusable();
+      const first = controls[0];
+      const last = controls.at(-1);
+      if (event.shiftKey && document.activeElement === first && last) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last && first) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    region.addEventListener("keydown", trap);
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const closeOnDesktop = (event: MediaQueryListEvent) => { if (event.matches) setDrawer(false); };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => {
+      region.removeEventListener("keydown", trap);
+      desktop.removeEventListener("change", closeOnDesktop);
+      if (!desktop.matches) requestAnimationFrame(() => trigger?.focus());
+    };
+  }, [drawer]);
 
   const initials = name
     .split(" ")
@@ -183,8 +216,8 @@ export function DashboardFrame({
 
       {drawer ? (
         <div className="fixed inset-0 z-50 lg:hidden">
-          <button type="button" className="absolute inset-0 bg-ink/40" aria-label="Close navigation" onClick={() => setDrawer(false)} />
-          <aside role="dialog" aria-modal="true" aria-label="Navigation" className="relative flex h-full w-[min(86vw,280px)] flex-col border-r border-rule bg-card">
+          <button type="button" className="absolute inset-0 bg-ink/40" tabIndex={-1} aria-label="Close navigation" onClick={() => setDrawer(false)} />
+          <aside ref={drawerRef} role="dialog" aria-modal="true" aria-label="Navigation" className="relative flex h-full w-[min(86vw,280px)] flex-col border-r border-rule bg-card">
             <div className="flex h-14 items-center justify-between px-4">
               <span className="font-wordmark text-[15px] font-semibold">Grow Track</span>
               <Button variant="icon" aria-label="Close navigation" icon={<X className="size-4" />} onClick={() => setDrawer(false)}>
@@ -200,12 +233,12 @@ export function DashboardFrame({
         </div>
       ) : null}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col" inert={drawer}>
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-rule bg-card px-3 sm:gap-3 sm:px-4">
-          <Button variant="icon" className="lg:hidden" aria-label={drawer ? "Close menu" : "Open menu"} aria-expanded={drawer} icon={<Menu className="size-[18px]" />} onClick={() => setDrawer((value) => !value)}>
+          <Button ref={menuTrigger} variant="icon" className="lg:hidden" aria-label={drawer ? "Close menu" : "Open menu"} aria-expanded={drawer} icon={<Menu className="size-[18px]" />} onClick={() => setDrawer((value) => !value)}>
             Menu
           </Button>
-          <h1 className="min-w-0 truncate text-[15px] font-semibold">{pageTitle(pathname)}</h1>
+          <p className="min-w-0 truncate text-[15px] font-semibold">{pageTitle(pathname)}</p>
           <form action="/dashboard/live-jobs" className="ml-auto hidden min-w-0 flex-1 sm:block sm:max-w-xs">
             <label className="relative block">
               <span className="sr-only">Search roles</span>

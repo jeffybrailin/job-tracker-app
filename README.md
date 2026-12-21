@@ -7,11 +7,11 @@ India is the default location for jobs. Research, fellowships, scholarships, sum
 ## Run it locally
 
 ```powershell
-npm install
+npm ci
 npm run dev -- -p 3000
 ```
 
-Open http://localhost:3000. The auth callback is http://localhost:3000/auth/callback. Copy `.env.local` from your own Supabase project. The app needs the public Supabase URL and anon key. Ingestion scripts also need `SUPABASE_SERVICE_ROLE_KEY`. Do not commit that file.
+Open http://localhost:3000. The auth callback is http://localhost:3000/auth/callback. Copy `.env.example` to `.env.local` and set your Supabase project URL and public anon or publishable key before building. Apply the checked-in Supabase migrations, allow the app’s `/auth/callback` URL in Supabase, then configure GitHub OAuth or email sign-in there. Ingestion scripts and the optional webhook also need a server-only service-role key; never expose it as a public variable or commit it. `GET /api/ready` checks whether the app has public Supabase configuration; it does not verify credentials or the catalog.
 
 Research and board syncs do not use Docker:
 
@@ -28,13 +28,16 @@ python scripts/verify_opportunities.py --limit 40
 
 ```powershell
 npm run lint
-npx tsc --noEmit
+npm run typecheck
 npm test
 npm run build
+npx playwright install chromium
+npm run test:e2e
+cd scripts
 python -m unittest ingest.test_rules
 ```
 
-Run the Python tests from the `scripts` directory.
+Playwright runs the actual Next.js app against a loopback fixture with two synthetic accounts. It needs no external database, real OAuth credentials, or AI keys, and never submits an application. Run the Python tests from the `scripts` directory.
 
 ## Scheduled sync
 
@@ -44,4 +47,4 @@ Secrets for the workflows are `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_R
 
 ## What the catalog is not
 
-Explore shows rows that were fetched and stored. It does not search the live web on each page view. LinkedIn and Naukri are not scraped. A pasted announcement stays in the signed-in review queue. Gmail import needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, which are not set. See `DEVELOPMENT_PROGRESS.md` for the sources that were actually synced and the programs that were left out.
+Explore shows rows that were fetched and stored. It does not search the live web on each page view. LinkedIn and Naukri are not scraped. Pasted recruitment email goes to the signed-in review queue by default. Turn on status updates only if you want a unique, high-confidence match to update the tracked application. Grow Track does not connect to a Gmail inbox or deliver email reminders yet. PDF resume extraction and ATS matching run without AI keys. External AI assistance is optional and requires explicit opt-in. See `DEVELOPMENT_PROGRESS.md` for the sources that were actually synced and the programs that were left out.

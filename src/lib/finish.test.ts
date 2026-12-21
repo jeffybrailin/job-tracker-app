@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { canStartFromListing, safeApplyUrl } from "./application-status.ts";
+import { localAtsDraft } from "./ats/score.ts";
+import { openRemindersDue } from "./home-queues.ts";
+import { addReminder, reminderInstant, reminderKey } from "./reminders.ts";
+import { extractResumeLocally } from "./resume/local.ts";
+import { RESUME_MAX_BYTES, resumeFileProblem } from "./resume/upload-policy.ts";
+import { emptyGitHubData, emptyResume } from "./records.ts";
+import { isSameOrigin } from "./request-policy.ts";
+
+test("local PDF extraction uses input, leaves unrecognized sections out and does not invent skills", () => {
+  const result = extractResumeLocally("Jane Fixture\nSummary\nEngineer who writes tests and works on services.\nSkills: Python, SQL; Python\nExperience\nEngineer at Example\n• Added a regression test\nEducation\nBachelor of Engineering\nExample College\nLanguages\nTamil and English");
+  assert.deepEqual(result.skills, ["Python", "SQL"]);
+  assert.equal(result.experience[0].company, "Example");
+  assert.deepEqual(result.experience[0].highlights, ["Added a regression test"]);
+  assert.equal(result.education[0].institution, "Example College");
+  assert.throws(() => extractResumeLocally("This is text but contains no explicitly labeled sections to import."), /No labeled/);
+});
+
+test("validate empty, oversized and non-PDF uploads", () => {
+  assert(resumeFileProblem({ name: "fake.pdf", type: "image/png", size: 400 }));
+  assert(resumeFileProblem({ name: "empty.pdf", type: "", size: 0 }));
+  assert(resumeFileProblem({ name: "huge.pdf", type: "application/pdf", size: RESUME_MAX_BYTES + 1 }));
+  assert.equal(resumeFileProblem({ name: "resume.PDF", type: "application/pdf", size: RESUME_MAX_BYTES }), null);
+});
+
+test("analysis never matches Java inside JavaScript or credits empty evidence", () => {
+  const resume = { ...emptyResume(), skills: ["JavaScript"] };
+  const draft = localAtsDraft("Java engineers with JavaScript skills and Java deployment", resume, emptyGitHubData());
+  assert(draft.matched_keywords.includes("javascript"));
+  assert(!draft.matched_keywords.includes("java"));
+  assert.equal(localAtsDraft("Python and SQL", emptyResume(), emptyGitHubData()).ats_score, 0);
+});
+
+test("reminders respect the wall clock zone, invalid dates and DST folds", () => {
+  assert.equal(new Date(reminderInstant("2026-12-21T09:00", "Asia/Kolkata")).toISOString(), "2026-12-21T03:30:00.000Z");
+  assert(Number.isNaN(reminderInstant("2027-03-14T02:30", "America/New_York")));
+  assert(Number.isNaN(reminderInstant("2026-02-30T09:00", "UTC")));
+  assert.equal(new Date(reminderInstant("2026-11-01T01:30", "America/New_York")).toISOString(), "2026-11-01T05:30:00.000Z");
+  const common = { id: "r", kind: "interview" as const, title: "Interview", status: "open" as const };
+  const india = { ...common, timezone: "Asia/Kolkata", dueAt: "2026-12-21T09:00" };
+  assert.equal(reminderKey(india), reminderKey({ ...common, dueAt: "2026-12-21T03:30", timezone: "UTC" }));
+  assert.equal(openRemindersDue([india], Date.parse("2026-12-21T04:00Z")).length, 0);
+  const existing = Array.from({ length: 30 }, (_, i) => ({ ...india, id: String(i), title: String(i) }));
+  const result = addReminder(existing, india);
+  assert.equal(result.error, "limit");
+  assert.deepEqual(result.reminders, existing);
+});
+
+test("closed vacancy restrictions do not claim unknown jobs are closed", () => {
+  assert.equal(canStartFromListing("closed", "open"), false);
+  assert.equal(canStartFromListing("requires_manual", "removed"), false);
+  assert.equal(canStartFromListing("unknown", "unverified"), true);
+  assert.equal(safeApplyUrl("https://someone@example.com"), null);
+});
+
+test("POST origin policy accepts the app and refuses a cross-origin import", () => {
+  assert(isSameOrigin(new Request("https://grow.example/import", { headers: { origin: "https://grow.example" } })));
+  assert(!isSameOrigin(new Request("https://grow.example/import", { headers: { origin: "https://unrelated.example" } })));
+});

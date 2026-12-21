@@ -31,7 +31,8 @@ async function Settings({
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 py-6 sm:px-6">
       <h1 className="text-[1.75rem] font-semibold leading-9 text-ink">Settings</h1>
       {notice === "duplicate" ? <p className="text-sm text-warn">An open reminder with the same title and time already exists.</p> : null}
-      {notice === "invalid" ? <p className="text-sm text-warn">Add a title, a date, and a valid timezone.</p> : null}
+      {notice === "invalid" ? <p role="alert" className="text-sm text-warn">Add a title and a time that exists in the selected timezone.</p> : null}
+      {notice === "limit" ? <p role="alert" className="text-sm text-warn">You have 30 reminders. Delete one to add another.</p> : null}
       {notice === "save" ? <p className="text-sm text-warn">The reminder could not be saved.</p> : null}
       <section>
         <h2 className="text-lg font-semibold">Account</h2>
@@ -118,18 +119,18 @@ async function Settings({
               <div className="flex flex-wrap items-start gap-2">
                 <details className="text-sm">
                   <summary className="flex h-9 cursor-pointer items-center border border-rule px-3">Edit</summary>
-                  <form action={updateReminder} className="mt-2 grid w-64 gap-2">
+                  <form action={updateReminder} className="mt-2 grid w-64 max-w-full gap-2">
                     <input type="hidden" name="id" value={reminder.id} />
                     <input type="hidden" name="intent" value="edit" />
-                    <input name="title" required defaultValue={reminder.title} className="h-10 border border-rule bg-paper px-3 text-sm" />
-                    <input name="due_at" type="datetime-local" required defaultValue={reminder.dueAt.slice(0, 16)} className="h-10 border border-rule bg-paper px-3 text-sm" />
-                    <select name="timezone" defaultValue={reminder.timezone} className="h-10 border border-rule bg-paper px-2 text-sm">
+                    <input aria-label="Reminder title" name="title" required defaultValue={reminder.title} className="h-10 border border-rule bg-paper px-3 text-sm" />
+                    <input aria-label="Reminder time" name="due_at" type="datetime-local" required defaultValue={reminder.dueAt.slice(0, 16)} className="h-10 border border-rule bg-paper px-3 text-sm" />
+                    <select aria-label="Reminder timezone" name="timezone" defaultValue={reminder.timezone} className="h-10 border border-rule bg-paper px-2 text-sm">
                       <option value="Asia/Kolkata">Asia/Kolkata</option>
                       <option value="UTC">UTC</option>
                       <option value="Europe/London">Europe/London</option>
                       <option value="America/New_York">America/New_York</option>
                     </select>
-                    <select name="kind" defaultValue={reminder.kind} className="h-10 border border-rule bg-paper px-2 text-sm">
+                    <select aria-label="Reminder type" name="kind" defaultValue={reminder.kind} className="h-10 border border-rule bg-paper px-2 text-sm">
                       <option value="deadline">Application deadline</option>
                       <option value="interview">Interview</option>
                       <option value="assessment">Assessment</option>

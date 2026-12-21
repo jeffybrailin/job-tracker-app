@@ -192,6 +192,11 @@ export async function searchJobs(query: JobSearch = {}) {
     request = request.gte("posted_at", window.since);
   }
   const availabilityHides = query.availability === "closed" || query.availability === "expired" || query.availability === "paused";
+  if (category === "for-you" && !query.availability) {
+    request = request
+      .not("listing_status", "in", "(closed,expired,removed)")
+      .or("availability_state.is.null,availability_state.not.in.(closed,expired,paused)");
+  }
   if (window.stale === "hide" && !availabilityHides) {
     request = request.eq("is_stale", false);
   } else if (window.stale === "only") {
@@ -215,7 +220,7 @@ export async function searchJobs(query: JobSearch = {}) {
   } else if (query.sort !== "relevance") {
     request = request.order("published_at", { ascending: false, nullsFirst: false });
   }
-  const { data, error, count } = await request.order("posted_at", { ascending: false }).range(from, from + pageSize - 1);
+  const { data, error, count } = await request.order("posted_at", { ascending: false }).order("id", { ascending: true }).range(from, from + pageSize - 1);
   if (error) {
     throw new Error(error.message);
   }

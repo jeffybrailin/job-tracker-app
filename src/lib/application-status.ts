@@ -52,13 +52,19 @@ export function safeApplyUrl(value: string | null | undefined) {
   }
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:") {
+    if (url.protocol !== "https:" || url.username || url.password) {
       return null;
     }
     return url.toString();
   } catch {
     return null;
   }
+}
+
+const UNAVAILABLE_POSTINGS = new Set(["closed", "expired", "removed", "paused", "upcoming"]);
+
+export function canStartFromListing(availability?: string | null, listingStatus?: string | null) {
+  return !UNAVAILABLE_POSTINGS.has(availability ?? "") && !UNAVAILABLE_POSTINGS.has(listingStatus ?? "");
 }
 
 export function portalTransition(current: ApplicationStatus | null) {

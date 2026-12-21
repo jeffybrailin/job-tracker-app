@@ -58,20 +58,28 @@ async function LiveJobs({
     (category === "for-you" && student
       ? student.skills.slice(0, 3).join(" or ") || student.preferredRoles[0] || ""
       : "");
-  const result =
+  let result =
     category === "for-you" && !guided && !filters.q
       ? { jobs: [], total: 0, page: 1, pageSize: 40 }
       : await searchJobs({ ...filters, q: searchText, page, excludeIds: category === "for-you" ? dismissed : [] });
+  const personalized = category === "for-you" && guided && !filters.q;
+  if (personalized && searchText && result.total === 0) {
+    // A preference phrase is not a required search term. Preserve explicitly selected filters.
+    result = await searchJobs({ ...filters, q: "", page, excludeIds: dismissed });
+  }
+  const scores = new Map(result.jobs.map((job) => [job.id, student ? scoreOpportunity(student, jobToFacts(job), now) : null]));
+  const jobs = personalized && filters.sort === "relevance"
+    ? [...result.jobs].sort((a, b) => (scores.get(b.id)?.percent ?? -1) - (scores.get(a.id)?.percent ?? -1))
+    : result.jobs;
   const reasons = Object.fromEntries(
-    result.jobs.map((job) => {
-      if (!student) return [job.id, []];
-      const score = scoreOpportunity(student, jobToFacts(job), now);
+    jobs.map((job) => {
+      const score = scores.get(job.id);
+      if (!score) return [job.id, []];
       const lines = score.percent === null ? score.reasons : [`${score.percent}% overlap with your stated preferences.`, ...score.reasons];
       return [job.id, lines.slice(0, 3)];
     }),
   );
-
-  const storedToday = result.jobs.filter((job) => {
+  const storedToday = jobs.filter((job) => {
     const discovered = Date.parse(job.discovered_at || "");
     return !Number.isNaN(discovered) && now - discovered < 24 * 60 * 60 * 1000;
   }).length;
@@ -86,7 +94,7 @@ async function LiveJobs({
       </p>
       <div className="mt-6">
         <LiveJobsBoard
-          jobs={result.jobs}
+          jobs={jobs}
           total={result.total}
           page={result.page}
           filters={filters}

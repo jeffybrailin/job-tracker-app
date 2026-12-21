@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, type DragEvent } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { FileText } from "lucide-react";
+import { ResumeUpload } from "@/components/resume-upload";
 import { Button } from "@/components/ui/button";
 import type { GitHubData, ParsedResume, TailoredBullet } from "@/lib/types/database";
 
@@ -46,10 +46,6 @@ export function AtsStudio({
 }) {
   const router = useRouter();
   const [currentResume, setCurrentResume] = useState(resume);
-  const [phase, setPhase] = useState<"idle" | "uploading" | "parsing">("idle");
-  const [progress, setProgress] = useState(0);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadSuccess, setUploadSuccess] = useState(false);
   const [selectedJob, setSelectedJob] = useState(jobId ?? "");
   const [jd, setJd] = useState(initialJd);
   const [targetCompany, setTargetCompany] = useState(company);
@@ -57,64 +53,7 @@ export function AtsStudio({
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<ScoreResponse | null>(null);
   const [copied, setCopied] = useState("");
-
-  function validate(file: File) {
-    const namedPdf = file.name.toLowerCase().endsWith(".pdf");
-    const typedPdf = file.type === "application/pdf" || file.type === "";
-    if (!namedPdf || !typedPdf || file.size > 5 * 1024 * 1024) {
-      return "Choose a PDF resume smaller than 5 MB.";
-    }
-    return null;
-  }
-
-  function uploadFile(file: File) {
-    const invalid = validate(file);
-    setUploadError(invalid);
-    setUploadSuccess(false);
-    if (invalid) return;
-    setPhase("uploading");
-    setProgress(0);
-    const form = new FormData();
-    form.set("file", file);
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/connectors/resume");
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) {
-        const next = Math.round((event.loaded / event.total) * 100);
-        setProgress(next);
-        if (next >= 100) setPhase("parsing");
-      }
-    };
-    xhr.onerror = () => {
-      setPhase("idle");
-      setUploadError("The upload did not finish. Check your connection and try again.");
-    };
-    xhr.onload = () => {
-      setPhase("idle");
-      let payload: { resume?: ParsedResume; error?: string } = {};
-      try {
-        payload = JSON.parse(xhr.responseText) as { resume?: ParsedResume; error?: string };
-      } catch {
-        setUploadError("The server returned an unreadable response.");
-        return;
-      }
-      if (xhr.status < 200 || xhr.status >= 300 || !payload.resume) {
-        setUploadError(payload.error ?? "Could not read this PDF.");
-        return;
-      }
-      setCurrentResume(payload.resume);
-      setResult(null);
-      setUploadSuccess(true);
-      router.refresh();
-    };
-    xhr.send(form);
-  }
-
-  function onDrop(event: DragEvent<HTMLLabelElement>) {
-    event.preventDefault();
-    const file = event.dataTransfer.files?.[0];
-    if (file) uploadFile(file);
-  }
+  const [assist, setAssist] = useState(false);
 
   function chooseJob(id: string) {
     setSelectedJob(id);
@@ -140,6 +79,7 @@ export function AtsStudio({
           job_id: selectedJob || null,
           company: targetCompany,
           role: targetRole,
+          ai_consent: assist,
         }),
       });
       const body = (await response.json()) as ScoreResponse;
@@ -170,7 +110,6 @@ export function AtsStudio({
   const plain = result
     ? [result.tailored_summary, "", ...result.bullets.map((bullet) => bullet.after)].join("\n")
     : "";
-  const busy = phase !== "idle";
 
   return (
     <div className="space-y-5">
@@ -189,42 +128,15 @@ export function AtsStudio({
         {currentResume.skills.length > 0 ? (
           <p className="mt-3 text-[13px] text-muted">{currentResume.skills.slice(0, 12).join(" · ")}</p>
         ) : null}
-        <label
-          onDragOver={(event) => event.preventDefault()}
-          onDrop={onDrop}
-          className="mt-4 flex cursor-pointer flex-col items-center gap-2 rounded-[10px] border border-dashed border-rule bg-paper px-4 py-8 text-center"
-        >
-          <FileText className="size-5 text-muted" aria-hidden />
-          <span className="text-sm font-medium text-ink">
-            {phase === "uploading" ? `Uploading ${progress}%` : phase === "parsing" ? "Reading the PDF" : "Drop a PDF here, or choose a file"}
-          </span>
-          <span className="text-[13px] text-muted">PDF only, up to 5 MB. This replaces the stored resume.</span>
-          <input
-            type="file"
-            className="sr-only"
-            accept="application/pdf,.pdf"
-            disabled={busy}
-            aria-label="Upload PDF resume"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) uploadFile(file);
-              event.target.value = "";
-            }}
-          />
-        </label>
-        {busy ? (
-          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface" aria-hidden>
-            <div className="h-full bg-primary transition-[width] duration-150" style={{ width: `${phase === "parsing" ? 100 : progress}%` }} />
-          </div>
-        ) : null}
-        {uploadError ? <p role="alert" className="mt-3 text-sm text-stale">{uploadError}</p> : null}
-        {uploadSuccess ? <p role="status" className="mt-3 text-sm text-fresh">Resume uploaded. The text below is what was read from the PDF.</p> : null}
+        <div className="mt-4">
+          <ResumeUpload allowAi onImported={(next) => { setCurrentResume(next); setResult(null); router.refresh(); }} />
+        </div>
       </section>
       <div className="grid gap-5 xl:grid-cols-2">
         <section className="rounded-[10px] border border-rule bg-card p-5">
           <h2 className="text-lg font-semibold text-ink">Role to compare</h2>
           <label className="mt-4 block text-sm text-ink">
-            Saved role
+            Job from Explore
             <select
               value={selectedJob}
               onChange={(event) => chooseJob(event.target.value)}
@@ -244,6 +156,10 @@ export function AtsStudio({
           </label>
           <label className="mt-3 block text-sm">Job description
             <textarea value={jd} onChange={(event) => setJd(event.target.value)} rows={10} className="mt-1 w-full rounded-[9px] border border-rule bg-paper px-3 py-2 text-sm leading-6" />
+          </label>
+          <label className="mt-3 flex items-start gap-2 text-sm text-muted">
+            <input className="mt-1" type="checkbox" checked={assist} onChange={(event) => setAssist(event.target.checked)} />
+            Optional: send relevant resume text and this job description to Gemini for draft wording. The match score is calculated locally either way.
           </label>
           <Button type="button" className="mt-4" loading={pending} disabled={jd.trim().length < 40} onClick={score}>
             Analyze resume

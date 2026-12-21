@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { StatusBadge } from "@/components/ui/badge";
 import { ACTION_LABELS } from "@/lib/health";
-import { APPLICATION_STATUSES, safeApplyUrl, statusLabel } from "@/lib/application-status";
+import { APPLICATION_STATUSES, canStartFromListing, safeApplyUrl, statusLabel } from "@/lib/application-status";
 import type { ApplicationStatus } from "@/lib/types/database";
 
 const initial: ProfileActionState = {};
@@ -27,11 +27,15 @@ export function TrackButtons({
   applicationId = null,
   status,
   applyUrl,
+  availability,
+  listingStatus,
 }: {
   jobId: string;
   applicationId?: string | null;
   status: ApplicationStatus | null;
   applyUrl: string;
+  availability?: string | null;
+  listingStatus?: string | null;
   actionLabel?: string;
 }) {
   const [saved, saveAction, savePending] = useActionState(saveJob, initial);
@@ -68,6 +72,7 @@ export function TrackButtons({
     };
   }, [ask, menu]);
   const safeUrl = safeApplyUrl(applyUrl);
+  const canStart = canStartFromListing(availability, listingStatus);
   const pending = savePending || startPending || confirmPending;
   const message = confirmed.message ?? started.message ?? saved.message ?? restored.message;
   const error = confirmed.error ?? started.error ?? saved.error ?? removed.error;
@@ -88,11 +93,11 @@ export function TrackButtons({
       <form
         action={startAction}
         onSubmit={() => {
-          if (safeUrl) window.open(safeUrl, "_blank", "noopener,noreferrer");
+          if (safeUrl && canStart) window.open(safeUrl, "_blank", "noopener,noreferrer");
         }}
       >
         <input type="hidden" name="job_id" value={jobId} />
-        <IconButton type="submit" label={ACTION_LABELS.open} disabled={!safeUrl || (pending && !startPending)}>
+        <IconButton type="submit" label={ACTION_LABELS.open} disabled={!safeUrl || !canStart || (pending && !startPending)}>
           <ExternalLink className="size-4" aria-hidden />
         </IconButton>
       </form>
@@ -154,7 +159,7 @@ export function TrackButtons({
       ) : null}
       {message ? <p className="basis-full text-[13px] text-ink" role="status">{message}</p> : null}
       {error ? <p className="basis-full text-[13px] text-stale" role="alert">{error}</p> : null}
-      {!safeUrl ? <p className="basis-full text-[13px] text-muted">This role has no verified application link.</p> : null}
+      {!safeUrl ? <p className="basis-full text-[13px] text-muted">This role has no verified application link.</p> : !canStart ? <p className="basis-full text-[13px] text-muted">Not accepting new applications.</p> : null}
       <Dialog open={confirmRemove} title="Remove from tracker" onClose={() => setConfirmRemove(false)}>
         <p>The role leaves your list. You can undo it immediately after.</p>
         {applicationId ? (

@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { LandingPreview } from "@/components/landing-preview";
 import { SignInPanel } from "@/components/sign-in-panel";
+import { supabaseConfigured } from "@/lib/supabase/env";
 
 export default function HomePage() {
   return (
@@ -19,7 +20,12 @@ export default function HomePage() {
       <section className="flex items-center px-6 py-12 sm:px-10 lg:px-14">
         <div className="w-full max-w-md">
           <Suspense fallback={<p className="text-sm text-muted">Loading sign in…</p>}>
-            <SignInPanel />
+            {supabaseConfigured() ? <SignInPanel /> : (
+              <section className="rounded-xl border border-rule bg-card p-6 sm:p-8">
+                <h2 className="text-xl font-semibold text-ink">Sign-in is not set up here yet</h2>
+                <p className="mt-2 text-sm leading-6 text-muted">This deployment needs its Supabase settings before you can sign in. No account data or demo jobs are shown.</p>
+              </section>
+            )}
           </Suspense>
         </div>
       </section>

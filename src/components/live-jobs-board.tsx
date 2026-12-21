@@ -257,7 +257,7 @@ export function LiveJobsBoard({
                 jobId={open.id}
                 applicationId={applicationIds[open.id] ?? null}
                 status={tracked[open.id] ?? null}
-                applyUrl={open.apply_url}
+                applyUrl={open.apply_url} availability={open.availability_state} listingStatus={open.listing_status}
                 actionLabel={actionLabel(open.opportunity_type as OpportunityType)}
               />
               {category === "for-you" ? <DismissButton jobId={open.id} /> : null}

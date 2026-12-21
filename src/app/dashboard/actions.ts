@@ -4,6 +4,7 @@ import { lookup } from "node:dns/promises";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
+  canStartFromListing,
   confirmRecordedSubmission,
   confirmSubmitted,
   historyReviewDecision,
@@ -15,7 +16,7 @@ import {
 } from "@/lib/application-status";
 import { alertReason, jobMatchesPreferences, mapJob } from "@/lib/jobs";
 import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExcerpt, isPrivateAddress, type ProfileReminder } from "@/lib/opportunity";
-import { addReminder, reminderKey, timezoneOk } from "@/lib/reminders";
+import { addReminder, reminderInstant, reminderKey, timezoneOk } from "@/lib/reminders";
 import { isValidProfileUrl, readLink } from "@/lib/profile";
 import {
   alertPayload,
@@ -315,7 +316,7 @@ export async function startApplication(
 
   const { data: job, error: jobError } = await supabase
     .from("jobs")
-    .select("apply_url")
+    .select("apply_url, availability_state, listing_status")
     .eq("id", jobId)
     .maybeSingle();
   if (jobError) {
@@ -323,6 +324,10 @@ export async function startApplication(
   }
   if (!safeApplyUrl(job?.apply_url)) {
     return { error: "This role has no verified application link." };
+  }
+
+  if (!canStartFromListing(job?.availability_state, job?.listing_status)) {
+    return { error: "This listing is not accepting new applications. Your tracker was not changed." };
   }
 
   const existing = await loadApplication(supabase, user.id, jobId);
@@ -704,7 +709,8 @@ async function saveStudentProfile(
 
 export async function saveOnboarding(formData: FormData) {
   const { supabase, user } = await requireActionUser();
-  const { data: current } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  const { data: current, error: readError } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  if (readError) redirect("/dashboard/onboarding?notice=save");
   const student = parseStudentProfile(current?.student_profile_json);
   if (String(formData.get("intent") ?? "") === "skip") {
     student.onboardingStatus = "skipped";
@@ -738,10 +744,11 @@ export async function createReminder(formData: FormData) {
   if (title.length < 2 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(dueAt)) {
     redirect("/dashboard/settings?notice=invalid");
   }
-  if (!timezoneOk(timezone) || !REMINDER_KINDS.has(kind)) {
+  if (!timezoneOk(timezone) || !Number.isFinite(reminderInstant(dueAt, timezone)) || !REMINDER_KINDS.has(kind)) {
     redirect("/dashboard/settings?notice=invalid");
   }
-  const { data: current } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  const { data: current, error: readError } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  if (readError) redirect("/dashboard/settings?notice=save");
   const student = parseStudentProfile(current?.student_profile_json);
   const reminder: ProfileReminder = {
     id: crypto.randomUUID(),
@@ -752,7 +759,7 @@ export async function createReminder(formData: FormData) {
     status: "open",
   };
   const saved = addReminder(student.reminders, reminder);
-  if (saved.error) redirect("/dashboard/settings?notice=duplicate");
+  if (saved.error) redirect(`/dashboard/settings?notice=${saved.error}`);
   student.reminders = saved.reminders;
   const message = await saveStudentProfile(supabase, user.id, student);
   if (message) redirect("/dashboard/settings?notice=save");
@@ -764,7 +771,8 @@ export async function updateReminder(formData: FormData) {
   const { supabase, user } = await requireActionUser();
   const id = String(formData.get("id") ?? "");
   const intent = String(formData.get("intent") ?? "");
-  const { data: current } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  const { data: current, error: readError } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  if (readError) redirect("/dashboard/settings?notice=save");
   const student = parseStudentProfile(current?.student_profile_json);
   if (intent === "edit") {
     const title = String(formData.get("title") ?? "").trim().slice(0, 140);
@@ -772,7 +780,7 @@ export async function updateReminder(formData: FormData) {
     const timezone = String(formData.get("timezone") ?? "").trim();
     const kind = String(formData.get("kind") ?? "");
     const target = student.reminders.find((item) => item.id === id);
-    if (!target || title.length < 2 || dueAt.length < 8 || !timezoneOk(timezone) || !REMINDER_KINDS.has(kind)) {
+    if (!target || title.length < 2 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dueAt) || !timezoneOk(timezone) || !Number.isFinite(reminderInstant(dueAt, timezone)) || !REMINDER_KINDS.has(kind)) {
       redirect("/dashboard/settings?notice=invalid");
     }
     const next: ProfileReminder = { ...target, title, dueAt, timezone, kind: kind as ProfileReminder["kind"] };
@@ -784,14 +792,15 @@ export async function updateReminder(formData: FormData) {
     revalidatePath("/dashboard/settings");
     redirect("/dashboard/settings");
   }
+  const target = student.reminders.find((item) => item.id === id);
+  if (!target || !["delete", "done", "open"].includes(intent)) redirect("/dashboard/settings?notice=invalid");
+  if (intent === "open" && student.reminders.some((item) => item.id !== id && item.status === "open" && reminderKey(item) === reminderKey(target))) {
+    redirect("/dashboard/settings?notice=duplicate");
+  }
   student.reminders = student.reminders.flatMap((reminder) => {
     if (reminder.id !== id) return [reminder];
     if (intent === "delete") return [];
-    if (intent === "done") return [{ ...reminder, status: "done" as const }];
-    if (intent === "open") return [{ ...reminder, status: "open" as const }];
-    const title = String(formData.get("title") ?? reminder.title).trim().slice(0, 140);
-    const dueAt = String(formData.get("due_at") ?? reminder.dueAt).trim().slice(0, 40);
-    return [{ ...reminder, title: title || reminder.title, dueAt: dueAt || reminder.dueAt }];
+    return [{ ...reminder, status: intent === "done" ? "done" as const : "open" as const }];
   });
   const message = await saveStudentProfile(supabase, user.id, student);
   if (message) redirect("/dashboard/settings?notice=save");

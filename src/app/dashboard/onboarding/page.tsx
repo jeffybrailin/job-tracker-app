@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { OnboardingForm } from "@/components/onboarding-form";
-import { requireUser } from "@/lib/dashboard-data";
+import { loadProfile, requireUser } from "@/lib/dashboard-data";
 
 export default function OnboardingPage({
   searchParams,
@@ -21,7 +21,8 @@ async function Onboarding({
 }) {
   const params = await searchParams;
   const notice = Array.isArray(params.notice) ? params.notice[0] : params.notice;
-  await requireUser();
+  const { user } = await requireUser();
+  const profile = await loadProfile(user.id);
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
       <h1 className="text-[1.75rem] font-semibold leading-9 text-ink">Set up Grow Track</h1>
@@ -30,7 +31,7 @@ async function Onboarding({
         This is optional. Completed setup is not shown again on the overview.
       </p>
       <div className="mt-6">
-        <OnboardingForm />
+        <OnboardingForm initial={profile?.student_profile_json ?? null} />
       </div>
     </div>
   );

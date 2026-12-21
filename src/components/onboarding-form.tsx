@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import type { StudentProfile } from "@/lib/opportunity";
+import { ResumeUpload } from "@/components/resume-upload";
 import { saveOnboarding } from "@/app/dashboard/actions";
 
 const stages = [
@@ -22,16 +24,23 @@ const looking = [
   ["fellowships", "Fellowships"],
 ] as const;
 
-export function OnboardingForm() {
+export function OnboardingForm({ initial }: { initial: StudentProfile | null }) {
   const [step, setStep] = useState(1);
+  const [imported, setImported] = useState(false);
   return (
-    <form action={saveOnboarding} className="flex max-w-xl flex-col gap-6">
+    <form action={saveOnboarding} className="flex max-w-xl flex-col gap-6"
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && step < 5 && event.target instanceof HTMLInputElement && event.target.type === "text") {
+          event.preventDefault();
+          setStep((value) => value + 1);
+        }
+      }}>
       <p className="text-[13px] text-muted">Step {step} of 5. You can skip this.</p>
       <fieldset className={step === 1 ? "grid gap-2" : "hidden"}>
         <legend className="text-lg font-semibold">Where are you in your career?</legend>
         {stages.map(([value, label]) => (
           <label key={value} className="flex items-center gap-2 text-sm">
-            <input type="radio" name="career_stage" value={value} />
+            <input type="radio" name="career_stage" value={value} defaultChecked={initial?.careerStage === value} />
             {label}
           </label>
         ))}
@@ -40,7 +49,7 @@ export function OnboardingForm() {
         <legend className="text-lg font-semibold">What are you looking for?</legend>
         {looking.map(([value, label]) => (
           <label key={value} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" name="looking_for" value={value} />
+            <input type="checkbox" name="looking_for" value={value} defaultChecked={initial?.lookingFor.includes(value)} />
             {label}
           </label>
         ))}
@@ -48,19 +57,19 @@ export function OnboardingForm() {
       <fieldset className={step === 3 ? "grid gap-3" : "hidden"}>
         <legend className="text-lg font-semibold">Preferences you want used</legend>
         <label className="text-sm">Preferred roles
-          <input name="preferred_roles" placeholder="e.g. backend, design" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
+          <input name="preferred_roles" defaultValue={initial?.preferredRoles.join(", ")} placeholder="e.g. backend, design" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
         </label>
         <label className="text-sm">Skills
-          <input name="skills" placeholder="e.g. Python, SQL" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
+          <input name="skills" defaultValue={initial?.skills.join(", ")} placeholder="e.g. Python, SQL" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
         </label>
         <label className="text-sm">Industries
-          <input name="industries" placeholder="e.g. fintech" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
+          <input name="industries" defaultValue={initial?.industries.join(", ")} placeholder="e.g. fintech" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
         </label>
         <label className="text-sm">Countries
-          <input name="preferred_countries" placeholder="e.g. India" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
+          <input name="preferred_countries" defaultValue={initial?.preferredCountries.join(", ")} placeholder="e.g. India" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
         </label>
         <label className="text-sm">Workplace
-          <select name="work_arrangements" className="mt-1 h-10 w-full border border-rule bg-paper px-2 text-sm">
+          <select name="work_arrangements" defaultValue={initial?.workArrangements[0] ?? ""} className="mt-1 h-10 w-full border border-rule bg-paper px-2 text-sm">
             <option value="">No preference yet</option>
             <option value="remote">Remote</option>
             <option value="hybrid">Hybrid</option>
@@ -68,16 +77,17 @@ export function OnboardingForm() {
           </select>
         </label>
         <label className="text-sm">Academic year
-          <input name="academic_year" placeholder="e.g. 3" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
+          <input name="academic_year" defaultValue={initial?.academicYear} placeholder="e.g. 3" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
         </label>
         <label className="text-sm">Degree
-          <input name="degree" placeholder="e.g. B.Tech" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
+          <input name="degree" defaultValue={initial?.degree} placeholder="e.g. B.Tech" className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
         </label>
       </fieldset>
       <fieldset className={step === 4 ? "grid gap-2" : "hidden"}>
         <legend className="text-lg font-semibold">Resume</legend>
-        <p className="text-sm text-muted">You can upload a PDF from Resume studio, add details on your profile, or continue without one.</p>
-        <a href="/dashboard/ats-studio" className="text-sm text-primary">Open Resume studio</a>
+        <p className="text-sm text-muted">Optional. Import a PDF here or continue without one. Onboarding does not send the PDF or its text to AI services.</p>
+        <ResumeUpload onImported={() => setImported(true)} />
+        {imported ? <a href="/dashboard/ats-studio" className="text-sm text-primary">Review in Resume Studio</a> : null}
       </fieldset>
       <fieldset className={step === 5 ? "grid gap-2" : "hidden"}>
         <legend className="text-lg font-semibold">See opportunities</legend>

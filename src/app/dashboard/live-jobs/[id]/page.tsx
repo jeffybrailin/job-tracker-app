@@ -44,7 +44,7 @@ async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
           jobId={job.id}
           applicationId={tracked.get(job.id)?.applicationId ?? null}
           status={tracked.get(job.id)?.status ?? null}
-          applyUrl={job.apply_url}
+          applyUrl={job.apply_url} availability={job.availability_state} listingStatus={job.listing_status}
           actionLabel={actionLabel(job.opportunity_type as OpportunityType)}
         />
         <a href={job.apply_url} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center text-sm font-medium text-primary">
