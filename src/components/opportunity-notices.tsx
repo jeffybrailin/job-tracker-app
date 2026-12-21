@@ -36,9 +36,9 @@ export async function OpportunityNotices({ userId }: { userId: string }) {
           {notices.map((notice) => (
             <li key={notice.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
               <div>
-                <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted">{KIND_LABEL[notice.kind] ?? notice.kind}</p>
+                <p className="text-[13px] text-muted">{KIND_LABEL[notice.kind] ?? notice.kind}</p>
                 <p className="mt-1 text-sm text-ink">{notice.summary}</p>
-                <p className="mt-1 font-mono text-[12px] text-muted">{notice.created_at.slice(0, 16).replace("T", " ")}{notice.read_at ? " · read" : ""}</p>
+                <p className="mt-1 text-[13px] text-muted">{notice.created_at.slice(0, 16).replace("T", " ")}{notice.read_at ? " · read" : ""}</p>
               </div>
               {notice.read_at ? null : (
                 <form action={markNoticeRead}>

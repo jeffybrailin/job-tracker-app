@@ -174,6 +174,7 @@ describe("interface state", () => {
       "Email tracking",
       "Job alerts",
       "My profile",
+      "Settings",
     ]);
     assert.equal(isNavActive("/dashboard", "/dashboard"), true);
     assert.equal(isNavActive("/dashboard/tracker", "/dashboard"), false);

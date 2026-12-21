@@ -3,8 +3,9 @@ import { Suspense } from "react";
 import { ApplicationReview } from "@/components/application-review";
 import { AvailabilityNote } from "@/components/availability-note";
 import { StatusBadge } from "@/components/ui/badge";
-import { loadDesk, loadJobs, requestTime, requireUser } from "@/lib/dashboard-data";
+import { loadDesk, loadJobs, loadProfile, requestTime, requireUser, searchJobs } from "@/lib/dashboard-data";
 import { postedLabel } from "@/lib/jobs";
+import { jobToFacts, profileHasPreferences, scoreOpportunity } from "@/lib/opportunity";
 
 export default function DashboardPage() {
   return (
@@ -16,29 +17,75 @@ export default function DashboardPage() {
 
 async function Overview() {
   const { user } = await requireUser();
-  const [desk, jobs] = await Promise.all([loadDesk(user.id), loadJobs()]);
+  const [desk, jobs, profile] = await Promise.all([loadDesk(user.id), loadJobs(), loadProfile(user.id)]);
   const now = await requestTime();
+  const student = profile?.student_profile_json ?? null;
+  const guided = student ? profileHasPreferences(student) : false;
+  const showSetup = !student || (student.onboardingStatus === "" && !guided);
   const drops = jobs.filter((job) => !job.is_stale).slice(0, 5);
+  const recommended = guided && student
+    ? (await searchJobs({
+        q: student.skills.slice(0, 3).join(" or ") || student.preferredRoles[0] || student.lookingFor[0] || "",
+        category: "for-you",
+        city: "all",
+        page: 1,
+        pageSize: 8,
+        freshness: "active",
+      })).jobs
+        .map((job) => ({ job, score: scoreOpportunity(student, jobToFacts(job), now) }))
+        .filter((item) => !item.score.excluded && !item.score.blocked && item.score.percent !== null)
+        .sort((left, right) => (right.score.percent ?? 0) - (left.score.percent ?? 0))
+        .slice(0, 4)
+    : [];
+  const deadlines = desk.mail.filter((row) => {
+    const due = row.deadline ? Date.parse(row.deadline) : Number.NaN;
+    return !Number.isNaN(due) && due >= now;
+  }).slice(0, 4);
 
   const attention = desk.cards.filter((card) => card.needsReview || card.needsHistoryReview);
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6">
-        <h1 className="text-[28px] font-semibold leading-8 text-ink">Overview</h1>
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Metric label="Active applications" value={String(desk.active)} detail="Saved through offer" />
-          <Metric label="Interviews and assessments" value={String(desk.interviews)} detail="Waiting on you or the company" />
-          <Metric label="Fresh India roles" value={String(desk.fresh)} detail="Posted in the last 24 hours" />
-          <Metric label="Average match score" value={desk.avgAts === null ? "—" : String(desk.avgAts)} detail="From resume checks you have run" />
-        </section>
-        <section>
+        <h1 className="text-[1.75rem] font-semibold leading-9 tracking-tight text-ink">Overview</h1>
+        {desk.active > 0 ? <p className="text-sm text-muted">{desk.active} applications in your tracker.</p> : null}
+        {showSetup ? (
+          <p className="text-sm text-ink">
+            Tell Grow Track what you are looking for. <Link href="/dashboard/onboarding" className="text-primary">Set up preferences</Link>
+          </p>
+        ) : null}
+        {recommended.length > 0 ? (
+          <section>
+            <div className="mb-3 flex items-baseline justify-between">
+              <h2 className="text-lg font-semibold text-ink">Recommended for you</h2>
+              <Link href="/dashboard/live-jobs?category=for-you" className="text-sm text-primary">Explore</Link>
+            </div>
+            <ul className="divide-y divide-rule border border-rule bg-card">
+              {recommended.map(({ job, score }) => (
+                <li key={job.id} className="px-4 py-3">
+                  <Link href={`/dashboard/live-jobs/${job.id}`} className="text-[15px] font-medium text-ink">{job.title}</Link>
+                  <p className="text-[13px] text-muted">{job.company} · {score.percent}% overlap · {score.reasons[0]}</p>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[13px] text-muted">The overlap uses your stated preferences. It is not a probability of being hired.</p>
+          </section>
+        ) : null}
+        {deadlines.length > 0 ? (
+          <section>
+            <h2 className="mb-3 text-lg font-semibold text-ink">Upcoming deadlines</h2>
+            <ul className="divide-y divide-rule border border-rule bg-card">
+              {deadlines.map((row) => (
+                <li key={row.id} className="px-4 py-3 text-sm">{row.company} · {row.role} · {row.deadline?.slice(0, 10)}</li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        {attention.length > 0 ? <section>
           <div className="mb-3 flex items-baseline justify-between">
             <h2 className="text-lg font-semibold text-ink">Needs a decision</h2>
             <Link href="/dashboard/tracker" className="text-sm text-primary">Applications</Link>
           </div>
-          {attention.length === 0 ? (
-            <p className="rounded-[10px] border border-rule bg-card px-4 py-4 text-sm text-muted">Nothing needs a status correction.</p>
-          ) : (
+          {(
             <ul className="divide-y divide-rule rounded-[10px] border border-rule bg-card">
               {attention.map((card) => (
                 <li key={card.id} className="px-4 py-3">
@@ -56,8 +103,8 @@ async function Overview() {
               ))}
             </ul>
           )}
-        </section>
-        <div className="grid gap-6 lg:grid-cols-2">
+        </section> : null}
+        <div className={desk.mail.length > 0 ? "grid gap-6 lg:grid-cols-2" : "flex flex-col gap-6"}>
           <section className="rounded-xl border border-rule bg-card">
             <header className="flex items-baseline justify-between border-b border-rule px-4 py-3">
               <h2 className="text-lg font-semibold text-ink">Recent jobs</h2>
@@ -68,8 +115,8 @@ async function Overview() {
             <ul className="divide-y divide-rule">
               {drops.map((job) => (
                 <li key={job.id} className="px-4 py-3">
-                  <p className="text-sm text-ink">
-                    {job.title} <span className="text-muted">· {job.company}</span>
+                  <p className="text-base font-semibold text-ink">
+                    {job.title} <span className="font-normal text-muted">· {job.company}</span>
                   </p>
                   <p className="mt-1 text-[13px] text-muted">
                     {job.city} · {postedLabel(job.posted_at, now)}
@@ -78,7 +125,7 @@ async function Overview() {
               ))}
             </ul>
           </section>
-          <section className="rounded-xl border border-rule bg-card">
+          {desk.mail.length > 0 ? <section className="rounded-xl border border-rule bg-card">
             <header className="flex items-baseline justify-between border-b border-rule px-4 py-3">
               <h2 className="text-lg font-semibold text-ink">Email tracking</h2>
               <Link href="/dashboard/mail-agents" className="text-sm text-primary underline decoration-primary/30 underline-offset-4">
@@ -86,31 +133,19 @@ async function Overview() {
               </Link>
             </header>
             <ul className="divide-y divide-rule">
-              {desk.mail.length === 0 ? (
-                <li className="px-4 py-4 text-sm text-muted">No parsed mail yet.</li>
-              ) : (
-                desk.mail.slice(0, 5).map((row) => (
-                  <li key={row.id} className="px-4 py-3">
-                    <p className="text-sm text-ink">
-                      {row.company} <span className="text-muted">· {row.stage}</span>
-                    </p>
-                    <p className="mt-1 text-xs text-muted">{row.action || row.subject}</p>
-                  </li>
-                ))
-              )}
+              {desk.mail.slice(0, 5).map((row) => (
+                <li key={row.id} className="px-4 py-3">
+                  <p className="text-sm text-ink">
+                    {row.company} <span className="text-muted">· {row.stage}</span>
+                  </p>
+                  <p className="mt-1 text-xs text-muted">{row.action || row.subject}</p>
+                </li>
+              ))}
             </ul>
-          </section>
+          </section> : null}
         </div>
     </div>
   );
 }
 
-function Metric({ label, value, detail }: { label: string; value: string; detail: string }) {
-  return (
-    <div className="rounded-xl border border-rule bg-card px-4 py-4">
-      <p className="text-[13px] text-muted">{label}</p>
-      <p className="mt-2 text-[22px] font-semibold leading-none text-ink">{value}</p>
-      <p className="mt-2 text-[13px] text-muted">{detail}</p>
-    </div>
-  );
-}
+

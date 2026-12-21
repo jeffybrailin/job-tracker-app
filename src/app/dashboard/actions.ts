@@ -14,7 +14,8 @@ import {
   type StatusSource,
 } from "@/lib/application-status";
 import { alertReason, jobMatchesPreferences, mapJob } from "@/lib/jobs";
-import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExcerpt, isPrivateAddress } from "@/lib/opportunity";
+import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExcerpt, isPrivateAddress, type ProfileReminder } from "@/lib/opportunity";
+import { addReminder, reminderKey, timezoneOk } from "@/lib/reminders";
 import { isValidProfileUrl, readLink } from "@/lib/profile";
 import {
   alertPayload,
@@ -109,6 +110,8 @@ export async function saveProfile(
     }
   }
 
+  const { data: currentProfile } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  const existingStudent = parseStudentProfile(currentProfile?.student_profile_json);
   const student = parseStudentProfile({
     college: String(formData.get("college") ?? ""),
     country: String(formData.get("country") ?? ""),
@@ -124,6 +127,11 @@ export async function saveProfile(
     workArrangements: commaList(formData.get("work_arrangements")),
     internshipAvailability: String(formData.get("internship_availability") ?? ""),
     fundingPreference: String(formData.get("funding_preference") ?? ""),
+    careerStage: existingStudent.careerStage,
+    lookingFor: existingStudent.lookingFor,
+    industries: existingStudent.industries,
+    onboardingStatus: existingStudent.onboardingStatus,
+    reminders: existingStudent.reminders,
   });
 
   const { error: saveError } = await supabase.from("profiles").upsert(
@@ -676,6 +684,119 @@ export async function setApplicationStatus(
   }
   revalidatePipeline();
   return { saved: true, message: "Status updated." };
+}
+
+const CAREER_STAGES = new Set(["college", "recent_graduate", "professional", "researcher", "switcher"]);
+const LOOKING_FOR = new Set(["full_time", "internships", "startups", "international", "research", "remote", "scholarships", "fellowships"]);
+const REMINDER_KINDS = new Set(["deadline", "interview", "assessment", "follow_up", "document", "research"]);
+
+async function saveStudentProfile(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  student: ReturnType<typeof parseStudentProfile>,
+) {
+  const { error } = await supabase.from("profiles").upsert(
+    { user_id: userId, student_profile_json: student },
+    { onConflict: "user_id" },
+  );
+  return error?.message ?? null;
+}
+
+export async function saveOnboarding(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const { data: current } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  const student = parseStudentProfile(current?.student_profile_json);
+  if (String(formData.get("intent") ?? "") === "skip") {
+    student.onboardingStatus = "skipped";
+  } else {
+    const stage = String(formData.get("career_stage") ?? "");
+    student.careerStage = CAREER_STAGES.has(stage) ? stage : student.careerStage;
+    student.lookingFor = formData.getAll("looking_for").map((item) => String(item)).filter((item) => LOOKING_FOR.has(item)).slice(0, 8);
+    student.preferredRoles = commaList(formData.get("preferred_roles"));
+    student.skills = commaList(formData.get("skills"));
+    student.industries = commaList(formData.get("industries"));
+    student.preferredCountries = commaList(formData.get("preferred_countries"));
+    student.workArrangements = commaList(formData.get("work_arrangements")).filter((item) => ["remote", "hybrid", "onsite"].includes(item));
+    student.academicYear = String(formData.get("academic_year") ?? "").trim().slice(0, 40);
+    student.degree = String(formData.get("degree") ?? "").trim().slice(0, 80);
+    student.onboardingStatus = "completed";
+  }
+  const message = await saveStudentProfile(supabase, user.id, student);
+  if (message) redirect("/dashboard/onboarding?notice=save");
+  revalidatePath("/dashboard");
+  revalidatePath("/dashboard/live-jobs");
+  revalidatePath("/dashboard/settings");
+  redirect(student.onboardingStatus === "skipped" ? "/dashboard" : "/dashboard/live-jobs?category=for-you");
+}
+
+export async function createReminder(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const title = String(formData.get("title") ?? "").trim().slice(0, 140);
+  const dueAt = String(formData.get("due_at") ?? "").trim().slice(0, 40);
+  const timezone = String(formData.get("timezone") ?? "Asia/Kolkata").trim();
+  const kind = String(formData.get("kind") ?? "deadline");
+  if (title.length < 2 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(dueAt)) {
+    redirect("/dashboard/settings?notice=invalid");
+  }
+  if (!timezoneOk(timezone) || !REMINDER_KINDS.has(kind)) {
+    redirect("/dashboard/settings?notice=invalid");
+  }
+  const { data: current } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  const student = parseStudentProfile(current?.student_profile_json);
+  const reminder: ProfileReminder = {
+    id: crypto.randomUUID(),
+    title,
+    dueAt,
+    timezone,
+    kind: kind as ProfileReminder["kind"],
+    status: "open",
+  };
+  const saved = addReminder(student.reminders, reminder);
+  if (saved.error) redirect("/dashboard/settings?notice=duplicate");
+  student.reminders = saved.reminders;
+  const message = await saveStudentProfile(supabase, user.id, student);
+  if (message) redirect("/dashboard/settings?notice=save");
+  revalidatePath("/dashboard/settings");
+  redirect("/dashboard/settings");
+}
+
+export async function updateReminder(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const id = String(formData.get("id") ?? "");
+  const intent = String(formData.get("intent") ?? "");
+  const { data: current } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  const student = parseStudentProfile(current?.student_profile_json);
+  if (intent === "edit") {
+    const title = String(formData.get("title") ?? "").trim().slice(0, 140);
+    const dueAt = String(formData.get("due_at") ?? "").trim().slice(0, 40);
+    const timezone = String(formData.get("timezone") ?? "").trim();
+    const kind = String(formData.get("kind") ?? "");
+    const target = student.reminders.find((item) => item.id === id);
+    if (!target || title.length < 2 || dueAt.length < 8 || !timezoneOk(timezone) || !REMINDER_KINDS.has(kind)) {
+      redirect("/dashboard/settings?notice=invalid");
+    }
+    const next: ProfileReminder = { ...target, title, dueAt, timezone, kind: kind as ProfileReminder["kind"] };
+    const duplicate = next.status === "open" && student.reminders.some((item) => item.id !== id && item.status === "open" && reminderKey(item) === reminderKey(next));
+    if (duplicate) redirect("/dashboard/settings?notice=duplicate");
+    student.reminders = student.reminders.map((item) => (item.id === id ? next : item));
+    const edited = await saveStudentProfile(supabase, user.id, student);
+    if (edited) redirect("/dashboard/settings?notice=save");
+    revalidatePath("/dashboard/settings");
+    redirect("/dashboard/settings");
+  }
+  student.reminders = student.reminders.flatMap((reminder) => {
+    if (reminder.id !== id) return [reminder];
+    if (intent === "delete") return [];
+    if (intent === "done") return [{ ...reminder, status: "done" as const }];
+    if (intent === "open") return [{ ...reminder, status: "open" as const }];
+    const title = String(formData.get("title") ?? reminder.title).trim().slice(0, 140);
+    const dueAt = String(formData.get("due_at") ?? reminder.dueAt).trim().slice(0, 40);
+    return [{ ...reminder, title: title || reminder.title, dueAt: dueAt || reminder.dueAt }];
+  });
+  const message = await saveStudentProfile(supabase, user.id, student);
+  if (message) redirect("/dashboard/settings?notice=save");
+  revalidatePath("/dashboard/settings");
+  redirect("/dashboard/settings");
 }
 
 async function requireActionUser() {

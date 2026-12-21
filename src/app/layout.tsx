@@ -1,23 +1,23 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, Manrope, Newsreader } from "next/font/google";
+import { Geist, Geist_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
-const sans = Manrope({
-  variable: "--font-manrope",
+const sans = Geist({
+  variable: "--font-geist",
   subsets: ["latin"],
   weight: ["400", "500", "600"],
 });
 
-const display = Newsreader({
-  variable: "--font-newsreader",
+const wordmark = Plus_Jakarta_Sans({
+  variable: "--font-jakarta",
   subsets: ["latin"],
-  weight: ["500"],
+  weight: ["600"],
 });
 
-const mono = IBM_Plex_Mono({
-  variable: "--font-plex",
+const mono = Geist_Mono({
+  variable: "--font-geist-mono",
   subsets: ["latin"],
-  weight: ["400", "500"],
+  weight: ["400"],
 });
 
 export const metadata: Metadata = {
@@ -37,7 +37,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       data-theme="light"
       data-scroll-behavior="smooth"
       suppressHydrationWarning
-      className={`${sans.variable} ${display.variable} ${mono.variable} h-full antialiased`}
+      className={`${sans.variable} ${wordmark.variable} ${mono.variable} h-full antialiased`}
     >
       <head>
         <script

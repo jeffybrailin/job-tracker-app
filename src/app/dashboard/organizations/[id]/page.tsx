@@ -72,7 +72,7 @@ async function Organization({ params }: { params: Promise<{ id: string }> }) {
         <Fact label="Industry" value={org.industry} />
         <Fact label="Location" value={[org.headquarters, org.country].filter(Boolean).join(", ") || null} />
         <div>
-          <dt className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted">Verified open roles</dt>
+          <dt className="text-[13px] text-muted">Verified open roles</dt>
           <dd className="mt-1">
             {openCount > 0
               ? `${openCount} stored ${openCount === 1 ? "role is" : "roles are"} open or closing soon after a health check.`
@@ -93,8 +93,8 @@ async function Organization({ params }: { params: Promise<{ id: string }> }) {
         <ul className="mt-2 divide-y divide-rule border-y border-rule">
           {(jobs.data ?? []).map((job) => (
             <li key={job.id} className="py-3">
-              <Link href={`/dashboard/live-jobs/${job.id}`} className="text-sm font-medium text-ink">{job.title}</Link>
-              <p className="mt-1 font-mono text-[12px] text-muted">{[job.city, job.country].filter(Boolean).join(" · ")}</p>
+              <Link href={`/dashboard/live-jobs/${job.id}`} className="text-base font-medium text-ink">{job.title}</Link>
+              <p className="mt-1 text-[13px] text-muted">{[job.city, job.country].filter(Boolean).join(" · ")}</p>
               <p className="mt-1 text-sm">
                 <HealthMark
                   availability={job.availability_state}
@@ -117,7 +117,7 @@ async function Organization({ params }: { params: Promise<{ id: string }> }) {
 function Fact({ label, value, href }: { label: string; value: string | null; href?: string | null }) {
   return (
     <div>
-      <dt className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted">{label}</dt>
+      <dt className="text-[13px] text-muted">{label}</dt>
       <dd className="mt-1">
         {value && href && /^https:\/\//i.test(href) ? (
           <a className="text-primary" href={href} target="_blank" rel="noreferrer">{value}</a>

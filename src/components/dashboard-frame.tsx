@@ -13,6 +13,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Settings,
   Sprout,
   UserRound,
   X,
@@ -40,6 +41,7 @@ const icons: Record<(typeof NAV_ITEMS)[number]["href"], LucideIcon> = {
   "/dashboard/mail-agents": Mail,
   "/dashboard/alerts": Bell,
   "/dashboard/profile": UserRound,
+  "/dashboard/settings": Settings,
 };
 
 const sidebarListeners = new Set<() => void>();
@@ -72,9 +74,11 @@ function subscribeTheme(listener: () => void) {
     emit(themeListeners);
   };
   media.addEventListener("change", onMedia);
+  window.addEventListener("grow-track-theme", listener);
   return () => {
     themeListeners.delete(listener);
     media.removeEventListener("change", onMedia);
+    window.removeEventListener("grow-track-theme", listener);
   };
 }
 
@@ -88,6 +92,7 @@ function chooseTheme(value: ThemeChoice) {
   window.localStorage.setItem(THEME_STORAGE_KEY, value);
   applyTheme(value);
   emit(themeListeners);
+  window.dispatchEvent(new Event("grow-track-theme"));
 }
 
 function toggleSidebarStorage() {
@@ -152,7 +157,7 @@ export function DashboardFrame({
         <div className={`flex h-14 items-center ${collapsed ? "justify-center" : "px-4"}`}>
           <Link href="/dashboard" aria-label="Grow Track" className="flex min-w-0 items-center gap-2.5">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary"><Sprout className="size-4" aria-hidden /></span>
-            {collapsed ? null : <span className="truncate text-[15px] font-semibold">Grow Track</span>}
+            {collapsed ? null : <span className="truncate font-wordmark text-[15px] font-semibold">Grow Track</span>}
           </Link>
         </div>
         <nav className="flex flex-1 flex-col gap-0.5 px-2" aria-label="Dashboard navigation">
@@ -181,7 +186,7 @@ export function DashboardFrame({
           <button type="button" className="absolute inset-0 bg-ink/40" aria-label="Close navigation" onClick={() => setDrawer(false)} />
           <aside role="dialog" aria-modal="true" aria-label="Navigation" className="relative flex h-full w-[min(86vw,280px)] flex-col border-r border-rule bg-card">
             <div className="flex h-14 items-center justify-between px-4">
-              <span className="text-[15px] font-semibold">Grow Track</span>
+              <span className="font-wordmark text-[15px] font-semibold">Grow Track</span>
               <Button variant="icon" aria-label="Close navigation" icon={<X className="size-4" />} onClick={() => setDrawer(false)}>
                 Close
               </Button>

@@ -1,3 +1,5 @@
+import type { Job } from "@/lib/types/database";
+
 export const OPPORTUNITY_TYPES = [
   "job",
   "internship",
@@ -134,6 +136,20 @@ export interface StudentProfile {
   workArrangements: string[];
   internshipAvailability: string;
   fundingPreference: string;
+  careerStage: string;
+  lookingFor: string[];
+  industries: string[];
+  onboardingStatus: "" | "completed" | "skipped";
+  reminders: ProfileReminder[];
+}
+
+export interface ProfileReminder {
+  id: string;
+  title: string;
+  dueAt: string;
+  timezone: string;
+  kind: "deadline" | "interview" | "assessment" | "follow_up" | "document" | "research";
+  status: "open" | "done";
 }
 
 export interface OpportunityFacts {
@@ -198,6 +214,11 @@ export function emptyStudentProfile(): StudentProfile {
     workArrangements: [],
     internshipAvailability: "",
     fundingPreference: "",
+    careerStage: "",
+    lookingFor: [],
+    industries: [],
+    onboardingStatus: "",
+    reminders: [],
   };
 }
 
@@ -228,7 +249,38 @@ export function parseStudentProfile(value: unknown): StudentProfile {
     workArrangements: list("workArrangements"),
     internshipAvailability: text("internshipAvailability", 40),
     fundingPreference: text("fundingPreference", 40),
+    careerStage: text("careerStage", 40),
+    lookingFor: list("lookingFor"),
+    industries: list("industries"),
+    onboardingStatus: row.onboardingStatus === "completed" || row.onboardingStatus === "skipped" ? row.onboardingStatus : "",
+    reminders: parseReminders(row.reminders),
   };
+}
+
+function parseReminders(value: unknown): ProfileReminder[] {
+  if (!Array.isArray(value)) return [];
+  const kinds = new Set(["deadline", "interview", "assessment", "follow_up", "document", "research"]);
+  const reminders: ProfileReminder[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const id = typeof row.id === "string" ? row.id.trim().slice(0, 40) : "";
+    const title = typeof row.title === "string" ? row.title.trim().slice(0, 140) : "";
+    const dueAt = typeof row.dueAt === "string" ? row.dueAt.trim().slice(0, 40) : "";
+    const timezone = typeof row.timezone === "string" ? row.timezone.trim().slice(0, 64) : "UTC";
+    const kind = typeof row.kind === "string" && kinds.has(row.kind) ? row.kind : "deadline";
+    if (!id || !title || !dueAt) continue;
+    reminders.push({
+      id,
+      title,
+      dueAt,
+      timezone: timezone || "UTC",
+      kind: kind as ProfileReminder["kind"],
+      status: row.status === "done" ? "done" : "open",
+    });
+    if (reminders.length >= 30) break;
+  }
+  return reminders;
 }
 
 export function classifyLocation(location: string): LocationFacts {
@@ -536,8 +588,144 @@ export function profileHasPreferences(profile: StudentProfile) {
     profile.researchInterests.length > 0 ||
     profile.preferredRoles.length > 0 ||
     profile.preferredCountries.length > 0 ||
-    Boolean(profile.degree)
+    profile.lookingFor.length > 0 ||
+    profile.industries.length > 0 ||
+    Boolean(profile.degree) ||
+    Boolean(profile.careerStage)
   );
+}
+
+export type MatchScore = {
+  percent: number | null;
+  reasons: string[];
+  missing: string[];
+  blocked: boolean;
+  excluded: boolean;
+};
+
+const EMPLOYMENT_WEIGHTS = { skills: 40, experience: 20, interests: 15, location: 15, freshness: 10 };
+const RESEARCH_WEIGHTS = { skills: 15, experience: 0, interests: 40, location: 15, freshness: 10, education: 20 };
+
+function isResearchOpportunity(opportunity: OpportunityFacts) {
+  return (
+    opportunity.opportunityType === "research_internship" ||
+    opportunity.opportunityType === "research_assistantship" ||
+    opportunity.opportunityType === "fellowship" ||
+    opportunity.opportunityType === "scholarship" ||
+    opportunity.opportunityType === "visiting_program"
+  );
+}
+
+function listedSkills(profile: StudentProfile, opportunity: OpportunityFacts) {
+  const haystack = `${opportunity.title} ${opportunity.description} ${opportunity.researchFields.join(" ")}`.toLowerCase();
+  const known = profile.skills.map((skill) => skill.trim()).filter((skill) => skill.length > 1);
+  const hits = known.filter((skill) => haystack.includes(skill.toLowerCase()) || opportunity.skills.some((item) => item.toLowerCase() === skill.toLowerCase()));
+  const required = opportunity.skills.map((skill) => skill.trim()).filter((skill) => skill.length > 1);
+  const matchedRequired = required.filter((skill) => known.some((item) => item.toLowerCase() === skill.toLowerCase()) || haystack.includes(skill.toLowerCase()));
+  const missing = required.filter((skill) => !matchedRequired.some((item) => item.toLowerCase() === skill.toLowerCase()));
+  return { known, hits, required, matchedRequired, missing };
+}
+
+export function scoreOpportunity(profile: StudentProfile, opportunity: OpportunityFacts, now: number): MatchScore {
+  const reasons = recommendationReasons(profile, opportunity, now);
+  const closed =
+    opportunity.isStale ||
+    opportunity.listingStatus === "closed" ||
+    opportunity.listingStatus === "expired" ||
+    opportunity.listingStatus === "removed";
+  if (closed) {
+    return {
+      percent: null,
+      reasons: ["This listing is closed or stale, so it is left out of recommendations.", ...reasons],
+      missing: [],
+      blocked: false,
+      excluded: true,
+    };
+  }
+  const eligibility = evaluateEligibility(profile, opportunity);
+  if (eligibility.result === "does_not_match") {
+    return {
+      percent: null,
+      reasons: eligibility.reasons.map((reason) => `Eligibility conflict: ${reason}`),
+      missing: [],
+      blocked: true,
+      excluded: false,
+    };
+  }
+  const research = isResearchOpportunity(opportunity);
+  const weights = research ? RESEARCH_WEIGHTS : EMPLOYMENT_WEIGHTS;
+  const parts: { weight: number; score: number }[] = [];
+  const skillFacts = listedSkills(profile, opportunity);
+  if (skillFacts.known.length > 0 && skillFacts.required.length > 0) {
+    parts.push({ weight: weights.skills, score: skillFacts.matchedRequired.length / skillFacts.required.length });
+  } else if (skillFacts.known.length > 0 && skillFacts.hits.length > 0) {
+    parts.push({ weight: weights.skills, score: Math.min(1, skillFacts.hits.length / skillFacts.known.length) });
+  }
+  const band = opportunity.experienceBand.toLowerCase();
+  const bandKnown = band.length > 0 && !band.includes("not stated");
+  const stageKnown = Boolean(profile.careerStage || profile.academicYear || profile.graduationYear);
+  if (!research && bandKnown && stageKnown && weights.experience > 0) {
+    const fresher = /0-2|0–2|0-1|intern|fresher|entry/.test(band);
+    const senior = /5\+|senior|8\+|lead/.test(band);
+    const early = profile.careerStage === "college" || profile.careerStage === "recent_graduate" || profile.careerStage === "researcher";
+    const score = early ? (fresher ? 1 : senior ? 0.25 : 0.55) : fresher ? 0.45 : senior ? 0.85 : 0.7;
+    parts.push({ weight: weights.experience, score });
+  }
+  const interestKnown = profile.researchInterests.length > 0 || profile.preferredRoles.length > 0 || profile.industries.length > 0 || profile.lookingFor.length > 0;
+  if (interestKnown) {
+    const roleHit = profile.preferredRoles.some((role) => opportunity.title.toLowerCase().includes(role.toLowerCase()) || opportunity.roleCategory.toLowerCase().includes(role.toLowerCase()));
+    const fieldHit = profile.researchInterests.some((interest) => opportunity.researchFields.some((field) => field.toLowerCase().includes(interest.toLowerCase())) || opportunity.description.toLowerCase().includes(interest.toLowerCase()));
+    const industryHit = profile.industries.some((industry) => `${opportunity.title} ${opportunity.description} ${opportunity.company}`.toLowerCase().includes(industry.toLowerCase()));
+    const hits = [roleHit, fieldHit, industryHit].filter(Boolean).length;
+    const asked = [profile.preferredRoles.length > 0, profile.researchInterests.length > 0, profile.industries.length > 0].filter(Boolean).length;
+    if (asked > 0) parts.push({ weight: weights.interests, score: hits / asked });
+  }
+  const placeKnown = profile.preferredCountries.length > 0 || profile.workArrangements.length > 0 || profile.lookingFor.includes("remote");
+  if (placeKnown && (opportunity.country || opportunity.workArrangement)) {
+    const remoteWanted = profile.workArrangements.includes("remote") || profile.lookingFor.includes("remote");
+    const remoteFit = opportunity.workArrangement === "remote" && remoteWanted;
+    const countryFit = Boolean(opportunity.country && profile.preferredCountries.some((country) => country.toLowerCase() === opportunity.country?.toLowerCase()));
+    const countryMiss = Boolean(opportunity.country && profile.preferredCountries.length > 0 && !countryFit);
+    const score = remoteFit || countryFit ? 1 : countryMiss ? 0.2 : 0.5;
+    parts.push({ weight: weights.location, score });
+  }
+  if (research && profile.degree && opportunity.educationLevel) {
+    parts.push({ weight: RESEARCH_WEIGHTS.education, score: degreeCompatible(profile.degree, opportunity.educationLevel) ? 1 : 0.3 });
+  }
+  const fresh = opportunity.listingStatus === "open" || opportunity.listingStatus === "closing_soon" ? 1 : opportunity.listingStatus === "upcoming" ? 0.7 : 0.5;
+  if (parts.length > 0) parts.push({ weight: weights.freshness, score: fresh });
+  const weightTotal = parts.reduce((sum, part) => sum + part.weight, 0);
+  const percent = weightTotal > 0 ? Math.round((parts.reduce((sum, part) => sum + part.weight * part.score, 0) / weightTotal) * 100) : null;
+  const notes = [...reasons];
+  if (percent === null) notes.push("Not enough stated profile or listing detail to score this role.");
+  else notes.push("This score compares the listing with details you entered. It is not a probability of being hired.");
+  return { percent, reasons: notes, missing: skillFacts.known.length > 0 ? skillFacts.missing : [], blocked: false, excluded: false };
+}
+
+export function jobToFacts(job: Job): OpportunityFacts {
+  return {
+    title: job.title,
+    company: job.company,
+    opportunityType: (job.opportunity_type || "job") as OpportunityType,
+    country: job.country,
+    city: job.city,
+    roleCategory: job.role_category,
+    experienceBand: job.experience_band,
+    skills: job.required_skills ?? [],
+    researchFields: job.research_fields ?? [],
+    educationLevel: job.education_level,
+    eligibleCountries: job.eligible_countries,
+    eligibilityForIndia: job.eligibility_for_india as OpportunityFacts["eligibilityForIndia"],
+    academicYears: null,
+    workArrangement: job.work_arrangement,
+    remoteEligibility: job.remote_eligibility,
+    fundingDetails: job.funding_details,
+    applicationDeadline: job.application_deadline,
+    listingStatus: job.listing_status as OpportunityFacts["listingStatus"],
+    companyType: job.company_type,
+    isStale: job.is_stale,
+    description: job.description_snippet ?? "",
+  };
 }
 
 const BLOCKED_HOSTS = new Set(["localhost", "metadata.google.internal", "metadata.google", "instance-data"]);

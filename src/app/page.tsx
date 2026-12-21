@@ -6,8 +6,8 @@ export default function HomePage() {
   return (
     <main className="grid min-h-full flex-1 lg:grid-cols-2">
       <section className="border-b border-rule px-6 py-12 sm:px-10 lg:border-b-0 lg:border-r lg:px-14 lg:py-16">
-        <p className="text-[28px] font-semibold leading-snug text-ink">Grow Track</p>
-        <h1 className="mt-8 max-w-xl text-[28px] font-semibold leading-snug text-ink">
+        <p className="font-wordmark text-[28px] font-semibold leading-snug text-ink">Grow Track</p>
+        <h1 className="mt-8 max-w-xl text-[2.5rem] font-semibold leading-tight tracking-tight text-ink sm:text-[3.25rem]">
           Save roles and track the applications you actually submit.
         </h1>
         <p className="mt-4 max-w-md text-[15px] leading-6 text-muted">

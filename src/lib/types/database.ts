@@ -85,6 +85,20 @@ export interface StudentProfile {
   workArrangements: string[];
   internshipAvailability: string;
   fundingPreference: string;
+  careerStage: string;
+  lookingFor: string[];
+  industries: string[];
+  onboardingStatus: "" | "completed" | "skipped";
+  reminders: ProfileReminder[];
+}
+
+export interface ProfileReminder {
+  id: string;
+  title: string;
+  dueAt: string;
+  timezone: string;
+  kind: "deadline" | "interview" | "assessment" | "follow_up" | "document" | "research";
+  status: "open" | "done";
 }
 
 export interface Profile {

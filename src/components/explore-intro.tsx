@@ -21,9 +21,7 @@ export function ExploreIntro({ storedToday }: { storedToday: number }) {
   const greeting = useSyncExternalStore(subscribe, readGreeting, serverGreeting);
   return (
     <header className="max-w-2xl">
-      <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted">Opportunities</p>
-      <h1 className="mt-2 font-display text-[1.85rem] leading-tight text-ink">{greeting}</h1>
-      <p className="mt-2 text-[15px] leading-6 text-ink">Here are opportunities worth your attention.</p>
+      <h1 className="text-[1.75rem] font-semibold leading-9 tracking-tight text-ink">{greeting}</h1>
       <p className="mt-2 text-sm leading-6 text-muted">
         {storedToday > 0
           ? `${storedToday} on this page ${storedToday === 1 ? "was" : "were"} first stored by Grow Track in the last day. That is not the original publication date.`

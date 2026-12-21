@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test src/lib/application-status.test.ts src/lib/product-integrity.test.ts src/lib/opportunity.test.ts src/lib/health.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/application-status.test.ts src/lib/product-integrity.test.ts src/lib/opportunity.test.ts src/lib/health.test.ts src/lib/career.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
