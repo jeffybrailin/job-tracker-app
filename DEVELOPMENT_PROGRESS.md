@@ -1,5 +1,15 @@
 # Grow Track development progress
 
+## Milestone F — in progress, 2026-12-21
+
+Branch `feat/grow-track-ux-foundation-20261214`. Remote commit `555c24c` already added the fixture Playwright suite, local PDF extraction, reminder timezone handling, and `.github/workflows/grow-track-checks.yml`. That checks workflow succeeded: https://github.com/jeffybrailin/job-tracker-app/actions/runs/50853241057. It does not ingest jobs.
+
+Acceptance score after counting that suite: 32 / 40 = 80%. Beta gates stay 5 / 10 = 50%.
+
+Still open: hosted onboarding and reminder saves (partial), 1,000 confirmed-open vacancies, 100 hiring organizations, 50 startup and 30 research sources, default-branch schedules (blocked until PR #1 is merged), Gmail and email delivery (blocked; `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are absent), and a verified production host. Setup steps are in `docs/EXTERNAL_SETUP.md`.
+
+A permitted board sync (`python scripts/fetch_jobs.py --kind boards`) was started locally. It does not disable a source after one failure. Counts below stay the previous audit until that sync is recorded.
+
 ## Milestone E — 2026-12-21
 
 Branch `feat/grow-track-ux-foundation-20261214`. Health work is `f6dbbd0`. Product work is `05508a7`. Both sit on `64be24a`. The full matrix, the 40-criterion score, and the catalog counts are in `docs/PROJECT_STATUS.md`.

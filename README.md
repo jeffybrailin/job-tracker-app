@@ -19,7 +19,7 @@ Research and board syncs do not use Docker:
 python scripts/discover_organizations.py --research-only
 python scripts/fetch_jobs.py --kind research
 python scripts/fetch_jobs.py --kind boards
-python scripts/verify_opportunities.py --limit 40
+python scripts/verify_opportunities.py --limit 100 --spread
 ```
 
 `--research-only` registers a source only after the official page or public board responds and the expected program text is present. `--kind research` updates those sources. `--kind boards` updates permitted employer boards and does not refetch research pages.
@@ -43,7 +43,7 @@ Playwright runs the actual Next.js app against a loopback fixture with two synth
 
 `.github/workflows/sync_jobs.yml` fetches boards every four hours. `.github/workflows/sync_research.yml` fetches research sources every six hours. `.github/workflows/verify_opportunities.yml` checks opportunity links every 12 hours. GitHub runs those schedules only from the default branch. Until this branch is merged, the default branch still runs the previous fetcher, and the health check has not run on GitHub. Do not merge unless you intend to replace that job.
 
-Secrets for the workflows are `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+Secrets for the workflows are `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Gmail and optional keys are listed in `docs/EXTERNAL_SETUP.md`. Gmail is not connected.
 
 ## What the catalog is not
 

@@ -19,8 +19,8 @@ A file existing is not treated as a working feature. The stored counts below are
 There are 40 acceptance criteria in the table below. A criterion counts as completed only when it is `pass`. `partial`, `blocked`, and `unstarted` do not count.
 
 - Previous score, at commit `64be24a` before this milestone: 19 pass / 40 = 47.5%.
-- Current score: 31 pass / 40 = 77.5%.
-- Partial: 2. Blocked: 2. Unstarted: 5.
+- Current score: 32 pass / 40 = 80%.
+- Partial: 2. Blocked: 2. Unstarted: 4.
 
 Beta-launch readiness uses a separate list of 10 launch gates at the end of this file. That score is 5 / 10 = 50%. It is not the same number as the product-completion score.
 
@@ -46,7 +46,7 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 | UI and typography | FUNCTIONAL | Interface font is Geist. The wordmark is Plus Jakarta Sans. Geist Mono is only the mono token. Dashboard titles measure 28px / 600. Body text measures 15px. Newsreader is gone from the dashboard. | A few filter panels are still dense. |
 | Mobile | FUNCTIONAL | Widths 360, 390, 768, 1024, 1440, and 1920 had no horizontal overflow on the signed-in screens. The 390px menu opens and lists every sidebar destination, including Settings. | Landing was not screenshotted while signed in, because `/` redirects to the dashboard. |
 | Security | FUNCTIONAL | Provider and page fetches stay on public HTTPS. Private and loopback targets stay blocked in unit tests. Service-role credentials were not printed and are not committed. | Supabase advisors were not re-run. Account deletion is not available in the app. |
-| Automated testing | PARTIALLY FUNCTIONAL | `npm test` 52 pass, Python 34 pass, lint pass, `tsc` pass, and `npm run build` pass on Next.js 16.5.0 after the home-queue change. | Playwright is not installed. The 13 scripted browser journeys were not automated. |
+| Automated testing | FUNCTIONAL | GitHub run 50853241057 passed typecheck, lint, 58 JavaScript tests, 34 Python tests, the production build, and `npm run test:e2e` on a local fixture. | The fixture is not the hosted Supabase project. |
 | Production deployment | NOT STARTED | Local production build succeeded. | No production host was verified for this branch. |
 
 ## Acceptance criteria
@@ -91,12 +91,12 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 | 36 | At least 50 verified startup sources and 30 research sources | unstarted | unstarted |
 | 37 | New ingestion, research, and verification schedules run from the default branch | blocked | blocked |
 | 38 | Gmail connection and email reminder delivery | blocked | blocked |
-| 39 | Playwright journeys for sign-in through mobile navigation | unstarted | unstarted |
+| 39 | Playwright journeys for sign-in through mobile navigation | unstarted | pass |
 | 40 | A production deployment of this branch is verified | unstarted | unstarted |
 
 Before: 19 pass, 0 partial, 2 blocked, 19 unstarted. 19 / 40 = 47.5%.
 
-Now: 31 pass, 2 partial, 2 blocked, 5 unstarted. 31 / 40 = 77.5%. Criteria 31 and 32 pass because the home sections and their selection tests exist. This account had no closing saved role, followed organization, or due reminder, so those sections stayed hidden.
+Now: 32 pass, 2 partial, 2 blocked, 4 unstarted. 32 / 40 = 80%. Criterion 39 passes because the Chromium suite in `e2e/grow-track.spec.ts` covers sign-in, career setup, save, confirmation, reminders, and mobile navigation, and GitHub run https://github.com/jeffybrailin/job-tracker-app/actions/runs/50853241057 succeeded. The suite uses a local fixture, not the hosted account. Criteria 29 and 30 stay partial for that reason.
 
 ## Opportunity catalog
 
