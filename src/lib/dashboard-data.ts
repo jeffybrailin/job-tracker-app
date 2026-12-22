@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { needsHistoryReview, needsSubmissionReview } from "@/lib/application-status";
 import { EXPERIENCE_BANDS, mapJob } from "@/lib/jobs";
+import { BOARD_PROVIDERS, IT_TITLE_EXCLUSIONS, itTitleFilter, normalizeItFamily, normalizeItLevel, normalizeProvider } from "@/lib/it-discovery";
 import { freshnessWindow } from "@/lib/health";
 import { followedOrgUpdates, savedClosingSoon } from "@/lib/home-queues";
 import { categoryTypes, defaultCityForCategory, FUNDING_TYPES, RESEARCH_FIELD_TAGS, type ExploreCategory } from "@/lib/opportunity";
@@ -108,6 +109,9 @@ export type JobSearch = {
   availability?: string;
   arrangement?: string;
   deadline?: string;
+  itFamily?: string;
+  itLevel?: string;
+  provider?: string;
 };
 
 function searchToken(value: string | undefined) {
@@ -164,6 +168,18 @@ export async function searchJobs(query: JobSearch = {}) {
   if (query.starts && /^\d{4}$/.test(query.starts)) {
     request = request.gte("program_start_date", `${query.starts}-01-01`).lte("program_start_date", `${query.starts}-12-31`);
   }
+  const provider = normalizeProvider(query.provider);
+  if (provider) request = request.eq("source_ats", provider);
+  if (category === "it") {
+    request = request.or(itTitleFilter(normalizeItFamily(query.itFamily)));
+    for (const excluded of IT_TITLE_EXCLUSIONS) request = request.not("title", "ilike", `%${excluded}%`);
+    const level = normalizeItLevel(query.itLevel);
+    if (level === "internship") {
+      request = request.in("opportunity_type", ["internship", "research_internship", "apprenticeship"]);
+    } else if (level === "entry") {
+      request = request.or("experience_band.eq.Fresher / 0-1 yr,opportunity_type.eq.graduate_program");
+    }
+  }
   const types = categoryTypes(category as ExploreCategory);
   if (category === "summer") {
     request = request.ilike("title", "%summer%");
@@ -192,7 +208,7 @@ export async function searchJobs(query: JobSearch = {}) {
     request = request.gte("posted_at", window.since);
   }
   const availabilityHides = query.availability === "closed" || query.availability === "expired" || query.availability === "paused";
-  if (category === "for-you" && !query.availability) {
+  if ((category === "for-you" || (category === "it" && window.stale === "hide")) && !query.availability) {
     request = request
       .not("listing_status", "in", "(closed,expired,removed)")
       .or("availability_state.is.null,availability_state.not.in.(closed,expired,paused)");
@@ -202,7 +218,12 @@ export async function searchJobs(query: JobSearch = {}) {
   } else if (window.stale === "only") {
     request = request.eq("is_stale", true);
   }
-  if (query.availability && ["open", "closing_soon", "closed", "expired", "upcoming", "paused", "unknown", "requires_manual"].includes(query.availability)) {
+  if (query.availability === "confirmed") {
+    request = request.eq("verification_status", "verified_source")
+      .in("availability_state", ["open", "closing_soon"])
+      .not("listing_status", "in", "(closed,expired,removed)")
+      .gte("health_checked_at", new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString());
+  } else if (query.availability && ["open", "closing_soon", "closed", "expired", "upcoming", "paused", "unknown", "requires_manual"].includes(query.availability)) {
     request = request.eq("availability_state", query.availability);
   }
   if (query.arrangement && ["onsite", "hybrid", "remote"].includes(query.arrangement)) {
@@ -230,6 +251,28 @@ export async function searchJobs(query: JobSearch = {}) {
     page,
     pageSize,
   };
+}
+
+// Counts come from stored registry rows, not from invented live provider totals.
+export async function loadBoardCoverage() {
+  const supabase = await createClient();
+  return Promise.all(BOARD_PROVIDERS.map(async (provider) => {
+    const sources = () => supabase.from("sources").select("id", { count: "exact", head: true })
+      .eq("provider", provider.id).eq("enabled", true).eq("terms_review_status", "permitted");
+    const [registered, healthy, last] = await Promise.all([
+      sources(),
+      sources().eq("health", "ok"),
+      supabase.from("sources").select("last_successful_at").eq("provider", provider.id)
+        .eq("enabled", true).eq("terms_review_status", "permitted").not("last_successful_at", "is", null)
+        .order("last_successful_at", { ascending: false }).limit(1),
+    ]);
+    return {
+      ...provider,
+      enabled: registered.error ? null : registered.count,
+      healthy: healthy.error ? null : healthy.count,
+      lastSuccess: last.error ? null : (last.data?.[0]?.last_successful_at as string | undefined) ?? null,
+    };
+  }));
 }
 
 export async function loadJobs(): Promise<Job[]> {

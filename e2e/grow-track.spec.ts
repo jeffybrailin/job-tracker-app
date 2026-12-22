@@ -158,3 +158,27 @@ test("pasted recruitment email saves for review without changing an application 
   await page.getByRole("button", { name: "Import email" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Email saved. No application status was changed." })).toBeVisible();
 });
+
+
+test("IT-first Explore exposes source health and filters across the stored catalog", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/dashboard/live-jobs");
+  await expect(page.getByRole("link", { name: "IT jobs", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("Platform Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("Cybersecurity Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("Software Sales Executive", { exact: true })).toHaveCount(0);
+  await page.getByText("Job source connections", { exact: true }).click();
+  await expect(page.getByText("1 healthy / 1 enabled boards", { exact: true })).toBeVisible();
+  await page.getByLabel("IT specialization").selectOption("security");
+  await page.getByRole("combobox", { name: "Source", exact: true }).selectOption("lever");
+  await page.getByRole("combobox", { name: "Availability", exact: true }).selectOption("confirmed");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText("Cybersecurity Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("Platform Engineer", { exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "Reset", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByText("Platform Engineer", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("link", { name: "All opportunities", exact: true }).click();
+  await expect(page.getByText("Software Sales Executive", { exact: true })).toBeVisible();
+});

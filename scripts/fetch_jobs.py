@@ -2,7 +2,7 @@
 """Upsert permitted public Greenhouse, Lever, Ashby, and SmartRecruiters boards.
 
 Uses the Python standard library. Reads enabled rows from public.sources.
-If that table cannot be read, it uses boards that previously returned HTTP 200.
+If that table cannot be read, it stops rather than bypassing the registry.
 A failed board does not disable the source, delete listings, or mark them closed.
 A listing missing from a complete board read is marked removed and left in place.
 GitHub Actions cron times are not guaranteed.
@@ -28,7 +28,6 @@ from ingest.providers import ADAPTERS, TIMEOUT, announcement_rows, list_url
 from ingest.registry import (
     NotModified,
     dedupe_rows,
-    fallback_sources,
     http_get,
     missing_listing_ids,
     next_health,
@@ -69,19 +68,29 @@ def load_sources(url: str, key: str) -> tuple[list[dict], bool]:
         "last_successful_at,polling_interval_hours,"
         "organizations(name,organization_type)&enabled=eq.true&terms_review_status=eq.permitted"
     )
+    # PostgREST commonly caps a response at 1,000 rows. Stable keyset paging
+    # prevents the first 1,000 organizations from permanently hiding the rest.
+    rows: list[dict] = []
+    cursor: str | None = None
     try:
-        _status, payload = rest_json(url, key, "GET", path)
+        while True:
+            page_path = path + "&order=id.asc&limit=500"
+            if cursor:
+                page_path += "&id=gt." + urllib.parse.quote(cursor, safe="")
+            _status, payload = rest_json(url, key, "GET", page_path)
+            if not isinstance(payload, list):
+                raise RuntimeError("unexpected registry payload")
+            if not payload:
+                break
+            next_cursor = payload[-1].get("id")
+            if not isinstance(next_cursor, str) or next_cursor == cursor:
+                raise RuntimeError("registry page did not advance")
+            rows.extend(payload)
+            cursor = next_cursor
     except (urllib.error.URLError, TimeoutError, RuntimeError, json.JSONDecodeError) as error:
-        print(f"source registry unread ({error.__class__.__name__}); using built-in permitted boards")
-        return fallback_sources(), False
-    if not isinstance(payload, list):
-        print("source registry unread; using built-in permitted boards")
-        return fallback_sources(), False
-    sources = parse_source_rows(payload)
-    if not sources:
-        print("no enabled permitted board sources; using built-in permitted boards")
-        return fallback_sources(), False
-    return sources, True
+        print(f"source registry unread ({error.__class__.__name__}); no fallback writes")
+        return [], False
+    return parse_source_rows(rows), True
 
 
 def running_overlap(url: str, key: str, source_id: str, now: datetime) -> bool:
@@ -392,7 +401,16 @@ def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) 
     new_etag = None
     try:
         if paged:
+            # One rate budget per board, including pagination and detail reads.
+            interval = 60 / max(1, int(source.get("rate_limit_per_minute") or 30))
+            last_fetch = 0.0
+
             def live(page_url: str) -> str:
+                nonlocal last_fetch
+                remaining = interval - (time.monotonic() - last_fetch)
+                if last_fetch and remaining > 0:
+                    time.sleep(remaining)
+                last_fetch = time.monotonic()
                 page, _ignored = fetch_url(page_url, None)
                 return page or ""
 
@@ -541,7 +559,9 @@ def main(argv: list[str] | None = None) -> int:
         print(str(error), file=sys.stderr)
         return 1
     now = datetime.now(timezone.utc)
-    sources, _from_db = load_sources(url, key)
+    sources, from_db = load_sources(url, key)
+    if not from_db:
+        return 1
     if kind:
         sources = [source for source in sources if source_group(source) == kind]
     if "--only" in args:

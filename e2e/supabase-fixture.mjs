@@ -20,11 +20,15 @@ const baseJob = {
   role_category: "Engineering", company_type: "Startup", work_arrangement: "onsite",
 };
 const tables = {
-  jobs: [baseJob, { ...baseJob, id: closedId, external_id: "fixture:closed", title: "Closed Research Role", description_snippet: "Study ecology and land use.", availability_state: "closed", listing_status: "closed" }],
+  jobs: [baseJob,
+    { ...baseJob, id: closedId, external_id: "fixture:closed", title: "Closed Research Role", description_snippet: "Study ecology and land use.", availability_state: "closed", listing_status: "closed" },
+    { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000033", external_id: "fixture:security", title: "Cybersecurity Engineer", company: "Secure Fixture", source_ats: "lever" },
+    { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000034", external_id: "fixture:sales", title: "Software Sales Executive", company: "Sales Fixture" },
+  ],
   profiles: known.map((user_id) => ({ user_id, full_name: user_id === alpha ? "Alex Fixture" : "Taylor Fixture", headline: "", student_profile_json: {}, parsed_resume_json: {}, created_at: timestamp, updated_at: timestamp })),
   applications: [], ats_analyses: [], email_events: [], application_status_events: [],
   opportunity_dismissals: [], organization_follows: [], opportunity_notices: [],
-  job_alerts: [], organizations: [], sources: [], source_runs: [],
+  job_alerts: [], organizations: [], sources: [{ id: "fixture-greenhouse", provider: "greenhouse", enabled: true, terms_review_status: "permitted", health: "ok", last_successful_at: timestamp }], source_runs: [],
 };
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const sig = (value) => createHmac("sha256", key).update(value).digest("base64url");
@@ -52,7 +56,30 @@ async function jsonBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString() || "{}");
 }
 
+function orTerms(expression) {
+  const text = expression.replace(/^\(|\)$/g, "");
+  let depth = 0;
+  let start = 0;
+  const terms = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "(") depth++;
+    else if (text[i] === ")") depth--;
+    else if (text[i] === "," && depth === 0) {
+      terms.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  terms.push(text.slice(start));
+  return terms;
+}
+
 function matches(row, field, expr) {
+  if (field === "or") {
+    return orTerms(expr).some((term) => {
+      const split = term.indexOf(".");
+      return split > 0 && matches(row, term.slice(0, split), term.slice(split + 1));
+    });
+  }
   let [op, ...rest] = expr.split(".");
   let negate = false;
   if (op === "not") { negate = true; op = rest.shift(); }
@@ -133,7 +160,7 @@ const server = createServer(async (req, res) => {
     if (!table || !Object.hasOwn(tables, table)) return status("Missing fixture table: " + path, 404);
     const rows = tables[table];
     const filter = (row) => (!row.user_id || row.user_id === id) && [...url.searchParams.entries()].every(([field, query]) =>
-      ["select", "order", "limit", "offset", "or", "on_conflict"].includes(field) || matches(row, field, query));
+      ["select", "order", "limit", "offset", "on_conflict"].includes(field) || matches(row, field, query));
     const withRelations = (row) => table === "applications" ? { ...row, jobs: tables.jobs.find((job) => job.id === row.job_id) ?? null } : row;
     if (req.method === "POST") {
       const body = await jsonBody(req);

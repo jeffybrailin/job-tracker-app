@@ -8,6 +8,9 @@ export const ROLE_CATEGORIES = [
   "Data / AI / ML",
   "DevOps / SRE",
   "Product / Design",
+  "Cybersecurity",
+  "QA / Testing",
+  "IT Support / Operations",
 ] as const;
 
 export const EXPERIENCE_BANDS = [
@@ -62,7 +65,7 @@ export function mapJob(row: Record<string, unknown>): Job {
     posted_at: String(row.posted_at ?? ""),
     is_stale: Boolean(row.is_stale),
     created_at: String(row.created_at ?? ""),
-    role_category: String(row.role_category ?? "Software Engineering"),
+    role_category: String(row.role_category ?? "Not stated"),
     experience_band: String(row.experience_band ?? "0-2 yrs"),
     city: String(row.city ?? "Remote India"),
     company_type: String(row.company_type ?? "Startup"),

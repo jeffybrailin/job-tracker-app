@@ -9,6 +9,7 @@ import { TrackButtons } from "@/components/track-buttons";
 import { sourceProvenance } from "@/lib/health";
 import { Button } from "@/components/ui/button";
 import { EXPERIENCE_BANDS, INDIA_CITIES, platformLabel, timingLabel } from "@/lib/jobs";
+import { BOARD_PROVIDERS, IT_FAMILIES } from "@/lib/it-discovery";
 import { EXPLORE_CATEGORIES, FUNDING_TYPES, RESEARCH_FIELD_TAGS, actionLabel, defaultCityForCategory, fundingLabel, type OpportunityType } from "@/lib/opportunity";
 import type { ApplicationStatus, Job } from "@/lib/types/database";
 
@@ -30,6 +31,9 @@ type BoardFilters = {
   availability: string;
   arrangement: string;
   deadline: string;
+  itFamily: string;
+  itLevel: string;
+  provider: string;
 };
 
 const initial: ProfileActionState = {};
@@ -60,17 +64,19 @@ export function LiveJobsBoard({
   const visible = jobs;
   const pages = Math.max(1, Math.ceil(total / 40));
   const open = jobs.find((job) => job.id === openId) ?? null;
-  const category = filters.category || "all";
+  const category = filters.category || "it";
+  const primaryCategories = EXPLORE_CATEGORIES.filter((item) => ["it", "for-you", "all", "internships", "startups", "remote", "international", "research"].includes(item.id));
+  const moreCategories = EXPLORE_CATEGORIES.filter((item) => !primaryCategories.includes(item));
 
   return (
     <div>
       <nav aria-label="Opportunity categories" className="flex flex-wrap gap-2 pb-3">
-        {EXPLORE_CATEGORIES.map((item) => {
+        {primaryCategories.map((item) => {
           const active = category === item.id;
           return (
             <Link
               key={item.id}
-              href={pageHref({ ...filters, category: item.id, city: filters.city === defaultCityForCategory(category) ? "" : filters.city }, 1)}
+              href={pageHref({ ...filters, category: item.id, city: filters.city === defaultCityForCategory(category) ? "" : filters.city, itFamily: "", itLevel: "" }, 1)}
               aria-current={active ? "page" : undefined}
               className={`shrink-0 rounded-[9px] px-3 py-1.5 text-sm ${active ? "bg-primary text-on-primary" : "bg-surface text-ink hover:bg-card"}`}
             >
@@ -79,31 +85,55 @@ export function LiveJobsBoard({
           );
         })}
       </nav>
+      <details className="mb-3 text-sm" open={moreCategories.some((item) => item.id === category) || undefined}>
+        <summary className="cursor-pointer text-muted">More categories</summary>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {moreCategories.map((item) => (
+            <Link key={item.id} aria-current={category === item.id ? "page" : undefined} href={pageHref({ ...filters, category: item.id, city: "", itFamily: "", itLevel: "" }, 1)}
+              className={`rounded-lg px-3 py-1.5 ${category === item.id ? "bg-primary text-on-primary" : "bg-surface text-ink"}`}>{item.label}</Link>
+          ))}
+        </div>
+      </details>
       {category === "for-you" ? (
         <h2 className="mb-3 text-base font-semibold text-ink">Research opportunities for you</h2>
       ) : null}
-      <form method="get" className="grid gap-3 rounded-[10px] border border-rule bg-card p-4 sm:grid-cols-2 xl:grid-cols-4">
+      <form key={JSON.stringify(filters)} method="get" className="grid grid-cols-2 gap-3 rounded-[10px] border border-rule bg-card p-4 xl:grid-cols-4">
         <input type="hidden" name="category" value={category} />
-        <label className="text-sm text-ink">Search
+        {category === "it" ? <>
+          <label className="min-w-0 text-sm text-ink">IT specialization
+            <select name="itFamily" defaultValue={filters.itFamily} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+              <option value="">All IT roles</option>
+              {IT_FAMILIES.map((family) => <option key={family.id} value={family.id}>{family.label}</option>)}
+            </select>
+          </label>
+          <label className="min-w-0 text-sm text-ink">Career level
+            <select name="itLevel" defaultValue={filters.itLevel} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+              <option value="">All levels</option>
+              <option value="entry">Entry-level / graduate</option>
+              <option value="internship">Internships / apprenticeships</option>
+            </select>
+          </label>
+        </> : null}
+        <label className="order-first col-span-2 min-w-0 text-sm text-ink">Search
           <input name="q" defaultValue={filters.q} placeholder="Title, company, skill, or place" list="explore-suggestions" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
           <datalist id="explore-suggestions">
             {[...new Set(jobs.flatMap((job) => [job.company, job.title]))].slice(0, 12).map((item) => <option key={item} value={item} />)}
           </datalist>
         </label>
-        <label className="text-sm text-ink">Location
+        <label className="min-w-0 text-sm text-ink">Location
           <select name="city" defaultValue={filters.city || defaultCityForCategory(category)} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
             <option value="india">India</option>
             <option value="all">All stored locations</option>
             {INDIA_CITIES.map((city) => <option key={city} value={city}>{city}</option>)}
           </select>
         </label>
-        <label className="text-sm text-ink">Experience
+        <label className="min-w-0 text-sm text-ink">Experience
           <select name="experience" defaultValue={filters.experience} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
             <option value="">Any</option>
             {EXPERIENCE_BANDS.map((band) => <option key={band} value={band}>{band}</option>)}
           </select>
         </label>
-        <label className="text-sm text-ink">Freshness
+        <label className="min-w-0 text-sm text-ink">Freshness
           <select name="freshness" defaultValue={filters.freshness || "active"} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
             <option value="active">Active</option>
             <option value="today">Source date today</option>
@@ -111,11 +141,11 @@ export function LiveJobsBoard({
             <option value="7d">Last 7 days</option>
             <option value="14d">Last 14 days</option>
             <option value="30d">Last 30 days</option>
-            <option value="older">Older only</option>
-            <option value="any">Include older roles</option>
+            <option value="older">Inactive / stale</option>
+            <option value="any">All ages and states</option>
           </select>
         </label>
-        <label className="text-sm text-ink">Sort
+        <label className="min-w-0 text-sm text-ink">Sort
           <select name="sort" defaultValue={filters.sort || "published"} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
             <option value="published">Recently published</option>
             <option value="discovered">Recently discovered</option>
@@ -124,48 +154,16 @@ export function LiveJobsBoard({
             <option value="relevance">Best match</option>
           </select>
         </label>
-        <div className="flex items-end">
-          <Button type="submit" className="w-full">Search</Button>
-        </div>
-        <label className="text-sm text-ink">Country
-          <input name="country" defaultValue={filters.country} placeholder="e.g. Switzerland" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
-        </label>
-        <label className="text-sm text-ink">Research field
-          <select name="field" defaultValue={filters.field} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
-            <option value="">Any</option>
-            {RESEARCH_FIELD_TAGS.map((field) => <option key={field} value={field}>{field}</option>)}
+        <label className="min-w-0 text-sm text-ink">Source
+          <select name="provider" defaultValue={filters.provider} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+            <option value="">All connected sources</option>
+            {BOARD_PROVIDERS.map((source) => <option key={source.id} value={source.id}>{source.label}</option>)}
           </select>
         </label>
-        <label className="text-sm text-ink">Funding
-          <select name="funding" defaultValue={filters.funding} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
-            <option value="">Any</option>
-            {FUNDING_TYPES.map((type) => <option key={type} value={type}>{fundingLabel(type)}</option>)}
-          </select>
-        </label>
-        <label className="text-sm text-ink">India eligibility
-          <select name="eligibility" defaultValue={filters.eligibility} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
-            <option value="">Any</option>
-            <option value="stated_open">Source says open to India</option>
-            <option value="stated_restricted">Source restricts India</option>
-            <option value="unclear">Marked unclear</option>
-            <option value="not_stated">Not stated</option>
-          </select>
-        </label>
-        <label className="text-sm text-ink">Degree text
-          <input name="degree" defaultValue={filters.degree} placeholder="e.g. undergraduate" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
-        </label>
-        <label className="text-sm text-ink">Duration
-          <input name="duration" defaultValue={filters.duration} placeholder="e.g. weeks" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
-        </label>
-        <label className="text-sm text-ink">Stipend
-          <select name="stipend" defaultValue={filters.stipend} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
-            <option value="">Any</option>
-            <option value="stated">Amount stated</option>
-          </select>
-        </label>
-        <label className="text-sm text-ink">Availability
+        <label className="min-w-0 text-sm text-ink">Availability
           <select name="availability" defaultValue={filters.availability} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
             <option value="">Any checked state</option>
+            <option value="confirmed">Confirmed open (checked in 7 days)</option>
             <option value="open">Open</option>
             <option value="closing_soon">Closing soon</option>
             <option value="closed">Closed</option>
@@ -174,7 +172,50 @@ export function LiveJobsBoard({
             <option value="requires_manual">Requires verification</option>
           </select>
         </label>
-        <label className="text-sm text-ink">Work arrangement
+        <div className="col-span-2 flex items-end gap-2 xl:col-span-1">
+          <Button type="submit" className="w-full">Search</Button>
+          <Link href="/dashboard/live-jobs" className="inline-flex h-10 shrink-0 items-center rounded-lg border border-rule px-3 text-sm text-muted">Reset</Link>
+        </div>
+        <details className="rounded-lg border border-rule p-3 col-span-2 xl:col-span-4" open={Boolean(filters.country || filters.field || filters.funding || filters.eligibility || filters.degree || filters.duration || filters.stipend || filters.arrangement || filters.deadline || filters.starts) || undefined}>
+          <summary className="cursor-pointer text-sm font-medium text-muted">Advanced filters</summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <label className="min-w-0 text-sm text-ink">Country
+          <input name="country" defaultValue={filters.country} placeholder="e.g. Switzerland" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
+        </label>
+        <label className="min-w-0 text-sm text-ink">Research field
+          <select name="field" defaultValue={filters.field} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+            <option value="">Any</option>
+            {RESEARCH_FIELD_TAGS.map((field) => <option key={field} value={field}>{field}</option>)}
+          </select>
+        </label>
+        <label className="min-w-0 text-sm text-ink">Funding
+          <select name="funding" defaultValue={filters.funding} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+            <option value="">Any</option>
+            {FUNDING_TYPES.map((type) => <option key={type} value={type}>{fundingLabel(type)}</option>)}
+          </select>
+        </label>
+        <label className="min-w-0 text-sm text-ink">India eligibility
+          <select name="eligibility" defaultValue={filters.eligibility} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+            <option value="">Any</option>
+            <option value="stated_open">Source says open to India</option>
+            <option value="stated_restricted">Source restricts India</option>
+            <option value="unclear">Marked unclear</option>
+            <option value="not_stated">Not stated</option>
+          </select>
+        </label>
+        <label className="min-w-0 text-sm text-ink">Degree text
+          <input name="degree" defaultValue={filters.degree} placeholder="e.g. undergraduate" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
+        </label>
+        <label className="min-w-0 text-sm text-ink">Duration
+          <input name="duration" defaultValue={filters.duration} placeholder="e.g. weeks" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
+        </label>
+        <label className="min-w-0 text-sm text-ink">Stipend
+          <select name="stipend" defaultValue={filters.stipend} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+            <option value="">Any</option>
+            <option value="stated">Amount stated</option>
+          </select>
+        </label>
+        <label className="min-w-0 text-sm text-ink">Work arrangement
           <select name="arrangement" defaultValue={filters.arrangement} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
             <option value="">Any</option>
             <option value="remote">Remote</option>
@@ -182,15 +223,17 @@ export function LiveJobsBoard({
             <option value="onsite">On-site</option>
           </select>
         </label>
-        <label className="text-sm text-ink">Deadline
+        <label className="min-w-0 text-sm text-ink">Deadline
           <select name="deadline" defaultValue={filters.deadline} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
             <option value="">Any</option>
             <option value="14d">Within 14 days</option>
           </select>
         </label>
-        <label className="text-sm text-ink">Starts in
+        <label className="min-w-0 text-sm text-ink">Starts in
           <input name="starts" defaultValue={filters.starts} placeholder="e.g. 2027" inputMode="numeric" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
         </label>
+          </div>
+        </details>
       </form>
       <p className="mt-3 text-[13px] text-muted">{total} matching opportunities. Page {page} of {pages}.</p>
       {category === "for-you" && !forYouReady ? (
@@ -198,16 +241,16 @@ export function LiveJobsBoard({
           Add skills, research interests, or preferred roles on your profile. For you only uses details you choose to enter.
         </p>
       ) : null}
-      <ul className={`mt-3 divide-y divide-rule border border-rule bg-card ${visible.length === 0 ? "hidden" : ""}`}>
+      <ul className={`mt-3 grid gap-3 sm:grid-cols-2 ${visible.length === 0 ? "hidden" : ""}`}>
         {visible.map((job) => (
-          <li key={job.id} className="flex items-stretch">
+          <li key={job.id} className="flex min-w-0 flex-col rounded-xl border border-rule bg-card transition-colors hover:border-primary">
             <button
               type="button"
               onClick={() => setOpenId(job.id)}
-              className="flex min-w-0 flex-1 items-baseline justify-between gap-4 px-4 py-3 text-left hover:bg-paper"
+              className="flex min-w-0 flex-1 flex-col gap-3 px-4 py-4 text-left sm:flex-row sm:items-baseline sm:justify-between"
             >
               <span>
-                <span className="block text-sm text-ink">{job.title}</span>
+                <span className="block text-[15px] font-semibold leading-snug text-ink">{job.title}</span>
                 <span className="mt-1 block text-xs text-muted">
                   {job.company} · {job.city}{job.country ? ` · ${job.country}` : ""} · {job.experience_band}
                 </span>
@@ -217,7 +260,7 @@ export function LiveJobsBoard({
                   <span key={reason} className="mt-1 block text-xs text-muted">{reason}</span>
                 ))}
               </span>
-              <span className="shrink-0 text-right">
+              <span className="shrink-0 sm:text-right">
                 <span className="block text-xs text-ink">
                   {platformLabel(job.source_portal)}
                 </span>
@@ -227,8 +270,8 @@ export function LiveJobsBoard({
                 <span className="mt-1 block"><HealthMark availability={job.availability_state} linkHealth={job.link_health} checkedAt={job.health_checked_at} evidence={job.health_evidence} deadline={job.application_deadline} now={now} /></span>
               </span>
             </button>
-            <Link href={`/dashboard/live-jobs/${job.id}`} className="flex shrink-0 items-center px-3 text-xs font-medium text-primary">
-              Details
+            <Link href={`/dashboard/live-jobs/${job.id}`} className="flex shrink-0 items-center justify-between border-t border-rule px-4 py-3 text-sm font-medium text-primary">
+              View role and apply <span aria-hidden="true">↗</span>
             </Link>
           </li>
         ))}
@@ -236,7 +279,7 @@ export function LiveJobsBoard({
       {open ? (
         <div className="fixed inset-0 z-30 flex justify-end">
           <button type="button" aria-label="Close role" className="absolute inset-0 bg-ink/25" onClick={() => setOpenId(null)} />
-          <aside className="relative flex h-full w-full max-w-md flex-col border-l border-rule bg-card p-6">
+          <aside className="relative flex h-full w-full max-w-md flex-col overflow-y-auto border-l border-rule bg-card p-6">
             <p className="text-[13px] text-muted">
               {platformLabel(open.source_portal)} · {open.company_type}
             </p>
@@ -296,7 +339,7 @@ export function LiveJobsBoard({
       <form action={importAction} className="mt-8 rounded-[10px] border border-rule bg-card p-4">
         <h2 className="text-base font-medium text-ink">Import an announcement</h2>
         <p className="mt-1 text-sm leading-6 text-muted">
-          Paste a university, institute, or scholarship link, including a public LinkedIn announcement URL. Restricted pages are not fetched. Paste the text instead. This stays in your review queue and is not added to the public feed.
+          Paste an employer career page, Naukri or LinkedIn listing, or an announcement URL. Restricted pages are not fetched; paste the relevant text instead. This stays in your review queue and is not added to the public feed.
         </p>
         <label className="mt-4 block text-sm text-ink">Link
           <input name="source_url" type="url" placeholder="https://" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
@@ -414,9 +457,9 @@ function pageHref(filters: BoardFilters, page: number) {
   if (filters.city && filters.city !== defaultCityForCategory(filters.category)) params.set("city", filters.city);
   if (filters.experience) params.set("experience", filters.experience);
   if (filters.freshness && filters.freshness !== "active") params.set("freshness", filters.freshness);
-  if (filters.category && filters.category !== "all") params.set("category", filters.category);
+  if (filters.category && filters.category !== "it") params.set("category", filters.category);
   if (filters.sort && filters.sort !== "published") params.set("sort", filters.sort);
-  for (const key of ["country", "field", "funding", "eligibility", "degree", "duration", "stipend", "starts", "availability", "arrangement", "deadline"] as const) {
+  for (const key of ["country", "field", "funding", "eligibility", "degree", "duration", "stipend", "starts", "availability", "arrangement", "deadline", "itFamily", "itLevel", "provider"] as const) {
     if (filters[key]) params.set(key, filters[key]);
   }
   if (page > 1) params.set("page", String(page));

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { isItTitle, itTitleFilter, normalizeItFamily, normalizeProvider, normalizeItLevel } from "./it-discovery.ts";
 import test from "node:test";
 import { canStartFromListing, safeApplyUrl } from "./application-status.ts";
 import { localAtsDraft } from "./ats/score.ts";
@@ -58,4 +59,18 @@ test("closed vacancy restrictions do not claim unknown jobs are closed", () => {
 test("POST origin policy accepts the app and refuses a cross-origin import", () => {
   assert(isSameOrigin(new Request("https://grow.example/import", { headers: { origin: "https://grow.example" } })));
   assert(!isSameOrigin(new Request("https://grow.example/import", { headers: { origin: "https://unrelated.example" } })));
+});
+
+
+test("IT discovery filters classify title families, reject unrelated roles and use allowlisted values", () => {
+  assert.equal(isItTitle("Platform Engineer"), true);
+  assert.equal(isItTitle("Staff Cybersecurity Engineer", "security"), true);
+  assert.equal(isItTitle("Data Scientist", "security"), false);
+  assert.equal(isItTitle("Software Sales Executive"), false);
+  assert.equal(isItTitle("Finance Manager"), false);
+  assert.equal(normalizeItFamily("security"), "security");
+  assert.equal(normalizeItFamily("),title.ilike.%"), "");
+  assert.equal(normalizeProvider("linkedin"), "");
+  assert.equal(normalizeItLevel("internship"), "internship");
+  assert.match(itTitleFilter("qa"), /title\.ilike\.%qa engineer%/);
 });

@@ -6,18 +6,37 @@ from datetime import datetime, timedelta, timezone
 from ingest.discover import BLOCKED_BOARDS, ats_from_url, board_candidates, hiring_label, names_match, should_disable_source
 from ingest.health import classify_health, provider_api_url, provider_target
 from verify_opportunities import address_is_blocked
-from ingest.normalize import classify_location, india_eligibility, infer_experience, infer_type
+from ingest.normalize import classify_location, india_eligibility, infer_experience, infer_role, infer_type
 from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, secure_apply_url, smartrecruiters_rows
 from ingest.programs import extract_program
-from ingest.registry import can_enable, company_type_for, dedupe_rows, missing_listing_ids, next_health, overlap_active, parse_source_rows, source_due, source_group
+from ingest.registry import canonical_job_url, can_enable, company_type_for, dedupe_rows, missing_listing_ids, next_health, overlap_active, parse_source_rows, source_due, source_group
 from ingest.research import accept_extracted, classify_funding, focused_page, parse_deadline, research_fields
 from manage_sources import source_url_ok
+from discover_organizations import validate_it_candidate
+from fetch_jobs import load_sources
+from unittest.mock import patch
 
 
 NOW = datetime(2026, 12, 15, tzinfo=timezone.utc)
 
 
 class NormalizeTests(unittest.TestCase):
+    def test_it_role_uses_title_and_is_conservative(self):
+        self.assertEqual(infer_role("Software Engineer", "Build APIs"), "Software Engineering")
+        self.assertEqual(infer_role("Security Engineer", "Design secure systems"), "Cybersecurity")
+        self.assertEqual(infer_role("QA Automation Engineer", ""), "QA / Testing")
+        self.assertEqual(infer_role("Recruiter", "Hire Software Developers"), "Not stated")
+        self.assertEqual(infer_role("Software Sales Executive", ""), "Not stated")
+
+    def test_new_it_board_requires_identity_and_real_list(self):
+        self.assertFalse(validate_it_candidate("greenhouse", "purestorage", 200, "Different Employer"))
+        self.assertFalse(validate_it_candidate("smartrecruiters", "Visa", 200, ""))
+        self.assertTrue(validate_it_candidate("smartrecruiters", "Visa", 200, "Visa Inc"))
+        with patch("discover_organizations.fetch_status", return_value=(200, b'{"jobs":[]}')):
+            self.assertTrue(validate_it_candidate("greenhouse", "purestorage", 200, "Pure Storage"))
+        with patch("discover_organizations.fetch_status", return_value=(200, b'{"error":"not a list"}')):
+            self.assertFalse(validate_it_candidate("greenhouse", "purestorage", 200, "Pure Storage"))
+
     def test_bare_remote_is_not_india(self):
         facts = classify_location("Remote")
         self.assertTrue(facts["keep"])
@@ -58,6 +77,21 @@ class NormalizeTests(unittest.TestCase):
 
 
 class RegistryTests(unittest.TestCase):
+    def test_enabled_source_registry_pages_beyond_default_response_limit(self):
+        def board(number):
+            return {"id": f"{number:04d}", "provider":"greenhouse", "external_key": f"org{number}", "name":"Example",
+                    "enabled": True, "terms_review_status":"permitted", "source_type":"job_board_api"}
+        pages = [(200, [board(n) for n in range(1, 501)]), (200, [board(n) for n in range(501, 1001)]), (200, [board(1001)]), (200, [])]
+        with patch("fetch_jobs.rest_json", side_effect=pages) as mocked:
+            sources, connected = load_sources("https://example.invalid", "fixture-only")
+            self.assertTrue(connected)
+            self.assertEqual(len(sources), 1001)
+            self.assertIn("id=gt.0500", mocked.call_args_list[1].args[3])
+        with patch("fetch_jobs.rest_json", return_value=(200, [])):
+            self.assertEqual(load_sources("https://example.invalid", "fixture-only"), ([], True))
+        with patch("fetch_jobs.rest_json", side_effect=RuntimeError("offline")):
+            self.assertEqual(load_sources("https://example.invalid", "fixture-only"), ([], False))
+
     def test_enable_requires_permitted_terms(self):
         self.assertTrue(can_enable("permitted"))
         self.assertFalse(can_enable("pending"))
@@ -66,6 +100,15 @@ class RegistryTests(unittest.TestCase):
     def test_known_company_labels(self):
         self.assertEqual(company_type_for("greenhouse", "stripe", "employer"), "Top MNC")
         self.assertEqual(company_type_for("ashby", "notion", "startup"), "Product Company")
+
+    def test_tracking_parameters_do_not_duplicate_the_same_job(self):
+        self.assertEqual(canonical_job_url("https://jobs.example.com/role?jobId=1&utm_source=x"), canonical_job_url("https://jobs.example.com/role/?jobId=1#apply"))
+        self.assertNotEqual(canonical_job_url("https://jobs.example.com/role?jobId=1"), canonical_job_url("https://jobs.example.com/role?jobId=2"))
+        self.assertNotEqual(canonical_job_url("https://jobs.example.com/#/job/1"), canonical_job_url("https://jobs.example.com/#/job/2"))
+        self.assertEqual(len(dedupe_rows([
+            {"external_id": "a", "apply_url": "https://jobs.example.com/role?jobId=1&utm_source=x"},
+            {"external_id": "b", "apply_url": "https://jobs.example.com/role?jobId=1"},
+        ])), 1)
 
     def test_dedupe_apply_url(self):
         rows = dedupe_rows(
@@ -204,6 +247,18 @@ class ProviderTests(unittest.TestCase):
         self.assertIn("content=true", list_url(source))
         self.assertIn("pay_transparency=true", list_url(source))
 
+    def test_old_posting_stays_candidately_open_if_official_board_lists_it(self):
+        source = {"provider": "greenhouse", "external_key": "example", "company": "Example"}
+        payload = {"jobs": [{"id": 42, "title": "Software Engineer", "absolute_url": "https://boards.greenhouse.io/example/jobs/42",
+                            "location": {"name": "Chennai, India"}, "updated_at": "2026-01-01T00:00:00Z"}]}
+        rows, ids, complete = greenhouse_rows(lambda _url: json.dumps(payload), source, NOW)
+        self.assertTrue(complete)
+        self.assertEqual(ids, ["greenhouse:example:42"])
+        self.assertEqual(rows[0]["listing_status"], "open")
+        self.assertFalse(rows[0]["is_stale"])
+        self.assertEqual(rows[0]["freshness_status"], "Stale (>30d)")
+        self.assertNotIn("availability_state", rows[0])  # separate health verification required
+
     def test_lever_pages_remote_without_india_claim(self):
         source = {"provider": "lever", "external_key": "acme", "company": "Acme", "company_type": "Product Company"}
 
@@ -258,6 +313,20 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(rows[0]["country"], "India")
         self.assertEqual(rows[0]["city"], "Bengaluru")
         self.assertIn("destination=PUBLIC", list_url(source))
+
+    def test_it_focus_keeps_membership_but_skips_nontech_detail_requests(self):
+        source = {"provider": "smartrecruiters", "external_key": "acme", "company": "Acme", "categories": ["it_focus"]}
+        def fetch(url):
+            if url.endswith("/1"):
+                self.fail("Unrelated sales posting detail must not be requested")
+            if url.endswith("/2"):
+                return json.dumps({"name": "Software Engineer", "postingUrl": "https://jobs.smartrecruiters.com/acme/2", "location": {"country": "in", "city": "Chennai"}})
+            return json.dumps({"totalFound": 2, "content": [{"id": "1", "name": "Sales Executive"}, {"id": "2", "name": "Software Engineer"}]})
+        rows, ids, complete = smartrecruiters_rows(fetch, source, NOW)
+        self.assertTrue(complete)
+        self.assertEqual(ids, ["smartrecruiters:acme:1", "smartrecruiters:acme:2"])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["title"], "Software Engineer")
 
     def test_removal_needs_a_non_empty_full_list(self):
         self.assertEqual(missing_listing_ids(["a", "b"], ["a"], True), ["b"])

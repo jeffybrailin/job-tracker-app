@@ -115,7 +115,7 @@ def build_row(
     employment_type: str | None = None,
     compensation: dict | None = None,
     deadline: datetime | None = None,
-    keep_listed: bool = False,
+    keep_listed: bool = True,
 ) -> dict | None:
     facts = classify_location(
         location,
@@ -230,6 +230,12 @@ def greenhouse_pay(item: dict) -> dict | None:
     return None
 
 
+def title_in_scope(source: dict, title: str) -> bool:
+    # New IT-focus sources do not download details of irrelevant occupations.
+    # Existing sources and application records remain untouched.
+    return "it_focus" not in (source.get("categories") or []) or infer_role(title, "") != "Not stated"
+
+
 def greenhouse_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tuple[list[dict], list[str], bool]:
     token = source["external_key"]
     payload = json.loads(fetch(list_url(source)))
@@ -243,6 +249,8 @@ def greenhouse_rows(fetch: Callable[[str], str], source: dict, now: datetime) ->
             continue
         external_id = f"greenhouse:{token}:{item.get('id')}"
         ids.append(external_id)
+        if not title_in_scope(source, item.get("title") or ""):
+            continue
         location = item.get("location") if isinstance(item.get("location"), dict) else {}
         updated = parse_time(item.get("updated_at"))
         published = parse_time(item.get("first_published"))
@@ -297,6 +305,8 @@ def lever_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tupl
     for item in items:
         external_id = f"lever:{token}:{item.get('id')}"
         ids.append(external_id)
+        if not title_in_scope(source, item.get("text") or ""):
+            continue
         categories = item.get("categories") if isinstance(item.get("categories"), dict) else {}
         created = item.get("createdAt")
         published = datetime.fromtimestamp(created / 1000, tz=timezone.utc) if isinstance(created, (int, float)) else None
@@ -348,6 +358,8 @@ def ashby_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tupl
             continue
         external_id = f"ashby:{token}:{item.get('id')}"
         ids.append(external_id)
+        if not title_in_scope(source, item.get("title") or ""):
+            continue
         published = parse_time(item.get("publishedAt"))
         postal = ashby_postal(item)
         workplace = item.get("workplaceType") if isinstance(item.get("workplaceType"), str) else None
@@ -454,6 +466,8 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
             continue
         external_id = f"smartrecruiters:{token}:{posting_id}"
         ids.append(external_id)
+        if not title_in_scope(source, list_title):
+            continue
         try:
             detail = json.loads(fetch(f"https://api.smartrecruiters.com/v1/companies/{token}/postings/{posting_id}"))
         except (json.JSONDecodeError, OSError, ValueError):
@@ -495,7 +509,7 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
             locality=city,
             department=joined_names(detail.get("department") or item.get("department")),
             employment_type=employment,
-            keep_listed=student_only,
+            keep_listed=True,
         )
         if row and student_only:
             row = annotate_listing(row, f"{row.get('title', '')}\n{job_ad_text(detail)}", now)

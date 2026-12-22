@@ -28,6 +28,7 @@ from ingest.discover import (
     names_match,
     should_disable_source,
 )
+from ingest.it_boards import IT_BOARD_CANDIDATES
 from ingest.programs import PROGRAMS, phrases_present
 from ingest.registry import rest_json, slug_ok
 
@@ -160,7 +161,7 @@ def register(url: str, key: str, provider: str, token: str, name: str) -> str:
             "external_key": token,
             "enabled": True,
             "terms_review_status": "permitted",
-            "categories": ["job", "internship"],
+            "categories": ["job", "internship", "it_focus"] if (provider, token) in IT_BOARD_CANDIDATES else ["job", "internship"],
             "polling_interval_hours": 4,
             "access_notes": (
                 "Public list API returned HTTP 200 and stated this organization name. "
@@ -352,6 +353,25 @@ def research_only() -> int:
     return 0
 
 
+def validate_it_candidate(provider: str, token: str, status: int | str, name: str | None) -> bool:
+    expected = IT_BOARD_CANDIDATES.get((provider, token))
+    if not expected:
+        return status == 200 and bool(name and name.strip())
+    if status != 200 or not isinstance(name, str) or not names_match(expected, name):
+        return False
+    if provider == "greenhouse":
+        list_status, body = fetch_status(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=false")
+        if list_status != 200:
+            return False
+        try:
+            data = json.loads(body)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return False
+        return isinstance(data, dict) and isinstance(data.get("jobs"), list)
+    # The SmartRecruiters probe has already read the public list and checked the company name.
+    return provider == "smartrecruiters"
+
+
 def register_new_boards(url: str, key: str, seen: set[tuple[str, str]]) -> int:
     """Probe unseen public boards. Register only an HTTP 200 response that names the organization."""
     registered = 0
@@ -360,7 +380,7 @@ def register_new_boards(url: str, key: str, seen: set[tuple[str, str]]) -> int:
             continue
         status, name = probe_board(provider, token)
         print(f"candidate {provider}:{token} {status} {name or ''}".rstrip())
-        if status == 200 and isinstance(name, str) and name.strip():
+        if validate_it_candidate(provider, token, status, name) and isinstance(name, str):
             result = register(url, key, provider, token, name.strip())
             print(f"{provider}:{token} {result}")
             if result == "registered":

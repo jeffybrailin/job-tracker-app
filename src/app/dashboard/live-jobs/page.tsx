@@ -2,8 +2,10 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { ExploreIntro } from "@/components/explore-intro";
 import { LiveJobsBoard } from "@/components/live-jobs-board";
-import { loadDismissedIds, loadProfile, loadTrackedStatuses, requestTime, requireUser, searchJobs } from "@/lib/dashboard-data";
-import { defaultCityForCategory, jobToFacts, profileHasPreferences, scoreOpportunity, type ExploreCategory } from "@/lib/opportunity";
+import { loadBoardCoverage, loadDismissedIds, loadProfile, loadTrackedStatuses, requestTime, requireUser, searchJobs } from "@/lib/dashboard-data";
+import { defaultCityForCategory, EXPLORE_CATEGORIES, jobToFacts, profileHasPreferences, scoreOpportunity, type ExploreCategory } from "@/lib/opportunity";
+
+import { normalizeItFamily, normalizeItLevel, normalizeProvider } from "@/lib/it-discovery";
 
 export default function LiveJobsPage({
   searchParams,
@@ -23,7 +25,8 @@ async function LiveJobs({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  const category = (one(params.category) || "all") as ExploreCategory;
+  const requestedCategory = one(params.category);
+  const category = (EXPLORE_CATEGORIES.some((item) => item.id === requestedCategory) ? requestedCategory : "it") as ExploreCategory;
   const filters = {
     q: one(params.q),
     city: one(params.city) || defaultCityForCategory(category),
@@ -42,14 +45,18 @@ async function LiveJobs({
     availability: one(params.availability),
     arrangement: one(params.arrangement),
     deadline: one(params.deadline),
+    itFamily: normalizeItFamily(one(params.itFamily)),
+    itLevel: normalizeItLevel(one(params.itLevel)),
+    provider: normalizeProvider(one(params.provider)),
   };
   const page = Math.max(1, Number(one(params.page)) || 1);
   const { user } = await requireUser();
-  const [profile, dismissed, tracked, now] = await Promise.all([
+  const [profile, dismissed, tracked, now, coverage] = await Promise.all([
     loadProfile(user.id),
     loadDismissedIds(user.id),
     loadTrackedStatuses(user.id),
     requestTime(),
+    loadBoardCoverage(),
   ]);
   const student = profile?.student_profile_json;
   const guided = student ? profileHasPreferences(student) : false;
@@ -89,6 +96,20 @@ async function LiveJobs({
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
       <ExploreIntro storedToday={storedToday} />
+      <details className="mt-4 rounded-xl border border-rule bg-card px-4 py-3 text-sm">
+        <summary className="cursor-pointer font-medium text-ink">Job source connections</summary>
+        <p className="mt-2 text-muted">Registry health from your catalog. A healthy board does not guarantee every role is still open.</p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          {coverage.map((source) => (
+            <div key={source.id} className="rounded-lg border border-rule p-3">
+              <p className="font-medium text-ink">{source.label}</p>
+              <p className="mt-1 text-xs text-muted">{source.enabled === null || source.healthy === null ? "Health not available" : `${source.healthy} healthy / ${source.enabled} enabled boards`}</p>
+              <p className="mt-1 text-xs text-muted">{source.lastSuccess ? `Latest successful sync: ${source.lastSuccess.slice(0, 10)} UTC` : "No successful sync recorded"}</p>
+            </div>
+          ))}
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-muted">LinkedIn and Naukri are not connected: no authorized read feed is configured. You can save a link or pasted announcement for private review below. Only supported employer boards sync automatically.</p>
+      </details>
       <p className="mt-3 text-sm">
         <Link href="/dashboard/organizations" className="text-primary">Organizations</Link>
       </p>

@@ -11,6 +11,7 @@ import re
 import urllib.parse
 
 from ingest.registry import slug_ok
+from ingest.it_boards import IT_BOARD_CANDIDATES
 
 CAREER_PATHS = ("/careers", "/jobs", "/join-us", "/work-with-us")
 
@@ -160,7 +161,8 @@ BLOCKED_BOARDS = {
 def board_candidates() -> list[tuple[str, str]]:
     rows = [("greenhouse", token) for token in GREENHOUSE_CANDIDATES]
     rows.extend(("smartrecruiters", token) for token in SMARTRECRUITERS_CANDIDATES)
-    return [row for row in rows if row not in BLOCKED_BOARDS]
+    rows.extend(IT_BOARD_CANDIDATES)
+    return [row for row in dict.fromkeys(rows) if row not in BLOCKED_BOARDS]
 
 # No official machine-readable portfolio or careers API was found for these.
 # Third-party scrapers, unofficial mirrors, and portfolio dumps are not used.

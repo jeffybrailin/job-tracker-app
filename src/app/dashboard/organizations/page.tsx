@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/page-header";
-import { requireUser } from "@/lib/dashboard-data";
+import { requestTime, requireUser } from "@/lib/dashboard-data";
 import { createClient } from "@/lib/supabase/server";
 
 const PAGE_SIZE = 40;
@@ -60,7 +60,7 @@ async function Organizations({
     request = request.gt("verified_active_openings", 0);
   }
   if (hiring === "added" || hiring === "new") {
-    request = request.gte("created_at", new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString());
+    request = request.gte("created_at", new Date(await requestTime() - 14 * 24 * 60 * 60 * 1000).toISOString());
   }
   if (matchedIds) {
     request = matchedIds.length === 0 ? request.in("id", ["00000000-0000-0000-0000-000000000000"]) : request.in("id", matchedIds);

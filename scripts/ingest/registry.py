@@ -105,13 +105,27 @@ def missing_listing_ids(existing: list[str], listed: list[str], complete: bool) 
     return [item for item in existing if item not in seen]
 
 
+def canonical_job_url(value: str) -> str:
+    """Compare URLs without analytics tracking; preserve job-identifying query keys and original URL."""
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username:
+            return value
+        query = [(key, item) for key, item in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+                 if not key.lower().startswith("utm_") and key.lower() not in {"gclid", "fbclid", "gh_src", "lever-source"}]
+        fragment = "" if parsed.fragment in {"apply", "description"} else parsed.fragment
+        return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc.lower(), parsed.path.rstrip("/") or "/", urllib.parse.urlencode(sorted(query)), fragment))
+    except ValueError:
+        return value
+
+
 def dedupe_rows(rows: list[dict]) -> list[dict]:
     seen_ids: set[str] = set()
     seen_urls: set[str] = set()
     kept: list[dict] = []
     for row in rows:
         external_id = row.get("external_id") or ""
-        apply_url = row.get("apply_url") or ""
+        apply_url = canonical_job_url(row.get("apply_url") or "")
         if not external_id or external_id in seen_ids or apply_url in seen_urls:
             continue
         seen_ids.add(external_id)

@@ -297,17 +297,26 @@ def india_eligibility(text: str) -> str | None:
 
 
 def infer_role(title: str, description: str) -> str:
-    text = f"{title} {description}".lower()
+    """Conservative headline-based IT categorization; generic descriptions can mention IT in non-IT jobs."""
+    text = title.casefold()
+    if re.search(r"business develop|sales|recruiter|recruitment|talent acquisition|marketing manager", text):
+        return "Not stated"
     rules = [
-        (r"design|product designer|\bux\b|\bui\b", "Product / Design"),
-        (r"machine learning|data scien|\bml\b|\bai\b|analytics", "Data / AI / ML"),
-        (r"devops|\bsre\b|site reliability|infrastructure", "DevOps / SRE"),
-        (r"frontend|front-end|full stack|full-stack|react|android|\bios\b", "Frontend / Full-Stack"),
-        (r"backend|back-end|cloud|\bapi\b|distributed", "Backend / Cloud"),
+        (r"cyber.?security|security (engineer|analyst|architect|operations)|penetration test|infosec|application security", "Cybersecurity"),
+        (r"\bqa\b|quality assurance engineer|software test|test engineer|test automation|\bsdet\b", "QA / Testing"),
+        (r"\bit (support|analyst|engineer|administrator|specialist)\b|technical support engineer|service desk|help desk|sysadmin|system administrator|network administrator", "IT Support / Operations"),
+        (r"product designer|\bux\b|\bui\b|interaction design|user experience", "Product / Design"),
+        (r"machine learning|data (scien|engineer|analyst|architect)|\bml\b|\bai\b|analytics engineer|computer vision|\bnlp\b", "Data / AI / ML"),
+        (r"devops|\bsre\b|site reliability|infrastructure engineer|systems engineer|cloud engineer|network engineer", "DevOps / SRE"),
+        (r"frontend|front-end|full stack|full-stack|react developer|android|\bios\b|mobile developer|web developer", "Frontend / Full-Stack"),
+        (r"backend|back-end|cloud|\bapi\b|distributed systems|platform engineer|database engineer", "Backend / Cloud"),
+        (r"software|developer|programmer|\bsde\b|application engineer", "Software Engineering"),
     ]
     for pattern, label in rules:
         if re.search(pattern, text):
             return label
+    # Generic engineering roles have insufficient title evidence. No inference from a
+    # description such as 'works with software' in a finance or sales listing.
     return "Not stated"
 
 

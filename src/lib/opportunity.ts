@@ -18,6 +18,7 @@ export const OPPORTUNITY_TYPES = [
 export type OpportunityType = (typeof OPPORTUNITY_TYPES)[number];
 
 export const EXPLORE_CATEGORIES = [
+  { id: "it", label: "IT jobs" },
   { id: "for-you", label: "For you" },
   { id: "all", label: "All opportunities" },
   { id: "internships", label: "Internships" },
@@ -431,6 +432,7 @@ export function actionLabel(type: OpportunityType) {
 }
 
 export function categoryTypes(category: ExploreCategory): OpportunityType[] | null {
+  if (category === "it") return ["job", "internship", "research_internship", "graduate_program", "apprenticeship"];
   if (category === "internships") return ["internship", "research_internship"];
   if (category === "research") return ["research_internship", "research_assistantship", "visiting_program"];
   if (category === "full-time") return ["job", "apprenticeship", "graduate_program"];
