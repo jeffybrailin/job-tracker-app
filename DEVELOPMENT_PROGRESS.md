@@ -8,7 +8,7 @@ Acceptance score after counting that suite: 32 / 40 = 80%. Beta gates stay 5 / 1
 
 Still open: hosted onboarding and reminder saves (partial), 1,000 confirmed-open vacancies, 100 hiring organizations, 50 startup and 30 research sources, default-branch schedules (blocked until PR #1 is merged), Gmail and email delivery (blocked; `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are absent), and a verified production host. Setup steps are in `docs/EXTERNAL_SETUP.md`.
 
-A permitted board sync (`python scripts/fetch_jobs.py --kind boards`) was started locally. It does not disable a source after one failure. Counts below stay the previous audit until that sync is recorded.
+A permitted board sync (`python scripts/fetch_jobs.py --kind boards`) finished locally with exit 0 and no failed sources in the log. After it, stored jobs were 7,465 and confirmed open stayed 54. Organizations stayed 47. Enabled sources stayed 41. Details are in `docs/PROJECT_STATUS.md`.
 
 ## Milestone E — 2026-12-21
 

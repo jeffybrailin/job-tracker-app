@@ -129,6 +129,8 @@ Read on 2026-12-21 after the health pilot.
 
 54 + 1 + 61 = 116 checked jobs. 6,715 + 116 = 6,831 stored jobs. The active-feed count of 5,751 is not a verified-open count. Most of those rows have never been checked.
 
+A later local `python scripts/fetch_jobs.py --kind boards` finished with exit 0. The log showed no failed sources. PostgREST counts after that sync: stored jobs 7,465; active 5,730; confirmed open 54; confirmed closed 1; requires review 61; health timestamp 116; unchecked 7,349; India 382; remote 1,736; internships 158; research internships 10; organizations 47; enabled sources 41. The sync added and refreshed board rows. It did not raise the confirmed-open count. Link-health totals were not recounted.
+
 ### Health pilot
 
 Two local runs, rate-limited at 0.4 seconds, no form submissions.
