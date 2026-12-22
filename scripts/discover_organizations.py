@@ -21,8 +21,8 @@ from pathlib import Path
 from ingest.discover import (
     CANDIDATE_ECOSYSTEMS,
     CAREER_PATHS,
-    GREENHOUSE_CANDIDATES,
     ats_from_url,
+    board_candidates,
     careers_url_for,
     host_allowed,
     names_match,
@@ -352,12 +352,32 @@ def research_only() -> int:
     return 0
 
 
+def register_new_boards(url: str, key: str, seen: set[tuple[str, str]]) -> int:
+    """Probe unseen public boards. Register only an HTTP 200 response that names the organization."""
+    registered = 0
+    for provider, token in board_candidates():
+        if (provider, token) in seen:
+            continue
+        status, name = probe_board(provider, token)
+        print(f"candidate {provider}:{token} {status} {name or ''}".rstrip())
+        if status == 200 and isinstance(name, str) and name.strip():
+            result = register(url, key, provider, token, name.strip())
+            print(f"{provider}:{token} {result}")
+            if result == "registered":
+                registered += 1
+            seen.add((provider, token))
+        time.sleep(0.35)
+    return registered
+
+
 def main() -> int:
     if "--research-only" in sys.argv:
         return research_only()
-    print("Candidate ecosystems are not activated.")
-    for name, reason in CANDIDATE_ECOSYSTEMS:
-        print(f"  {name}: {reason}")
+    candidates_only = "--candidates-only" in sys.argv
+    if not candidates_only:
+        print("Candidate ecosystems are not activated.")
+        for name, reason in CANDIDATE_ECOSYSTEMS:
+            print(f"  {name}: {reason}")
     root = Path(__file__).resolve().parents[1]
     load_dotenv(root / ".env.local")
     try:
@@ -371,6 +391,10 @@ def main() -> int:
         "/rest/v1/sources?select=id,provider,external_key,enabled,last_successful_at,organizations(name,website)&source_type=eq.job_board_api",
     )
     seen = {(row.get("provider"), row.get("external_key")) for row in sources}
+    if candidates_only:
+        added = register_new_boards(url, key, seen)
+        print(f"Candidate registration finished. New sources: {added}. fetch_jobs.py syncs enabled sources.")
+        return 0
     for row in sources:
         if not row.get("enabled"):
             continue
@@ -384,15 +408,7 @@ def main() -> int:
         elif status != 200:
             print(f"kept {provider}:{token} enabled after probe status {status}")
         time.sleep(0.4)
-    for token in GREENHOUSE_CANDIDATES:
-        if ("greenhouse", token) in seen:
-            continue
-        status, name = probe_board("greenhouse", token)
-        print(f"candidate greenhouse:{token} {status} {name or ''}".rstrip())
-        if status == 200 and name:
-            print(f"greenhouse:{token} {register(url, key, 'greenhouse', token, name)}")
-            seen.add(("greenhouse", token))
-        time.sleep(0.4)
+    register_new_boards(url, key, seen)
     if ("smartrecruiters", "smartrecruiters") not in seen:
         status, name = probe_board("smartrecruiters", "smartrecruiters")
         print(f"candidate smartrecruiters:smartrecruiters {status} {name or ''}".rstrip())

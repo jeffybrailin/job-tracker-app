@@ -22,10 +22,10 @@ async function Organization({ params }: { params: Promise<{ id: string }> }) {
   }
   const { user } = await requireUser();
   const supabase = await createClient();
-  const [organization, openings, jobs, follow, now] = await Promise.all([
+  const [organization, openings, jobs, follow, sources, now] = await Promise.all([
     supabase
       .from("organizations")
-      .select("id, name, website, organization_type, industry, headquarters, country, careers_url, last_hiring_verified_at")
+      .select("id, name, website, organization_type, industry, headquarters, country, careers_url, last_hiring_verified_at, verified_active_openings")
       .eq("id", id)
       .maybeSingle(),
     supabase
@@ -48,10 +48,16 @@ async function Organization({ params }: { params: Promise<{ id: string }> }) {
       .eq("user_id", user.id)
       .eq("organization_id", id)
       .maybeSingle(),
+    supabase
+      .from("sources")
+      .select("last_successful_at, enabled")
+      .eq("organization_id", id)
+      .order("last_successful_at", { ascending: false })
+      .limit(1),
     requestTime(),
   ]);
-  if (organization.error || openings.error || jobs.error || follow.error) {
-    throw new Error(organization.error?.message ?? openings.error?.message ?? jobs.error?.message ?? follow.error?.message);
+  if (organization.error || openings.error || jobs.error || follow.error || sources.error) {
+    throw new Error(organization.error?.message ?? openings.error?.message ?? jobs.error?.message ?? follow.error?.message ?? sources.error?.message);
   }
   if (!organization.data) {
     notFound();
@@ -75,11 +81,12 @@ async function Organization({ params }: { params: Promise<{ id: string }> }) {
           <dt className="text-[13px] text-muted">Verified open roles</dt>
           <dd className="mt-1">
             {openCount > 0
-              ? `${openCount} stored ${openCount === 1 ? "role is" : "roles are"} open or closing soon after a health check.`
+              ? `Hiring now. ${openCount} stored ${openCount === 1 ? "role is" : "roles are"} open or closing soon after a health check.`
               : "No verified active vacancy is stored. This page does not say the organization is hiring."}
           </dd>
         </div>
         <Fact label="Last hiring verification" value={org.last_hiring_verified_at ? org.last_hiring_verified_at.slice(0, 10) : null} />
+        <Fact label="Last successful sync" value={sources.data?.[0]?.last_successful_at ? sources.data[0].last_successful_at.slice(0, 10) : null} />
       </dl>
       <form action={following ? unfollowOrganization : followOrganization} className="mt-4">
         <input type="hidden" name="organization_id" value={org.id} />

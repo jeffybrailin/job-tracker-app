@@ -3,13 +3,13 @@ import json
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from ingest.discover import ats_from_url, hiring_label, names_match, should_disable_source
+from ingest.discover import BLOCKED_BOARDS, ats_from_url, board_candidates, hiring_label, names_match, should_disable_source
 from ingest.health import classify_health, provider_api_url, provider_target
 from verify_opportunities import address_is_blocked
 from ingest.normalize import classify_location, india_eligibility, infer_experience, infer_type
-from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, smartrecruiters_rows
+from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, secure_apply_url, smartrecruiters_rows
 from ingest.programs import extract_program
-from ingest.registry import can_enable, company_type_for, dedupe_rows, missing_listing_ids, next_health, overlap_active, parse_source_rows, source_group
+from ingest.registry import can_enable, company_type_for, dedupe_rows, missing_listing_ids, next_health, overlap_active, parse_source_rows, source_due, source_group
 from ingest.research import accept_extracted, classify_funding, focused_page, parse_deadline, research_fields
 from manage_sources import source_url_ok
 
@@ -85,6 +85,12 @@ class RegistryTests(unittest.TestCase):
         self.assertTrue(overlap_active(NOW - timedelta(minutes=30), NOW))
         self.assertFalse(overlap_active(NOW - timedelta(hours=3), NOW))
 
+    def test_source_is_due_after_its_own_interval(self):
+        self.assertTrue(source_due(None, 4, NOW))
+        self.assertFalse(source_due((NOW - timedelta(hours=3)).isoformat(), 4, NOW))
+        self.assertTrue(source_due((NOW - timedelta(hours=4)).isoformat(), 4, NOW))
+        self.assertFalse(source_due((NOW - timedelta(hours=10)).isoformat(), 24, NOW))
+
     def test_source_url_rejects_other_hosts(self):
         self.assertTrue(source_url_ok("greenhouse", "https://boards.greenhouse.io/example"))
         self.assertFalse(source_url_ok("greenhouse", "http://boards.greenhouse.io/example"))
@@ -148,6 +154,9 @@ class ProviderTests(unittest.TestCase):
             "id": None,
             "organization_id": None,
         }
+        self.assertEqual(secure_apply_url("http://block.xyz/jobs/1"), "https://block.xyz/jobs/1")
+        self.assertEqual(secure_apply_url("http://10.0.0.8/jobs/1"), "http://10.0.0.8/jobs/1")
+        self.assertEqual(secure_apply_url("https://boards.greenhouse.io/example/jobs/9"), "https://boards.greenhouse.io/example/jobs/9")
         rows, ids, complete = greenhouse_rows(lambda _url: json.dumps(payload), source, NOW)
         self.assertTrue(complete)
         self.assertEqual(len(ids), 2)
@@ -379,6 +388,33 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(row["listing_status"], "closed")
         self.assertEqual(row["verification_status"], "needs_review")
         self.assertTrue(row["is_stale"])
+        self.assertEqual(row["availability_state"], "closed")
+
+    def test_explicit_closed_portal_stays_closed(self):
+        spec = {
+            "key": "portal",
+            "url": "https://example.edu/portal",
+            "organization": "Example",
+            "organization_type": "university",
+            "title": "Example Research Internship",
+            "must_contain": ["Example Research", "undergraduate"],
+        }
+        closed = extract_program(
+            spec,
+            "<p>Example Research for undergraduate students. The application portal for summer 2027 is closed.</p>",
+            NOW,
+        )
+        assert closed is not None
+        self.assertEqual(closed["listing_status"], "closed")
+        self.assertEqual(closed["availability_state"], "closed")
+        still_open = extract_program(
+            spec,
+            "<p>Example Research for undergraduate students. Applications are closed for the previous cycle. The deadline is 2 March 2027.</p>",
+            NOW,
+        )
+        assert still_open is not None
+        self.assertEqual(still_open["listing_status"], "open")
+        self.assertEqual(still_open["availability_state"], "open")
 
     def test_fields_come_from_the_program_text(self):
         menu = "Menu cybersecurity quantum computing computer science. " + ("navigation " * 40)
@@ -491,6 +527,13 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(blocked["availability"], "open")
         self.assertEqual(blocked["linkHealth"], "timed_out")
         self.assertEqual(self.check(providerActive=False, httpStatus=404)["availability"], "requires_manual")
+
+    def test_retired_boards_are_not_discovery_candidates(self):
+        self.assertFalse(set(board_candidates()) & BLOCKED_BOARDS)
+        self.assertIn(("greenhouse", "groww"), set(board_candidates()))
+        self.assertEqual(hiring_label(0, "ok"), "no_active_openings_detected")
+        self.assertEqual(hiring_label(2, "ok"), "active_hiring_confirmed")
+        self.assertEqual(hiring_label(None, "ok"), "hiring_status_unknown")
 
     def test_probe_404_does_not_disable_a_source(self):
         self.assertFalse(should_disable_source(404, "2026-12-01T00:00:00Z"))

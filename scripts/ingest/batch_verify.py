@@ -135,7 +135,12 @@ def _id_in_url(posting_id: str, url: str) -> bool:
     parsed = urllib.parse.urlparse(url or "")
     parts = [part for part in parsed.path.split("/") if part]
     values = [item for group in urllib.parse.parse_qs(parsed.query).values() for item in group]
-    return posting_id in parts or posting_id in values
+    if posting_id in parts or posting_id in values:
+        return True
+    # SmartRecruiters public URLs append a title slug after the requisition id.
+    if len(posting_id) >= 8:
+        return any(part.startswith(posting_id + "-") or part.startswith(posting_id + "_") for part in parts)
+    return False
 
 
 def urls_identify(posting_id: str, canonical: str, apply_url: str, official_url: str) -> bool:

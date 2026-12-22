@@ -135,6 +135,20 @@ def overlap_active(started_at: datetime | None, now: datetime) -> bool:
     return now - started_at <= OVERLAP
 
 
+def source_due(last_successful_at: str | None, polling_interval_hours: int | None, now: datetime) -> bool:
+    """True when a source has never succeeded, or its own interval has elapsed."""
+    if not isinstance(last_successful_at, str) or not last_successful_at.strip():
+        return True
+    try:
+        parsed = datetime.fromisoformat(last_successful_at.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    hours = polling_interval_hours if isinstance(polling_interval_hours, int) and polling_interval_hours > 0 else 4
+    return now - parsed >= timedelta(hours=hours)
+
+
 def source_group(source: dict) -> str:
     """Boards and research programs run on separate schedules and do not double-write."""
     if source.get("provider") == "official_page":
@@ -178,6 +192,8 @@ def parse_source_rows(payload: list[dict]) -> list[dict]:
                 "consecutive_failures": int(item.get("consecutive_failures") or 0),
                 "discovered_count": int(item.get("discovered_count") or 0),
                 "rate_limit_per_minute": int(item.get("rate_limit_per_minute") or 30),
+                "last_successful_at": item.get("last_successful_at") if isinstance(item.get("last_successful_at"), str) else None,
+                "polling_interval_hours": item.get("polling_interval_hours") if isinstance(item.get("polling_interval_hours"), int) else 4,
             }
         )
     return sources

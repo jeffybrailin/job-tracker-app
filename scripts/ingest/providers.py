@@ -7,7 +7,9 @@ OAuth and are never requested.
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import urllib.parse
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -31,6 +33,21 @@ ALLOWED_HOSTS = {
 }
 LEVER_PAGE = 100
 SMART_PAGE = 100
+
+
+def secure_apply_url(url: str) -> str:
+    """Use HTTPS for a public hostname. Leave private and already-HTTPS URLs unchanged."""
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if parsed.scheme != "http" or not host or "." not in host:
+        return url
+    if host == "localhost" or host.endswith(".local") or host.endswith(".internal"):
+        return url
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return urllib.parse.urlunparse(parsed._replace(scheme="https"))
+    return url
 
 
 def parse_time(value: str | None) -> datetime | None:
@@ -234,7 +251,7 @@ def greenhouse_rows(fetch: Callable[[str], str], source: dict, now: datetime) ->
             company=source["company"],
             title=item.get("title") or "",
             location=(location or {}).get("name") or "",
-            apply_url=item.get("absolute_url") or "",
+            apply_url=secure_apply_url(item.get("absolute_url") or ""),
             provider="greenhouse",
             portal="Greenhouse ATS",
             company_type=source.get("company_type") or "Product Company",

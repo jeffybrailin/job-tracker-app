@@ -482,21 +482,28 @@ def record_job(url: str, key: str, job: dict, checked: dict, now_iso: str, saved
         insert_notices(url, key, notice_rows)
 
 
-def unchecked_page(url: str, key: str, cursor: str | None, page_size: int) -> list[dict]:
-    path = f"/rest/v1/jobs?select={JOB_COLUMNS}&health_checked_at=is.null&{BOARD_FILTER}&order=id.asc&limit={page_size}"
+def discovered_since(hours: int) -> str:
+    if hours <= 0:
+        return ""
+    stamp = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    return f"&discovered_at=gte.{urllib.parse.quote(stamp, safe='')}"
+
+
+def unchecked_page(url: str, key: str, cursor: str | None, page_size: int, since: str = "") -> list[dict]:
+    path = f"/rest/v1/jobs?select={JOB_COLUMNS}&health_checked_at=is.null&{BOARD_FILTER}&order=id.asc&limit={page_size}{since}"
     if cursor:
         path += f"&id=gt.{urllib.parse.quote(cursor, safe='')}"
     _status, payload = rest_json(url, key, "GET", path)
     return payload if isinstance(payload, list) else []
 
 
-def board_jobs(url: str, key: str, provider: str, token: str, limit: int) -> list[dict]:
+def board_jobs(url: str, key: str, provider: str, token: str, limit: int, since: str = "") -> list[dict]:
     rows: list[dict] = []
     cursor = None
     pattern = urllib.parse.quote(f"{provider}:{token}:*", safe="*")
     while len(rows) < limit:
         size = min(1000, limit - len(rows))
-        path = f"/rest/v1/jobs?select={JOB_COLUMNS}&health_checked_at=is.null&external_id=like.{pattern}&order=id.asc&limit={size}"
+        path = f"/rest/v1/jobs?select={JOB_COLUMNS}&health_checked_at=is.null&external_id=like.{pattern}&order=id.asc&limit={size}{since}"
         if cursor:
             path += f"&id=gt.{urllib.parse.quote(cursor, safe='')}"
         _status, payload = rest_json(url, key, "GET", path)
@@ -529,7 +536,7 @@ def run_per_job(url: str, key: str, limit: int, spread: bool) -> dict:
     return counts
 
 
-def run_batch(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Path, workers: int) -> dict:
+def run_batch(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Path, workers: int, since: str = "") -> dict:
     checkpoint = load_checkpoint(checkpoint_path)
     now = datetime.now(timezone.utc)
     cursor = resume_scan_cursor(checkpoint, now)
@@ -539,7 +546,7 @@ def run_batch(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Pa
     seen_boards: set[tuple[str, str]] = set()
     wraps = 0
     while counts["checked"] < limit and wraps < 2:
-        probe = unchecked_page(url, key, cursor, 400)
+        probe = unchecked_page(url, key, cursor, 400, since)
         if not probe:
             cursor = None
             wraps += 1
@@ -591,7 +598,7 @@ def run_batch(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Pa
                         continue
                     deferred.pop(board_key, None)
                     remaining = limit - counts["checked"]
-                    targets = board_jobs(url, key, provider, token, remaining)
+                    targets = board_jobs(url, key, provider, token, remaining, since)
                     duplicates = duplicate_external_ids(targets)
                     opened = 0
                     review = 0
@@ -643,15 +650,17 @@ def main() -> int:
     parser.add_argument("--per-job", action="store_true", help="Fetch each opportunity separately instead of one board listing.")
     parser.add_argument("--dry-run", action="store_true", help="Read provider listings and print decisions without writing.")
     parser.add_argument("--workers", type=int, default=3, help="Concurrent board fetches.")
+    parser.add_argument("--newer-than-hours", type=int, default=0, help="Only rows discovered within this many hours.")
     args = parser.parse_args()
     limit = max(1, min(args.limit, 5000))
     root = Path(__file__).resolve().parents[1]
     load_dotenv(root / ".env.local")
     url, key = credentials()
     checkpoint_path = Path(__file__).resolve().parent / ".verify-checkpoint.json"
+    since = discovered_since(max(0, args.newer_than_hours))
     if args.dry_run:
         checkpoint_path = Path(tempfile.gettempdir()) / "grow-verify-dry-run.json"
-        counts = run_batch(url, key, limit, True, checkpoint_path, max(1, min(args.workers, 4)))
+        counts = run_batch(url, key, limit, True, checkpoint_path, max(1, min(args.workers, 4)), since)
         print("summary " + json.dumps(counts, sort_keys=True))
         return 0
     run_id = claim_run(url, key)
@@ -662,7 +671,7 @@ def main() -> int:
         if args.per_job or args.spread:
             counts = run_per_job(url, key, limit, spread=args.spread or True)
         else:
-            counts = run_batch(url, key, limit, False, checkpoint_path, max(1, min(args.workers, 4)))
+            counts = run_batch(url, key, limit, False, checkpoint_path, max(1, min(args.workers, 4)), since)
         finish_run(url, key, run_id, counts["checked"], "finished")
     except KeyboardInterrupt:
         finish_run(url, key, run_id, counts.get("checked", 0), "failed")

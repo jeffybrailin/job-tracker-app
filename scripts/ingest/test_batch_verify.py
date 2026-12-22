@@ -163,6 +163,30 @@ class BatchVerifyTests(unittest.TestCase):
         self.assertEqual(decision["result"]["failure"], "provider_missing")
         self.assertFalse(decision["result"]["hideFromActiveFeed"])
 
+    def test_smartrecruiters_slug_matches_the_requisition(self):
+        posting = "743999912345678"
+        url = f"https://jobs.smartrecruiters.com/Continental/{posting}-engineer"
+        index = BoardIndex(
+            "smartrecruiters",
+            "Continental",
+            True,
+            {posting: Listing(posting, f"https://jobs.smartrecruiters.com/Continental/{posting}")},
+        )
+        decision = decide_job(
+            {
+                "id": "sr",
+                "external_id": f"smartrecruiters:Continental:{posting}",
+                "apply_url": url,
+                "official_source_url": url,
+            },
+            index,
+            0,
+        )
+        self.assertEqual(decision["result"]["availability"], "open")
+        short = BoardIndex("greenhouse", "acme", True, {"9": Listing("9", "https://boards.greenhouse.io/acme/jobs/9")})
+        missed = decide_job(_job("9", "https://boards.greenhouse.io/acme/jobs/99-other"), short, 0)
+        self.assertEqual(missed["result"]["failure"], "conflicting_evidence")
+
     def test_conflicting_url_is_not_open(self):
         index = BoardIndex("greenhouse", "acme", True, {"5": Listing("5", "https://boards.greenhouse.io/acme/jobs/5")})
         job = _job("5", "https://example.com/unrelated")
@@ -194,6 +218,12 @@ class BatchVerifyTests(unittest.TestCase):
             path = Path(directory) / "checkpoint.json"
             save_checkpoint(path, {"cursor": "b", "deferred": {}})
             self.assertEqual(load_checkpoint(path)["cursor"], "b")
+
+    def test_newer_than_zero_does_not_add_a_discovered_filter(self):
+        from verify_opportunities import discovered_since
+
+        self.assertEqual(discovered_since(0), "")
+        self.assertIn("discovered_at=gte.", discovered_since(2))
 
     def test_cursor_pages_do_not_overlap(self):
         rows = [{"id": str(item), "health_checked_at": None} for item in range(5)]

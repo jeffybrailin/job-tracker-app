@@ -35,6 +35,7 @@ from ingest.registry import (
     overlap_active,
     parse_source_rows,
     rest_json,
+    source_due,
     slug_ok,
     source_group,
 )
@@ -65,6 +66,7 @@ def load_sources(url: str, key: str) -> tuple[list[dict], bool]:
     path = (
         "/rest/v1/sources?select=id,name,provider,external_key,source_type,source_url,categories,organization_id,"
         "enabled,terms_review_status,consecutive_failures,discovered_count,rate_limit_per_minute,"
+        "last_successful_at,polling_interval_hours,"
         "organizations(name,organization_type)&enabled=eq.true&terms_review_status=eq.permitted"
     )
     try:
@@ -96,7 +98,11 @@ def running_overlap(url: str, key: str, source_id: str, now: datetime) -> bool:
     return overlap_active(parsed, now)
 
 
-def last_etag(url: str, key: str, source_id: str) -> str | None:
+def last_etag(url: str, key: str, source_id: str, discovered_count: int | None = None) -> str | None:
+    # A board that stored nothing must be read again. An earlier ETag would
+    # hide rows the parser previously dropped, including HTTP apply links.
+    if not discovered_count:
+        return None
     path = (
         "/rest/v1/source_runs?select=checkpoint&source_id=eq."
         f"{source_id}&status=eq.succeeded&order=started_at.desc&limit=1"
@@ -105,7 +111,9 @@ def last_etag(url: str, key: str, source_id: str) -> str | None:
     if not isinstance(payload, list) or not payload:
         return None
     checkpoint = payload[0].get("checkpoint") or {}
-    etag = checkpoint.get("etag") if isinstance(checkpoint, dict) else None
+    if not isinstance(checkpoint, dict):
+        return None
+    etag = checkpoint.get("etag")
     return etag if isinstance(etag, str) and etag else None
 
 
@@ -215,17 +223,6 @@ def mark_removed(url: str, key: str, source_id: str, external_ids: list[str]) ->
             {"listing_status": "removed", "is_stale": True},
             prefer="return=minimal",
         )
-
-
-def update_organization(url: str, key: str, organization_id: str, openings: int, now: datetime) -> None:
-    rest_json(
-        url,
-        key,
-        "PATCH",
-        f"/rest/v1/organizations?id=eq.{organization_id}",
-        {"verified_active_openings": openings, "last_hiring_verified_at": now.isoformat()},
-        prefer="return=minimal",
-    )
 
 
 def failure_name(error: Exception) -> str:
@@ -368,11 +365,6 @@ def sync_official(url: str, key: str, source: dict, now: datetime, dry_run: bool
             if run_id:
                 finish_run(url, key, run_id, "failed", now, None, failure_name(error), {})
         return [], False
-    if source.get("organization_id") and row.get("listing_status") == "open" and not row.get("is_stale"):
-        try:
-            update_organization(url, key, source["organization_id"], 1, now)
-        except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
-            print(f"{label} organization count skipped ({failure_name(error)})")
     if source.get("id"):
         mark_source(url, key, source, now, True, 1)
         if run_id:
@@ -395,7 +387,7 @@ def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) 
     run_id = None
     if source.get("id") and not dry_run:
         run_id = insert_run(url, key, source["id"], "running")
-    etag = last_etag(url, key, source["id"]) if source.get("id") and not dry_run else None
+    etag = last_etag(url, key, source["id"], source.get("discovered_count")) if source.get("id") and not dry_run else None
     paged = source["provider"] in PAGED_PROVIDERS
     new_etag = None
     try:
@@ -453,13 +445,6 @@ def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) 
         except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
             removal_error = failure_name(error)
             print(f"{label} removal skipped ({removal_error})")
-    if source.get("organization_id") and complete and not removal_error:
-        openings = len(listed_ids) if listed_ids else (0 if not existing else None)
-        if openings is not None:
-            try:
-                update_organization(url, key, source["organization_id"], openings, now)
-            except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
-                print(f"{label} organization count skipped ({failure_name(error)})")
     if source.get("id"):
         mark_source(url, key, source, now, True, len(rows))
         if run_id:
@@ -559,6 +544,22 @@ def main(argv: list[str] | None = None) -> int:
     sources, _from_db = load_sources(url, key)
     if kind:
         sources = [source for source in sources if source_group(source) == kind]
+    if "--only" in args:
+        index = args.index("--only")
+        raw = args[index + 1] if index + 1 < len(args) else ""
+        wanted = {tuple(item.split(":", 1)) for item in raw.split(",") if ":" in item}
+        sources = [source for source in sources if (source.get("provider"), source.get("external_key")) in wanted]
+        if not sources:
+            print("No enabled source matched --only.", file=sys.stderr)
+            return 1
+    if "--due" in args:
+        before = len(sources)
+        sources = [
+            source
+            for source in sources
+            if source_due(source.get("last_successful_at"), source.get("polling_interval_hours"), now)
+        ]
+        print(f"due {len(sources)} of {before}")
     failures = 0
     attempted = 0
     # Imported so a disabled announcement adapter is part of the package, never called.

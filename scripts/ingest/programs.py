@@ -45,6 +45,62 @@ PROGRAMS = [
         "title": "RIKEN Early Career Leaders",
         "must_contain": ["ECL Team/Unit Leaders", "July 9, 2026"],
     },
+    {
+        "key": "daad-rise",
+        "url": "https://www.daad.de/rise/en/rise-germany/",
+        "organization": "DAAD",
+        "organization_type": "research_institute",
+        "title": "DAAD RISE Germany",
+        "must_contain": ["RISE Germany", "undergraduate"],
+    },
+    {
+        "key": "oist-internship",
+        "url": "https://www.oist.jp/admissions/research-internship/apply-research-internship",
+        "organization": "OIST",
+        "organization_type": "research_institute",
+        "title": "OIST Research Internship",
+        "must_contain": ["Research Internship", "Okinawa Institute"],
+    },
+    {
+        "key": "epfl-e3",
+        "url": "https://eee.epfl.ch/",
+        "organization": "EPFL",
+        "organization_type": "university",
+        "title": "EPFL Excellence in Engineering",
+        "must_contain": ["E3", "EPFL", "2027"],
+    },
+    {
+        "key": "epfl-sv-summer",
+        "url": "https://www.epfl.ch/schools/sv/education/summer-research-program/",
+        "organization": "EPFL",
+        "organization_type": "university",
+        "title": "EPFL School of Life Sciences Summer Research Program",
+        "must_contain": ["Summer Research", "EPFL"],
+    },
+    {
+        "key": "eth-ssrf",
+        "url": "https://ethz.ch/en/studies/non-degree-courses/summer-offers/summer-projects/ssr-fellowship.html",
+        "organization": "ETH Zurich",
+        "organization_type": "university",
+        "title": "ETH Student Summer Research Fellowship",
+        "must_contain": ["Student Summer Research Fellowship", "ETH"],
+    },
+    {
+        "key": "iisc-ipc-srf",
+        "url": "https://ipc.iisc.ac.in/summer_fellowships.php",
+        "organization": "IISc",
+        "organization_type": "research_institute",
+        "title": "IISc IPC Summer Research Fellowship",
+        "must_contain": ["Summer Research", "stipend"],
+    },
+    {
+        "key": "utokyo-utrip",
+        "url": "https://www.s.u-tokyo.ac.jp/en/utrip/",
+        "organization": "University of Tokyo",
+        "organization_type": "university",
+        "title": "University of Tokyo UTRIP",
+        "must_contain": ["UTRIP", "research internship"],
+    },
 ]
 
 
@@ -101,7 +157,7 @@ def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | Non
         provenance["deadline_state"] = "rolling"
     city = "Not stated"
     country = None
-    for place in ("Geneva", "Thuwal", "Pasadena", "Okinawa", "Tokyo", "Wako"):
+    for place in ("Geneva", "Thuwal", "Pasadena", "Okinawa", "Tokyo", "Wako", "Lausanne", "Zurich"):
         match = re.search(rf"\b{place}\b", text, re.I)
         if not match:
             continue
@@ -164,4 +220,21 @@ def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | Non
     elif listing == "unverified" and annotated.get("listing_status") == "open" and not (deadline and deadline["precision"] == "rolling"):
         annotated["listing_status"] = "unverified"
         annotated["is_stale"] = False
+    future = bool(deadline and deadline.get("precision") == "day" and deadline.get("deadline") is not None and deadline["deadline"] >= now)
+    rolling = bool(deadline and deadline.get("precision") == "rolling")
+    closed_window = re.search(
+        r"\b(application portal[^.]{0,40}is closed|applications are now closed|applications are closed)\b",
+        text,
+        re.I,
+    )
+    if closed_window and not future and not rolling:
+        annotated["listing_status"] = "closed"
+        annotated["is_stale"] = True
+        provenance = dict(annotated.get("field_provenance") or {})
+        provenance["window"] = "explicitly_closed"
+        annotated["field_provenance"] = provenance
+    if annotated.get("listing_status") == "open":
+        annotated["availability_state"] = "open"
+    elif annotated.get("listing_status") == "closed":
+        annotated["availability_state"] = "closed"
     return annotated
