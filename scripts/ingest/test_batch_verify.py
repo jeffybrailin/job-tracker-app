@@ -1,0 +1,223 @@
+"""Regression tests for board-level opportunity verification."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from ingest.batch_verify import (
+    HEALTH_PATCH_KEYS,
+    BoardIndex,
+    Listing,
+    decide_job,
+    duplicate_external_ids,
+    fetch_with_retry,
+    group_boards,
+    health_patch,
+    load_ashby,
+    load_checkpoint,
+    load_greenhouse,
+    load_lever,
+    load_smartrecruiters,
+    page_after,
+    resume_pending,
+    resume_scan_cursor,
+    save_checkpoint,
+    select_unchecked_first,
+)
+
+
+def _job(posting: str, url: str | None = None) -> dict:
+    apply_url = url or f"https://boards.greenhouse.io/acme/jobs/{posting}"
+    return {
+        "id": f"job-{posting}",
+        "external_id": f"greenhouse:acme:{posting}",
+        "apply_url": apply_url,
+        "official_source_url": apply_url,
+        "application_status": "saved",
+    }
+
+
+class BatchVerifyTests(unittest.TestCase):
+    def test_never_checked_rows_come_first(self):
+        rows = [
+            {"id": "b", "health_checked_at": "2026-01-01T00:00:00Z", "saved": True},
+            {"id": "c", "health_checked_at": None},
+            {"id": "a", "health_checked_at": None},
+        ]
+        picked = select_unchecked_first(rows, 3)
+        self.assertEqual([row["id"] for row in picked], ["a", "c", "b"])
+
+    def test_provider_batch_uses_one_listing_fetch(self):
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            body = {
+                "jobs": [
+                    {"id": 1, "absolute_url": "https://boards.greenhouse.io/acme/jobs/1"},
+                    {"id": 2, "absolute_url": "https://boards.greenhouse.io/acme/jobs/2"},
+                ]
+            }
+            return 200, json.dumps(body), False
+
+        rows = [_job("1"), _job("2")]
+        groups, unmapped = group_boards(rows)
+        self.assertEqual(list(groups), [("greenhouse", "acme")])
+        self.assertEqual(unmapped, [])
+        index = load_greenhouse(fetch, "acme")
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(index.complete)
+        self.assertEqual({row["id"]: decide_job(row, index, 0)["result"]["availability"] for row in rows}, {"job-1": "open", "job-2": "open"})
+
+    def test_custom_domain_matches_greenhouse_id(self):
+        index = BoardIndex("greenhouse", "instacart", True, {"99": Listing("99", "https://job-boards.greenhouse.io/instacart/jobs/99")})
+        job = _job("99", "https://instacart.careers/job?gh_jid=99")
+        job["external_id"] = "greenhouse:instacart:99"
+        self.assertEqual(decide_job(job, index, 0)["result"]["availability"], "open")
+
+    def test_complete_lever_pagination(self):
+        def fetch(url):
+            if "skip=0" in url:
+                payload = [{"id": f"id{i}", "hostedUrl": f"https://jobs.lever.co/acme/id{i}"} for i in range(100)]
+                return 200, json.dumps(payload), False
+            if "skip=100" in url:
+                return 200, json.dumps([{"id": "id100", "hostedUrl": "https://jobs.lever.co/acme/id100"}]), False
+            raise AssertionError(url)
+
+        index = load_lever(fetch, "acme")
+        self.assertTrue(index.complete)
+        self.assertEqual(len(index.listings), 101)
+        present = {
+            "external_id": "lever:acme:id100",
+            "apply_url": "https://jobs.lever.co/acme/id100",
+            "official_source_url": "https://jobs.lever.co/acme/id100",
+        }
+        self.assertEqual(decide_job(present, index, 0)["result"]["availability"], "open")
+
+    def test_incomplete_pagination_does_not_close_missing_ids(self):
+        def fetch(url):
+            posting = "aaaa" if "skip=0" in url else "bbbb"
+            return 200, json.dumps([{"id": posting, "hostedUrl": f"https://jobs.lever.co/acme/{posting}"}]), False
+
+        index = load_lever(fetch, "acme", page_size=1, max_pages=2)
+        self.assertFalse(index.complete)
+        missing = {
+            "external_id": "lever:acme:zzzz",
+            "apply_url": "https://jobs.lever.co/acme/zzzz",
+            "official_source_url": "https://jobs.lever.co/acme/zzzz",
+        }
+        self.assertIsNone(decide_job(missing, index, 0))
+        listed = {
+            "external_id": "lever:acme:aaaa",
+            "apply_url": "https://jobs.lever.co/acme/aaaa",
+            "official_source_url": "https://jobs.lever.co/acme/aaaa",
+        }
+        self.assertEqual(decide_job(listed, index, 0)["result"]["availability"], "open")
+
+    def test_smartrecruiters_pagination_stops_at_total(self):
+        def fetch(url):
+            self.assertIn("destination=PUBLIC", url)
+            if "offset=0" not in url:
+                raise AssertionError(url)
+            return 200, json.dumps({"totalFound": 1, "content": [{"id": "abc123", "ref": "https://jobs.smartrecruiters.com/acme/abc123"}]}), False
+
+        index = load_smartrecruiters(fetch, "acme")
+        self.assertTrue(index.complete)
+        self.assertEqual(set(index.listings), {"abc123"})
+
+    def test_repeated_verification_is_stable(self):
+        index = BoardIndex("greenhouse", "acme", True, {"5": Listing("5", "https://boards.greenhouse.io/acme/jobs/5")})
+        job = _job("5")
+        self.assertEqual(decide_job(job, index, 0)["result"], decide_job(job, index, 0)["result"])
+
+    def test_temporary_provider_failure_leaves_rows_unchecked(self):
+        calls = {"n": 0}
+
+        def fetch(_url):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                return 503, "", False
+            return 200, json.dumps({"jobs": [{"id": 9, "absolute_url": "https://boards.greenhouse.io/acme/jobs/9"}]}), False
+
+        status, _body, truncated = fetch_with_retry(fetch, "https://boards-api.greenhouse.io/v1/boards/acme/jobs", sleep=lambda _delay: None)
+        self.assertEqual(status, 200)
+        self.assertFalse(truncated)
+        self.assertGreaterEqual(calls["n"], 3)
+        failed = BoardIndex("greenhouse", "acme", False, {}, "http_503")
+        self.assertIsNone(decide_job(_job("9"), failed, 0))
+
+    def test_missing_external_id_is_not_closed(self):
+        decision = decide_job({"id": "x", "external_id": "", "apply_url": "https://example.com/jobs/1"}, None, 0)
+        self.assertEqual(decision["result"]["failure"], "missing_external_id")
+        self.assertEqual(decision["result"]["availability"], "requires_manual")
+        self.assertFalse(decision["result"]["hideFromActiveFeed"])
+
+    def test_absent_id_on_a_complete_board_is_review_not_closed(self):
+        index = BoardIndex("greenhouse", "acme", True, {})
+        decision = decide_job(_job("5"), index, 0)
+        self.assertEqual(decision["result"]["availability"], "requires_manual")
+        self.assertEqual(decision["result"]["failure"], "provider_missing")
+        self.assertFalse(decision["result"]["hideFromActiveFeed"])
+
+    def test_conflicting_url_is_not_open(self):
+        index = BoardIndex("greenhouse", "acme", True, {"5": Listing("5", "https://boards.greenhouse.io/acme/jobs/5")})
+        job = _job("5", "https://example.com/unrelated")
+        decision = decide_job(job, index, 0)
+        self.assertEqual(decision["result"]["failure"], "conflicting_evidence")
+        self.assertNotEqual(decision["result"]["availability"], "open")
+
+    def test_http_200_without_a_listing_is_not_open(self):
+        index = load_greenhouse(lambda _url: (200, "not-json", False), "acme")
+        self.assertFalse(index.complete)
+        self.assertIsNone(decide_job(_job("1"), index, 0))
+        truncated = load_ashby(lambda _url: (200, '{"jobs":[]}', True), "acme")
+        self.assertFalse(truncated.complete)
+        self.assertIsNone(decide_job({"external_id": "ashby:acme:job", "apply_url": "https://jobs.ashbyhq.com/acme/job"}, truncated, 0))
+
+    def test_interrupted_run_recovery(self):
+        rows = [
+            {"id": "a", "health_checked_at": None},
+            {"id": "b", "health_checked_at": None},
+            {"id": "c", "health_checked_at": "2026-01-01T00:00:00Z"},
+        ]
+        self.assertEqual([row["id"] for row in resume_pending(rows, {"a"}, 10)], ["b"])
+        cooling = {"cursor": "a", "deferred": {"greenhouse:acme": "2099-01-01T00:00:00+00:00"}}
+        now = datetime(2026, 12, 22, tzinfo=timezone.utc)
+        self.assertEqual(resume_scan_cursor(cooling, now), "a")
+        ready = {"cursor": "a", "deferred": {"greenhouse:acme": "2020-01-01T00:00:00+00:00"}}
+        self.assertIsNone(resume_scan_cursor(ready, now))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "checkpoint.json"
+            save_checkpoint(path, {"cursor": "b", "deferred": {}})
+            self.assertEqual(load_checkpoint(path)["cursor"], "b")
+
+    def test_cursor_pages_do_not_overlap(self):
+        rows = [{"id": str(item), "health_checked_at": None} for item in range(5)]
+        first = page_after(rows, None, 2)
+        second = page_after(rows, first[-1]["id"], 2)
+        self.assertEqual([row["id"] for row in first], ["0", "1"])
+        self.assertEqual([row["id"] for row in second], ["2", "3"])
+
+    def test_duplicates_do_not_change_application_status(self):
+        rows = [
+            {**_job("5"), "id": "1", "application_status": "saved"},
+            {**_job("5"), "id": "2", "application_status": "applied"},
+        ]
+        self.assertEqual(duplicate_external_ids(rows), {"greenhouse:acme:5"})
+        index = BoardIndex("greenhouse", "acme", True, {"5": Listing("5", "https://boards.greenhouse.io/acme/jobs/5")})
+        checked = decide_job(rows[0], index, 0)
+        _result, patch = health_patch(rows[0], checked, "2026-12-22T00:00:00+00:00")
+        self.assertTrue(set(patch).issubset(HEALTH_PATCH_KEYS))
+        self.assertNotIn("status", patch)
+        self.assertNotIn("application_status", patch)
+        self.assertEqual(rows[0]["application_status"], "saved")
+        self.assertEqual(rows[1]["application_status"], "applied")
+        self.assertEqual(patch["availability_state"], "open")
+
+
+if __name__ == "__main__":
+    unittest.main()

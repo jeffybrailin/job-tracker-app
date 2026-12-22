@@ -14,13 +14,26 @@ import json
 import os
 import socket
 import ssl
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from ingest.batch_verify import (
+    decide_job,
+    duplicate_external_ids,
+    health_patch,
+    load_board,
+    load_checkpoint,
+    parse_external_id,
+    provider_fetch,
+    resume_scan_cursor,
+    save_checkpoint,
+)
 from ingest.health import classify_health, page_asks_for_captcha, provider_target, unchanged_health
 from ingest.registry import rest_json
 
@@ -364,42 +377,9 @@ def check_job(job: dict, now_ms: int) -> dict:
 
 
 def store_job(url: str, key: str, job: dict, checked: dict, now_iso: str) -> None:
-    result = checked["result"]
-    provenance = job.get("field_provenance")
-    deadline_conflict = provenance.get("deadline_conflict") if isinstance(provenance, dict) else None
-    if deadline_conflict and result["availability"] == "expired":
-        result = {
-            **result,
-            "availability": "requires_manual",
-            "hideFromActiveFeed": False,
-            "confidence": "low",
-            "evidence": "The stored record already notes a conflict between an open-application sentence and a past deadline. This check does not resolve it.",
-        }
-        checked = {**checked, "result": result}
+    result, patch = health_patch(job, checked, now_iso)
+    checked = {**checked, "result": result}
     fetched = checked["fetched"]
-    patch = {
-        "availability_state": result["availability"],
-        "link_health": result["linkHealth"],
-        "health_checked_at": now_iso,
-        "health_method": checked["method"],
-        "health_confidence": result["confidence"],
-        "health_evidence": result["evidence"],
-        "health_failure": result["failure"],
-        "health_http_status": fetched.get("httpStatus"),
-        "health_final_url": fetched.get("finalUrl"),
-    }
-    if fetched.get("etag"):
-        patch["health_etag"] = fetched["etag"]
-    if result["availability"] in {"open", "closing_soon"} and result["confidence"] != "low":
-        patch["last_verified_at"] = now_iso
-    if result["hideFromActiveFeed"] and result["availability"] == "closed":
-        patch["listing_status"] = "closed"
-        patch["is_stale"] = True
-    elif result["hideFromActiveFeed"] and result["availability"] == "expired":
-        patch["listing_status"] = "expired"
-        patch["is_stale"] = True
-    elif result["hideFromActiveFeed"] and result["availability"] == "paused":
-        patch["is_stale"] = True
     rest_json(url, key, "PATCH", f"/rest/v1/jobs?id=eq.{job['id']}", patch, prefer="return=minimal")
     rest_json(url, key, "POST", "/rest/v1/opportunity_health_checks", {
         "job_id": job["id"],
@@ -446,57 +426,250 @@ def discovered_recently(value: str | None) -> bool:
     return datetime.now(timezone.utc) - stamp <= timedelta(days=7)
 
 
+JOB_COLUMNS = "id,title,company,apply_url,official_source_url,external_id,organization_id,availability_state,link_health,application_deadline,field_provenance,health_etag,discovered_at,verification_status,source_ats"
+BOARD_FILTER = "source_ats=in.(greenhouse,lever,ashby,smartrecruiters)"
+DEFER_MINUTES = 20
+
+
+def notice_maps(url: str, key: str) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """One read of saved applications and follows. Job patches never include application status."""
+    saved: dict[str, list[str]] = {}
+    follows: dict[str, list[str]] = {}
+    _status, applications = rest_json(
+        url,
+        key,
+        "GET",
+        "/rest/v1/applications?select=job_id,user_id&removed_at=is.null&job_id=not.is.null&limit=500",
+    )
+    if isinstance(applications, list):
+        for row in applications:
+            job_id = row.get("job_id")
+            user_id = row.get("user_id")
+            if job_id and user_id:
+                saved.setdefault(job_id, []).append(user_id)
+    _status, rows = rest_json(url, key, "GET", "/rest/v1/organization_follows?select=organization_id,user_id&limit=500")
+    if isinstance(rows, list):
+        for row in rows:
+            organization_id = row.get("organization_id")
+            user_id = row.get("user_id")
+            if organization_id and user_id:
+                follows.setdefault(organization_id, []).append(user_id)
+    return saved, follows
+
+
+def record_job(url: str, key: str, job: dict, checked: dict, now_iso: str, saved: dict[str, list[str]], follows: dict[str, list[str]], dry_run: bool) -> None:
+    if not dry_run:
+        store_job(url, key, job, checked, now_iso)
+    notice_rows = []
+    for user_id in saved.get(job["id"], []):
+        for kind, dedupe, summary in notices_for(job, checked):
+            notice_rows.append({"user_id": user_id, "job_id": job["id"], "kind": kind, "dedupe_key": dedupe, "summary": summary})
+    if (
+        checked["result"]["availability"] == "open"
+        and checked["result"]["confidence"] == "high"
+        and job.get("verification_status") == "verified_source"
+        and discovered_recently(job.get("discovered_at"))
+    ):
+        for user_id in follows.get(job.get("organization_id"), []):
+            notice_rows.append({
+                "user_id": user_id,
+                "job_id": job["id"],
+                "kind": "followed_company_hiring",
+                "dedupe_key": f"{job['id']}:followed_company_hiring",
+                "summary": f"{job.get('company') or 'A followed organization'} has a newly stored opening: {job.get('title') or 'role'}.",
+            })
+    if notice_rows and not dry_run:
+        insert_notices(url, key, notice_rows)
+
+
+def unchecked_page(url: str, key: str, cursor: str | None, page_size: int) -> list[dict]:
+    path = f"/rest/v1/jobs?select={JOB_COLUMNS}&health_checked_at=is.null&{BOARD_FILTER}&order=id.asc&limit={page_size}"
+    if cursor:
+        path += f"&id=gt.{urllib.parse.quote(cursor, safe='')}"
+    _status, payload = rest_json(url, key, "GET", path)
+    return payload if isinstance(payload, list) else []
+
+
+def board_jobs(url: str, key: str, provider: str, token: str, limit: int) -> list[dict]:
+    rows: list[dict] = []
+    cursor = None
+    pattern = urllib.parse.quote(f"{provider}:{token}:*", safe="*")
+    while len(rows) < limit:
+        size = min(1000, limit - len(rows))
+        path = f"/rest/v1/jobs?select={JOB_COLUMNS}&health_checked_at=is.null&external_id=like.{pattern}&order=id.asc&limit={size}"
+        if cursor:
+            path += f"&id=gt.{urllib.parse.quote(cursor, safe='')}"
+        _status, payload = rest_json(url, key, "GET", path)
+        if not isinstance(payload, list) or not payload:
+            break
+        rows.extend(payload)
+        cursor = str(payload[-1]["id"])
+        if len(payload) < size:
+            break
+    return rows[:limit]
+
+
+def run_per_job(url: str, key: str, limit: int, spread: bool) -> dict:
+    counts = {"checked": 0}
+    jobs = select_jobs(url, key, limit, spread=spread)
+    now = datetime.now(timezone.utc)
+    now_ms = int(now.timestamp() * 1000)
+    now_iso = now.isoformat()
+    saved, follows = notice_maps(url, key)
+    for index, job in enumerate(jobs):
+        if index:
+            time.sleep(0.4)
+        checked = check_job(job, now_ms)
+        record_job(url, key, job, checked, now_iso, saved, follows, dry_run=False)
+        counts["checked"] += 1
+        availability = checked["result"]["availability"]
+        counts[availability] = counts.get(availability, 0) + 1
+        counts[checked["result"]["linkHealth"]] = counts.get(checked["result"]["linkHealth"], 0) + 1
+        print(f"checked {job.get('source_ats') or ''} | {job.get('company') or ''} | {availability} | {checked['result']['linkHealth']} | {checked['result']['confidence']}")
+    return counts
+
+
+def run_batch(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Path, workers: int) -> dict:
+    checkpoint = load_checkpoint(checkpoint_path)
+    now = datetime.now(timezone.utc)
+    cursor = resume_scan_cursor(checkpoint, now)
+    deferred = dict(checkpoint.get("deferred") or {})
+    counts = {"checked": 0, "skipped": 0, "boards": 0, "open": 0, "requires_manual": 0}
+    saved, follows = ({}, {}) if dry_run else notice_maps(url, key)
+    seen_boards: set[tuple[str, str]] = set()
+    wraps = 0
+    while counts["checked"] < limit and wraps < 2:
+        probe = unchecked_page(url, key, cursor, 400)
+        if not probe:
+            cursor = None
+            wraps += 1
+            checkpoint = {"cursor": None, "deferred": deferred}
+            save_checkpoint(checkpoint_path, checkpoint)
+            continue
+        pending: list[tuple[str, str]] = []
+        queued: set[tuple[str, str]] = set()
+        for job in probe:
+            if counts["checked"] >= limit:
+                break
+            parsed = parse_external_id(job.get("external_id") or "")
+            if not parsed:
+                checked = decide_job(job, None, int(now.timestamp() * 1000))
+                if checked:
+                    record_job(url, key, job, checked, now.isoformat(), saved, follows, dry_run)
+                    counts["checked"] += 1
+                    counts["requires_manual"] += 1
+                continue
+            board = (parsed[0], parsed[1])
+            if board in seen_boards or board in queued:
+                continue
+            retry_at = deferred.get(f"{board[0]}:{board[1]}")
+            if isinstance(retry_at, str):
+                try:
+                    if datetime.fromisoformat(retry_at.replace("Z", "+00:00")) > datetime.now(timezone.utc):
+                        continue
+                except ValueError:
+                    pass
+            pending.append(board)
+            queued.add(board)
+        if pending:
+            step = max(1, workers)
+            for offset in range(0, len(pending), step):
+                if counts["checked"] >= limit:
+                    break
+                chunk = pending[offset : offset + step]
+                with ThreadPoolExecutor(max_workers=step) as pool:
+                    loaded = list(pool.map(lambda item: (item, load_board(item[0], item[1], provider_fetch)), chunk))
+                for (provider, token), index in loaded:
+                    if counts["checked"] >= limit:
+                        break
+                    seen_boards.add((provider, token))
+                    counts["boards"] += 1
+                    board_key = f"{provider}:{token}"
+                    if not index.complete and not index.listings:
+                        deferred[board_key] = (datetime.now(timezone.utc) + timedelta(minutes=DEFER_MINUTES)).isoformat()
+                        print(f"board {provider} {token} | incomplete | deferred")
+                        continue
+                    deferred.pop(board_key, None)
+                    remaining = limit - counts["checked"]
+                    targets = board_jobs(url, key, provider, token, remaining)
+                    duplicates = duplicate_external_ids(targets)
+                    opened = 0
+                    review = 0
+                    skipped = 0
+                    now = datetime.now(timezone.utc)
+                    now_ms = int(now.timestamp() * 1000)
+                    now_iso = now.isoformat()
+                    for job in targets:
+                        if counts["checked"] >= limit:
+                            break
+                        checked = decide_job(job, index, now_ms)
+                        if checked is None:
+                            skipped += 1
+                            counts["skipped"] += 1
+                            continue
+                        if job.get("external_id") in duplicates:
+                            checked = {
+                                **checked,
+                                "result": {
+                                    **checked["result"],
+                                    "evidence": checked["result"]["evidence"] + " Duplicate stored requisition id; application rows were not changed.",
+                                },
+                            }
+                        record_job(url, key, job, checked, now_iso, saved, follows, dry_run)
+                        counts["checked"] += 1
+                        availability = checked["result"]["availability"]
+                        counts[availability] = counts.get(availability, 0) + 1
+                        if availability == "open":
+                            opened += 1
+                        elif availability == "requires_manual":
+                            review += 1
+                    print(
+                        f"board {provider} {token} | listed={len(index.listings)} | complete={str(index.complete).lower()} | "
+                        f"open={opened} | review={review} | skipped={skipped}"
+                    )
+        cursor = str(probe[-1]["id"])
+        checkpoint = {"cursor": cursor, "deferred": deferred}
+        save_checkpoint(checkpoint_path, checkpoint)
+        if not pending and len(probe) < 400:
+            cursor = None
+            wraps += 1
+    return counts
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Check stored opportunity links.")
-    parser.add_argument("--limit", type=int, default=20)
-    parser.add_argument("--spread", action="store_true")
+    parser = argparse.ArgumentParser(description="Check stored opportunities against official provider listings.")
+    parser.add_argument("--limit", type=int, default=100, help="Maximum opportunities to persist this run (1-5000).")
+    parser.add_argument("--spread", action="store_true", help="Legacy per-job sample across providers.")
+    parser.add_argument("--per-job", action="store_true", help="Fetch each opportunity separately instead of one board listing.")
+    parser.add_argument("--dry-run", action="store_true", help="Read provider listings and print decisions without writing.")
+    parser.add_argument("--workers", type=int, default=3, help="Concurrent board fetches.")
     args = parser.parse_args()
-    limit = max(1, min(args.limit, 100))
+    limit = max(1, min(args.limit, 5000))
     root = Path(__file__).resolve().parents[1]
     load_dotenv(root / ".env.local")
     url, key = credentials()
+    checkpoint_path = Path(__file__).resolve().parent / ".verify-checkpoint.json"
+    if args.dry_run:
+        checkpoint_path = Path(tempfile.gettempdir()) / "grow-verify-dry-run.json"
+        counts = run_batch(url, key, limit, True, checkpoint_path, max(1, min(args.workers, 4)))
+        print("summary " + json.dumps(counts, sort_keys=True))
+        return 0
     run_id = claim_run(url, key)
     if not run_id:
         return 0
     counts = {"checked": 0}
     try:
-        jobs = select_jobs(url, key, limit, spread=args.spread)
-        now = datetime.now(timezone.utc)
-        now_ms = int(now.timestamp() * 1000)
-        now_iso = now.isoformat()
-        for index, job in enumerate(jobs):
-            if index:
-                time.sleep(0.4)
-            checked = check_job(job, now_ms)
-            store_job(url, key, job, checked, now_iso)
-            counts["checked"] += 1
-            availability = checked["result"]["availability"]
-            link = checked["result"]["linkHealth"]
-            counts[availability] = counts.get(availability, 0) + 1
-            counts[link] = counts.get(link, 0) + 1
-            notice_rows = []
-            for user_id in tracked_users(url, key, job["id"]):
-                for kind, dedupe, summary in notices_for(job, checked):
-                    notice_rows.append({"user_id": user_id, "job_id": job["id"], "kind": kind, "dedupe_key": dedupe, "summary": summary})
-            if (
-                checked["result"]["availability"] == "open"
-                and checked["result"]["confidence"] == "high"
-                and job.get("verification_status") == "verified_source"
-                and discovered_recently(job.get("discovered_at"))
-            ):
-                for user_id in followers(url, key, job.get("organization_id")):
-                    notice_rows.append({
-                        "user_id": user_id,
-                        "job_id": job["id"],
-                        "kind": "followed_company_hiring",
-                        "dedupe_key": f"{job['id']}:followed_company_hiring",
-                        "summary": f"{job.get('company') or 'A followed organization'} has a newly stored opening: {job.get('title') or 'role'}.",
-                    })
-            insert_notices(url, key, notice_rows)
-            print(f"checked {job.get('source_ats') or ''} | {job.get('company') or ''} | {availability} | {link} | {checked['result']['confidence']}")
+        if args.per_job or args.spread:
+            counts = run_per_job(url, key, limit, spread=args.spread or True)
+        else:
+            counts = run_batch(url, key, limit, False, checkpoint_path, max(1, min(args.workers, 4)))
         finish_run(url, key, run_id, counts["checked"], "finished")
+    except KeyboardInterrupt:
+        finish_run(url, key, run_id, counts.get("checked", 0), "failed")
+        print("interrupted; checkpoint saved")
+        return 1
     except Exception:
-        finish_run(url, key, run_id, counts["checked"], "failed")
+        finish_run(url, key, run_id, counts.get("checked", 0), "failed")
         raise
     print("summary " + json.dumps(counts, sort_keys=True))
     return 0

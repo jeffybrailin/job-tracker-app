@@ -19,7 +19,7 @@ Research and board syncs do not use Docker:
 python scripts/discover_organizations.py --research-only
 python scripts/fetch_jobs.py --kind research
 python scripts/fetch_jobs.py --kind boards
-python scripts/verify_opportunities.py --limit 100 --spread
+python scripts/verify_opportunities.py --limit 500
 ```
 
 `--research-only` registers a source only after the official page or public board responds and the expected program text is present. `--kind research` updates those sources. `--kind boards` updates permitted employer boards and does not refetch research pages.

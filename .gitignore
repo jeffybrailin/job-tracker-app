@@ -38,6 +38,9 @@ yarn-error.log*
 
 # typescript
 *.tsbuildinfo
+
+# verifier resume file
+scripts/.verify-checkpoint.json
 next-env.d.ts
 
 .vercel

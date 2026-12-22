@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check a bounded set of opportunity links
-        run: python scripts/verify_opportunities.py --limit 100 --spread
+        run: python scripts/verify_opportunities.py --limit 2000
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
