@@ -40,6 +40,12 @@ npm run dev -- -p 3000
 
 Open Settings. The connected-accounts section must say Gmail is not connected.
 
+## Optional Apps Script mail sync
+
+This path does not use Google Cloud OAuth. A signed-in user can generate a revocable credential in Settings and install `integrations/google-apps-script`. The script stores that credential in Apps Script user properties and posts a subject, sender, and short snippet to `/api/agents/mail-ingest`. The Supabase service role is not in the script.
+
+Gmail is not connected until `syncRecruitingMail` runs with the user's authorization and Grow Track accepts it. The setup steps are in `docs/APPS_SCRIPT_SETUP.md`.
+
 ## Optional model keys
 
 `GEMINI_API_KEY` and `GROQ_API_KEY` are optional. PDF extraction and ATS matching run without them. `GITHUB_TOKEN` is optional for the GitHub connector.

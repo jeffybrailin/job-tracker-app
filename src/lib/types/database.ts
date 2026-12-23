@@ -225,6 +225,7 @@ export interface EmailEvent {
   deadline_at: string | null;
   confidence_score: number;
   agent_trace_json: Record<string, unknown>;
+  external_message_id?: string | null;
   created_at: string;
 }
 

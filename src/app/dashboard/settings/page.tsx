@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { Suspense } from "react";
 import { createReminder, signOut, updateReminder } from "@/app/dashboard/actions";
+import { AppsScriptSettings } from "@/components/apps-script-settings";
 import { ThemeChoiceControl } from "@/components/theme-choice";
 import { loadProfile, requireUser } from "@/lib/dashboard-data";
 
@@ -23,8 +25,12 @@ async function Settings({
 }) {
   const params = await searchParams;
   const notice = Array.isArray(params.notice) ? params.notice[0] : params.notice;
-  const { user } = await requireUser();
+  const { supabase, user } = await requireUser();
   const profile = await loadProfile(user.id);
+  const mailSetup = await loadMailSetup(supabase, user.id);
+  const headerStore = await headers();
+  const host = headerStore.get("x-forwarded-host") ?? headerStore.get("host") ?? "localhost:3000";
+  const proto = headerStore.get("x-forwarded-proto") ?? "http";
   const student = profile?.student_profile_json;
   const reminders = student?.reminders ?? [];
   return (
@@ -67,6 +73,14 @@ async function Settings({
         <h2 className="text-lg font-semibold">Connected accounts</h2>
         <p className="mt-2 text-sm text-muted">Gmail is not connected. Disconnect is unavailable until a provider is configured.</p>
       </section>
+      <AppsScriptSettings
+        origin={`${proto}://${host}`}
+        credentialActive={mailSetup.credentialActive}
+        lastSuccess={mailSetup.lastSuccess}
+        lastTest={mailSetup.lastTest}
+        pending={mailSetup.pending}
+        storageReady={mailSetup.storageReady}
+      />
       <section>
         <h2 className="text-lg font-semibold">Privacy</h2>
         <p className="mt-2 text-sm text-muted">Applications, notes, and reminders are stored on your account. Other users cannot read them.</p>
@@ -158,4 +172,55 @@ async function Settings({
       </section>
     </div>
   );
+}
+
+async function loadMailSetup(
+  supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
+  userId: string,
+) {
+  const { data: integration, error: integrationError } = await supabase
+    .from("mail_integrations")
+    .select("id, status, last_success_at, last_test_at")
+    .eq("user_id", userId)
+    .in("status", ["active", "paused"])
+    .maybeSingle();
+  const { data: rows, error: pendingError } = await supabase
+    .from("email_events")
+    .select("id, subject, detected_company, agent_trace_json, created_at")
+    .eq("user_id", userId)
+    .is("application_id", null)
+    .not("external_message_id", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(20);
+  const pending = (rows ?? []).flatMap((row) => {
+    const trace = row.agent_trace_json;
+    const category = trace && typeof trace === "object" && "category" in trace ? String(trace.category ?? "review") : "review";
+    const source = trace && typeof trace === "object" && "source" in trace ? trace.source : null;
+    if (source !== "apps_script") return [];
+    return [{
+      id: String(row.id),
+      subject: String(row.subject || "Recruitment email"),
+      company: String(row.detected_company || "Unknown company"),
+      category,
+      createdAt: formatStamp(row.created_at) ?? "",
+    }];
+  });
+  return {
+    storageReady: !integrationError && !pendingError,
+    credentialActive: Boolean(integration && integration.status !== "revoked"),
+    lastSuccess: formatStamp(integration?.last_success_at ?? null),
+    lastTest: formatStamp(integration?.last_test_at ?? null),
+    pending,
+  };
+}
+
+function formatStamp(value: string | null) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
 }

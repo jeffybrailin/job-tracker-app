@@ -1,5 +1,9 @@
 # Grow Track development progress
 
+## Apps Script mail — 2026-12-22
+
+Optional recruitment mail sync is on `feat/grow-track-ux-foundation-20261214`. It uses a user-installed Apps Script with Gmail read-only scope and a revocable credential stored in Apps Script user properties. The service role is not in the script. Signed requests go to `/api/agents/mail-ingest`. Ambiguous messages stay in the Settings review list and do not change application status. Gmail OAuth is still not connected. No authorized mailbox sync has succeeded. Setup is in `docs/APPS_SCRIPT_SETUP.md`.
+
 ## Milestone F — in progress, 2026-12-21
 
 Branch `feat/grow-track-ux-foundation-20261214`. Remote commit `555c24c` already added the fixture Playwright suite, local PDF extraction, reminder timezone handling, and `.github/workflows/grow-track-checks.yml`. That checks workflow succeeded: https://github.com/jeffybrailin/job-tracker-app/actions/runs/50853241057. It does not ingest jobs.

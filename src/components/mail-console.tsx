@@ -68,7 +68,7 @@ export function MailConsole({
         <p className="mt-2 text-sm leading-6 text-muted">
           {gmailConfigured
             ? "Gmail account linking is not available in this build. No inbox is being read."
-            : "No inbox is connected. You can still import a recruitment email below."}
+            : "No inbox is connected. You can still import a recruitment email below. Optional Apps Script setup is in Settings and does not connect Gmail by itself."}
         </p>
       </section>
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
