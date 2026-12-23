@@ -1,6 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { ResumeUpload } from "@/components/resume-upload";
+import { Button } from "@/components/ui/button";
 import type { GitHubData, ParsedResume, TailoredBullet } from "@/lib/types/database";
 
 type ScoreResponse = {
@@ -14,6 +17,16 @@ type ScoreResponse = {
   error?: string;
 };
 
+export type StudioJob = {
+  id: string;
+  title: string;
+  company: string;
+  city: string;
+  experience_band: string;
+  role_category: string;
+  description_snippet: string | null;
+};
+
 export function AtsStudio({
   jobId,
   company,
@@ -21,6 +34,7 @@ export function AtsStudio({
   initialJd,
   resume,
   github,
+  jobs,
 }: {
   jobId: string | null;
   company: string;
@@ -28,30 +42,61 @@ export function AtsStudio({
   initialJd: string;
   resume: ParsedResume;
   github: GitHubData;
+  jobs: StudioJob[];
 }) {
+  const router = useRouter();
+  const [currentResume, setCurrentResume] = useState(resume);
+  const [selectedJob, setSelectedJob] = useState(jobId ?? "");
   const [jd, setJd] = useState(initialJd);
   const [targetCompany, setTargetCompany] = useState(company);
   const [targetRole, setTargetRole] = useState(role);
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<ScoreResponse | null>(null);
   const [copied, setCopied] = useState("");
+  const [assist, setAssist] = useState(false);
+
+  function chooseJob(id: string) {
+    setSelectedJob(id);
+    const job = jobs.find((item) => item.id === id);
+    if (!job) return;
+    setTargetCompany(job.company);
+    setTargetRole(job.title);
+    setJd(
+      `${job.title} at ${job.company}\n${job.city} · ${job.experience_band} · ${job.role_category}\n\n${job.description_snippet ?? ""}`,
+    );
+  }
 
   async function score() {
+    if (pending) return;
     setPending(true);
     setCopied("");
-    const response = await fetch("/api/agents/ats-tailor", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jd_text: jd,
-        job_id: jobId,
-        company: targetCompany,
-        role: targetRole,
-      }),
-    });
-    const body = (await response.json()) as ScoreResponse;
-    setPending(false);
-    setResult(body);
+    try {
+      const response = await fetch("/api/agents/ats-tailor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jd_text: jd,
+          job_id: selectedJob || null,
+          company: targetCompany,
+          role: targetRole,
+          ai_consent: assist,
+        }),
+      });
+      const body = (await response.json()) as ScoreResponse;
+      setResult(body);
+    } catch {
+      setResult({
+        ats_score: 0,
+        breakdown: { keyword: 0, experience: 0, proof: 0 },
+        matched_keywords: [],
+        missing_keywords: [],
+        tailored_summary: "",
+        bullets: [],
+        error: "The comparison did not finish. Try again.",
+      });
+    } finally {
+      setPending(false);
+    }
   }
 
   async function copy(label: string, value: string) {
@@ -67,126 +112,108 @@ export function AtsStudio({
     : "";
 
   return (
-    <div className="grid gap-6 xl:grid-cols-2">
-      <section className="border border-rule bg-card p-5">
-        <h2 className="font-display text-3xl tracking-tight">Profile on file</h2>
-        <p className="mt-3 text-sm leading-6 text-muted">{resume.summary || "No summary parsed yet."}</p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {resume.skills.slice(0, 12).map((skill) => (
-            <span key={skill} className="border border-rule px-2 py-0.5 font-mono text-[0.68rem]">
-              {skill}
-            </span>
-          ))}
-        </div>
-        <ul className="mt-4 space-y-2 text-sm">
-          {resume.experience.slice(0, 3).map((item) => (
-            <li key={`${item.company}-${item.role}`}>
-              {item.role} · {item.company}
-            </li>
-          ))}
-          {github.repos.slice(0, 3).map((repo) => (
-            <li key={repo.name} className="text-muted">
-              {repo.name}
-              {repo.language ? ` · ${repo.language}` : ""} · {repo.stars} stars
-            </li>
-          ))}
-        </ul>
-        <label className="mt-6 block text-sm">
-          Company
-          <input
-            value={targetCompany}
-            onChange={(event) => setTargetCompany(event.target.value)}
-            className="mt-1 w-full border border-rule px-2 py-2"
-          />
-        </label>
-        <label className="mt-3 block text-sm">
-          Role
-          <input
-            value={targetRole}
-            onChange={(event) => setTargetRole(event.target.value)}
-            className="mt-1 w-full border border-rule px-2 py-2"
-          />
-        </label>
-        <label className="mt-3 block text-sm">
-          Job description
-          <textarea
-            value={jd}
-            onChange={(event) => setJd(event.target.value)}
-            rows={12}
-            className="mt-1 w-full border border-rule px-2 py-2 leading-6"
-          />
-        </label>
-        <button
-          type="button"
-          disabled={pending || jd.trim().length < 40}
-          onClick={score}
-          className="mt-4 bg-ink px-4 py-2 text-sm text-paper disabled:opacity-50"
-        >
-          {pending ? "Scoring…" : "Score and tailor"}
-        </button>
-        {result?.error ? <p className="mt-3 text-sm text-stale">{result.error}</p> : null}
-      </section>
-      <section className="border border-rule bg-card p-5">
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">ATS score</p>
-            <p className="mt-2 font-display text-6xl tracking-tight text-ink">
-              {result && !result.error ? result.ats_score : "—"}
-            </p>
-          </div>
-          {result && !result.error ? (
-            <p className="text-right font-mono text-[0.68rem] leading-5 text-muted">
-              Keyword {result.breakdown.keyword}
-              <br />
-              Experience {result.breakdown.experience}
-              <br />
-              Proof {result.breakdown.proof}
-              <br />
-              {result.model}
-            </p>
-          ) : (
-            <p className="max-w-48 text-right text-xs leading-5 text-muted">
-              The score appears after you run the studio against this description.
-            </p>
-          )}
-        </div>
-        {result && !result.error ? (
-          <>
-            <div className="mt-5 flex flex-wrap gap-2">
-              {result.matched_keywords.map((word) => (
-                <span key={word} className="border border-fresh px-2 py-0.5 font-mono text-[0.68rem] text-fresh">
-                  {word}
-                </span>
-              ))}
-              {result.missing_keywords.map((word) => (
-                <span key={word} className="border border-stale px-2 py-0.5 font-mono text-[0.68rem] text-stale">
-                  {word}
-                </span>
-              ))}
-            </div>
-            <h3 className="mt-6 font-display text-2xl tracking-tight">Tailored summary</h3>
-            <p className="mt-2 text-sm leading-6">{result.tailored_summary}</p>
-            <h3 className="mt-6 font-display text-2xl tracking-tight">Bullets</h3>
-            <ul className="mt-3 divide-y divide-rule border border-rule">
-              {result.bullets.map((bullet) => (
-                <li key={bullet.before} className="grid gap-2 px-3 py-3 sm:grid-cols-2">
-                  <p className="text-xs leading-5 text-muted">{bullet.before}</p>
-                  <p className="text-xs leading-5 text-ink">{bullet.after}</p>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" onClick={() => copy("markdown", markdown)} className="border border-rule px-3 py-1.5 text-sm">
-                Copy Markdown
-              </button>
-              <button type="button" onClick={() => copy("plain", plain)} className="border border-rule px-3 py-1.5 text-sm">
-                Copy plain text
-              </button>
-              {copied ? <span className="font-mono text-xs text-fresh">Copied {copied}</span> : null}
-            </div>
-          </>
+    <div className="space-y-5">
+      <ol className="grid gap-2 text-[13px] text-muted sm:grid-cols-3">
+        <li>1. Upload the PDF you want compared.</li>
+        <li>2. Choose a saved role or paste a description.</li>
+        <li>3. Read the estimate. It is not an employer score.</li>
+      </ol>
+      <section className="rounded-[10px] border border-rule bg-card p-5">
+        <h2 className="text-lg font-semibold text-ink">Current resume</h2>
+        <p className="mt-1 text-sm text-muted">
+          {currentResume.summary
+            ? currentResume.summary
+            : "No resume is stored yet. Upload a PDF to fill this in."}
+        </p>
+        {currentResume.skills.length > 0 ? (
+          <p className="mt-3 text-[13px] text-muted">{currentResume.skills.slice(0, 12).join(" · ")}</p>
         ) : null}
+        <div className="mt-4">
+          <ResumeUpload allowAi onImported={(next) => { setCurrentResume(next); setResult(null); router.refresh(); }} />
+        </div>
       </section>
+      <div className="grid gap-5 xl:grid-cols-2">
+        <section className="rounded-[10px] border border-rule bg-card p-5">
+          <h2 className="text-lg font-semibold text-ink">Role to compare</h2>
+          <label className="mt-4 block text-sm text-ink">
+            Job from Explore
+            <select
+              value={selectedJob}
+              onChange={(event) => chooseJob(event.target.value)}
+              className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm"
+            >
+              <option value="">Paste a description instead</option>
+              {jobs.map((job) => (
+                <option key={job.id} value={job.id}>{job.title} · {job.company}</option>
+              ))}
+            </select>
+          </label>
+          <label className="mt-3 block text-sm">Company
+            <input value={targetCompany} onChange={(event) => setTargetCompany(event.target.value)} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
+          </label>
+          <label className="mt-3 block text-sm">Role
+            <input value={targetRole} onChange={(event) => setTargetRole(event.target.value)} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
+          </label>
+          <label className="mt-3 block text-sm">Job description
+            <textarea value={jd} onChange={(event) => setJd(event.target.value)} rows={10} className="mt-1 w-full rounded-[9px] border border-rule bg-paper px-3 py-2 text-sm leading-6" />
+          </label>
+          <label className="mt-3 flex items-start gap-2 text-sm text-muted">
+            <input className="mt-1" type="checkbox" checked={assist} onChange={(event) => setAssist(event.target.checked)} />
+            Optional: send relevant resume text and this job description to Gemini for draft wording. The match score is calculated locally either way.
+          </label>
+          <Button type="button" className="mt-4" loading={pending} disabled={jd.trim().length < 40} onClick={score}>
+            Analyze resume
+          </Button>
+          {jd.trim().length < 40 ? <p className="mt-2 text-[13px] text-muted">Add a description of at least a few sentences.</p> : null}
+          {result?.error ? <p className="mt-3 text-sm text-stale" role="alert">{result.error}</p> : null}
+          {github.repos.length > 0 ? (
+            <p className="mt-4 text-[13px] text-muted">
+              Public GitHub used as proof: {github.repos.slice(0, 3).map((repo) => repo.name).join(", ")}.
+            </p>
+          ) : null}
+        </section>
+        <section className="rounded-[10px] border border-rule bg-card p-5">
+          <h2 className="text-lg font-semibold text-ink">Estimated match</h2>
+          <p className="mt-2 text-2xl font-semibold text-ink">{result && !result.error ? result.ats_score : "—"}</p>
+          <p className="mt-2 max-w-md text-[13px] leading-5 text-muted">
+            This number is an estimate from the resume text stored here. It is not a score from an employer system, and missing keywords are not instructions to invent experience.
+          </p>
+          {result && !result.error ? (
+            <>
+              <p className="mt-4 text-[13px] text-muted">
+                Keywords {result.breakdown.keyword} · Experience {result.breakdown.experience} · Proof {result.breakdown.proof}
+                {result.model ? ` · ${result.model}` : ""}
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {result.matched_keywords.map((word) => (
+                  <span key={word} className="rounded-md bg-fresh/15 px-2 py-0.5 text-xs text-fresh">{word}</span>
+                ))}
+                {result.missing_keywords.map((word) => (
+                  <span key={word} className="rounded-md bg-stale/15 px-2 py-0.5 text-xs text-stale">{word}</span>
+                ))}
+              </div>
+              <h3 className="mt-6 text-base font-semibold text-ink">Suggested summary</h3>
+              <p className="mt-2 text-sm leading-6">{result.tailored_summary}</p>
+              <h3 className="mt-6 text-base font-semibold text-ink">Suggested bullets</h3>
+              <ul className="mt-3 divide-y divide-rule rounded-[10px] border border-rule">
+                {result.bullets.map((bullet) => (
+                  <li key={bullet.before} className="grid gap-2 px-3 py-3 sm:grid-cols-2">
+                    <p className="text-xs leading-5 text-muted">{bullet.before}</p>
+                    <p className="text-xs leading-5 text-ink">{bullet.after}</p>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => copy("Markdown", markdown)}>Copy Markdown</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => copy("plain text", plain)}>Copy plain text</Button>
+                {copied ? <span className="text-xs text-fresh">Copied {copied}</span> : null}
+              </div>
+            </>
+          ) : (
+            <p className="mt-6 text-sm text-muted">The estimate appears after you compare a description with the stored resume.</p>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

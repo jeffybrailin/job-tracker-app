@@ -1,0 +1,226 @@
+import Link from "next/link";
+import { headers } from "next/headers";
+import { Suspense } from "react";
+import { createReminder, signOut, updateReminder } from "@/app/dashboard/actions";
+import { AppsScriptSettings } from "@/components/apps-script-settings";
+import { ThemeChoiceControl } from "@/components/theme-choice";
+import { loadProfile, requireUser } from "@/lib/dashboard-data";
+
+export default function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  return (
+    <Suspense fallback={<p className="px-6 py-10 text-sm text-muted">Loading settings…</p>}>
+      <Settings searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function Settings({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const notice = Array.isArray(params.notice) ? params.notice[0] : params.notice;
+  const { supabase, user } = await requireUser();
+  const profile = await loadProfile(user.id);
+  const mailSetup = await loadMailSetup(supabase, user.id);
+  const headerStore = await headers();
+  const host = headerStore.get("x-forwarded-host") ?? headerStore.get("host") ?? "localhost:3000";
+  const proto = headerStore.get("x-forwarded-proto") ?? "http";
+  const student = profile?.student_profile_json;
+  const reminders = student?.reminders ?? [];
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 py-6 sm:px-6">
+      <h1 className="text-[1.75rem] font-semibold leading-9 text-ink">Settings</h1>
+      {notice === "duplicate" ? <p className="text-sm text-warn">An open reminder with the same title and time already exists.</p> : null}
+      {notice === "invalid" ? <p role="alert" className="text-sm text-warn">Add a title and a time that exists in the selected timezone.</p> : null}
+      {notice === "limit" ? <p role="alert" className="text-sm text-warn">You have 30 reminders. Delete one to add another.</p> : null}
+      {notice === "save" ? <p className="text-sm text-warn">The reminder could not be saved.</p> : null}
+      <section>
+        <h2 className="text-lg font-semibold">Account</h2>
+        <p className="mt-2 text-sm text-muted">{user.email}</p>
+        <form action={signOut} className="mt-3">
+          <button type="submit" className="h-9 border border-rule px-3 text-sm">Sign out</button>
+        </form>
+      </section>
+      <section>
+        <h2 className="text-lg font-semibold">Career preferences</h2>
+        <p className="mt-2 text-sm text-muted">
+          {student?.onboardingStatus === "completed" ? "Onboarding is saved." : student?.onboardingStatus === "skipped" ? "Onboarding was skipped." : "Onboarding has not been saved."}
+        </p>
+        <p className="mt-2 text-sm">
+          <Link href="/dashboard/onboarding" className="text-primary">Edit onboarding</Link>
+          <span className="text-muted"> · </span>
+          <Link href="/dashboard/profile" className="text-primary">Edit profile</Link>
+        </p>
+      </section>
+      <section>
+        <h2 className="text-lg font-semibold">Appearance</h2>
+        <div className="mt-3">
+          <ThemeChoiceControl />
+        </div>
+      </section>
+      <section>
+        <h2 className="text-lg font-semibold">Notifications</h2>
+        <p className="mt-2 text-sm text-muted">In-app alerts are available. Email delivery is not configured, so these reminders stay in the app.</p>
+        <Link href="/dashboard/alerts" className="mt-2 inline-block text-sm text-primary">Job alerts</Link>
+      </section>
+      <section>
+        <h2 className="text-lg font-semibold">Connected accounts</h2>
+        <p className="mt-2 text-sm text-muted">Gmail is not connected. Disconnect is unavailable until a provider is configured.</p>
+      </section>
+      <AppsScriptSettings
+        origin={`${proto}://${host}`}
+        credentialActive={mailSetup.credentialActive}
+        lastSuccess={mailSetup.lastSuccess}
+        lastTest={mailSetup.lastTest}
+        pending={mailSetup.pending}
+        storageReady={mailSetup.storageReady}
+      />
+      <section>
+        <h2 className="text-lg font-semibold">Privacy</h2>
+        <p className="mt-2 text-sm text-muted">Applications, notes, and reminders are stored on your account. Other users cannot read them.</p>
+      </section>
+      <section>
+        <h2 className="text-lg font-semibold">Data</h2>
+        <p className="mt-2 text-sm text-muted">Career preferences and reminders stay on your profile. Application history stays on your account. In-app account deletion is not available yet.</p>
+      </section>
+      <section>
+        <h2 className="text-lg font-semibold">Resume</h2>
+        <Link href="/dashboard/ats-studio" className="mt-2 inline-block text-sm text-primary">Resume studio</Link>
+      </section>
+      <section>
+        <h2 className="text-lg font-semibold">Reminders</h2>
+        <form action={createReminder} className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="text-sm sm:col-span-2">Title
+            <input name="title" required className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
+          </label>
+          <label className="text-sm">When
+            <input name="due_at" type="datetime-local" required className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
+          </label>
+          <label className="text-sm">Timezone
+            <select name="timezone" defaultValue="Asia/Kolkata" className="mt-1 h-10 w-full border border-rule bg-paper px-2 text-sm">
+              <option value="Asia/Kolkata">Asia/Kolkata</option>
+              <option value="UTC">UTC</option>
+              <option value="Europe/London">Europe/London</option>
+              <option value="America/New_York">America/New_York</option>
+            </select>
+          </label>
+          <label className="text-sm sm:col-span-2">Type
+            <select name="kind" className="mt-1 h-10 w-full border border-rule bg-paper px-2 text-sm">
+              <option value="deadline">Application deadline</option>
+              <option value="interview">Interview</option>
+              <option value="assessment">Assessment</option>
+              <option value="follow_up">Follow-up</option>
+              <option value="document">Document</option>
+              <option value="research">Research deadline</option>
+            </select>
+          </label>
+          <button type="submit" className="h-9 bg-primary px-3 text-sm text-on-primary sm:col-span-2 sm:w-fit">Add reminder</button>
+        </form>
+        <ul className="mt-4 divide-y divide-rule border border-rule">
+          {reminders.length === 0 ? <li className="px-4 py-3 text-sm text-muted">No reminders yet.</li> : null}
+          {reminders.map((reminder) => (
+            <li key={reminder.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <div>
+                <p className="text-sm text-ink">{reminder.title}</p>
+                <p className="text-[13px] text-muted">{reminder.kind} · {reminder.dueAt.replace("T", " ")} · {reminder.timezone} · {reminder.status}</p>
+              </div>
+              <div className="flex flex-wrap items-start gap-2">
+                <details className="text-sm">
+                  <summary className="flex h-9 cursor-pointer items-center border border-rule px-3">Edit</summary>
+                  <form action={updateReminder} className="mt-2 grid w-64 max-w-full gap-2">
+                    <input type="hidden" name="id" value={reminder.id} />
+                    <input type="hidden" name="intent" value="edit" />
+                    <input aria-label="Reminder title" name="title" required defaultValue={reminder.title} className="h-10 border border-rule bg-paper px-3 text-sm" />
+                    <input aria-label="Reminder time" name="due_at" type="datetime-local" required defaultValue={reminder.dueAt.slice(0, 16)} className="h-10 border border-rule bg-paper px-3 text-sm" />
+                    <select aria-label="Reminder timezone" name="timezone" defaultValue={reminder.timezone} className="h-10 border border-rule bg-paper px-2 text-sm">
+                      <option value="Asia/Kolkata">Asia/Kolkata</option>
+                      <option value="UTC">UTC</option>
+                      <option value="Europe/London">Europe/London</option>
+                      <option value="America/New_York">America/New_York</option>
+                    </select>
+                    <select aria-label="Reminder type" name="kind" defaultValue={reminder.kind} className="h-10 border border-rule bg-paper px-2 text-sm">
+                      <option value="deadline">Application deadline</option>
+                      <option value="interview">Interview</option>
+                      <option value="assessment">Assessment</option>
+                      <option value="follow_up">Follow-up</option>
+                      <option value="document">Document</option>
+                      <option value="research">Research deadline</option>
+                    </select>
+                    <button type="submit" className="h-9 bg-primary px-3 text-sm text-on-primary">Save reminder</button>
+                  </form>
+                </details>
+                <form action={updateReminder}>
+                  <input type="hidden" name="id" value={reminder.id} />
+                  <input type="hidden" name="intent" value={reminder.status === "done" ? "open" : "done"} />
+                  <button type="submit" className="h-9 border border-rule px-3 text-sm">{reminder.status === "done" ? "Reopen" : "Complete"}</button>
+                </form>
+                <form action={updateReminder}>
+                  <input type="hidden" name="id" value={reminder.id} />
+                  <input type="hidden" name="intent" value="delete" />
+                  <button type="submit" className="h-9 px-3 text-sm text-stale">Delete</button>
+                </form>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+async function loadMailSetup(
+  supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
+  userId: string,
+) {
+  const { data: integration, error: integrationError } = await supabase
+    .from("mail_integrations")
+    .select("id, status, last_success_at, last_test_at")
+    .eq("user_id", userId)
+    .in("status", ["active", "paused"])
+    .maybeSingle();
+  const { data: rows, error: pendingError } = await supabase
+    .from("email_events")
+    .select("id, subject, detected_company, agent_trace_json, created_at")
+    .eq("user_id", userId)
+    .is("application_id", null)
+    .not("external_message_id", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(20);
+  const pending = (rows ?? []).flatMap((row) => {
+    const trace = row.agent_trace_json;
+    const category = trace && typeof trace === "object" && "category" in trace ? String(trace.category ?? "review") : "review";
+    const source = trace && typeof trace === "object" && "source" in trace ? trace.source : null;
+    if (source !== "apps_script") return [];
+    return [{
+      id: String(row.id),
+      subject: String(row.subject || "Recruitment email"),
+      company: String(row.detected_company || "Unknown company"),
+      category,
+      createdAt: formatStamp(row.created_at) ?? "",
+    }];
+  });
+  return {
+    storageReady: !integrationError && !pendingError,
+    credentialActive: Boolean(integration && integration.status !== "revoked"),
+    lastSuccess: formatStamp(integration?.last_success_at ?? null),
+    lastTest: formatStamp(integration?.last_test_at ?? null),
+    pending,
+  };
+}
+
+function formatStamp(value: string | null) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+}

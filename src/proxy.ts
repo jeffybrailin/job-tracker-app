@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { getSupabaseEnv } from "@/lib/supabase/env";
+import { getSupabaseEnv, supabaseConfigured } from "@/lib/supabase/env";
 
 function redirectWithSession(
   request: NextRequest,
@@ -18,6 +18,15 @@ function redirectWithSession(
 }
 
 export async function proxy(request: NextRequest) {
+  if (!supabaseConfigured()) {
+    if (request.nextUrl.pathname.startsWith("/dashboard")) {
+      const landing = request.nextUrl.clone();
+      landing.pathname = "/";
+      landing.search = "";
+      return NextResponse.redirect(landing);
+    }
+    return NextResponse.next();
+  }
   const { url, key } = getSupabaseEnv();
   let response = NextResponse.next({ request });
 

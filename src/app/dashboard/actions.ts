@@ -1,13 +1,34 @@
 "use server";
 
+import { lookup } from "node:dns/promises";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import {
+  canStartFromListing,
+  confirmRecordedSubmission,
+  confirmSubmitted,
+  historyReviewDecision,
+  portalTransition,
+  revertUnconfirmedApplication,
+  safeApplyUrl,
+  stageChange,
+  type StatusSource,
+} from "@/lib/application-status";
 import { alertReason, jobMatchesPreferences, mapJob } from "@/lib/jobs";
+import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExcerpt, isPrivateAddress, type ProfileReminder } from "@/lib/opportunity";
+import { addReminder, reminderInstant, reminderKey, timezoneOk } from "@/lib/reminders";
 import { isValidProfileUrl, readLink } from "@/lib/profile";
-import { parseResume } from "@/lib/records";
+import {
+  alertPayload,
+  deleteAlertRule,
+  parseAlertPreferences,
+  parseResume,
+  setAlertRulePaused,
+  upsertAlertRule,
+} from "@/lib/records";
+import { ownsRecord } from "@/lib/ui-state";
+import { createClient } from "@/lib/supabase/server";
 import type {
-  AlertPreferences,
   ApplicationStatus,
   ParsedResume,
   ProfileLinks,
@@ -17,6 +38,7 @@ export type ProfileActionState = {
   error?: string;
   saved?: boolean;
   message?: string;
+  prompt?: boolean;
 };
 
 const LIMITS = {
@@ -31,6 +53,14 @@ const LINK_LABELS: Record<keyof ProfileLinks, string> = {
   leetcode: "LeetCode",
   portfolio: "Portfolio",
 };
+
+function commaList(value: FormDataEntryValue | null) {
+  return String(value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 12);
+}
 
 function bounded(value: string, limit: number, label: string) {
   if (value.length > limit) {
@@ -81,12 +111,37 @@ export async function saveProfile(
     }
   }
 
+  const { data: currentProfile } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  const existingStudent = parseStudentProfile(currentProfile?.student_profile_json);
+  const student = parseStudentProfile({
+    college: String(formData.get("college") ?? ""),
+    country: String(formData.get("country") ?? ""),
+    nationality: String(formData.get("nationality") ?? ""),
+    degree: String(formData.get("degree") ?? ""),
+    department: String(formData.get("department") ?? ""),
+    academicYear: String(formData.get("academic_year") ?? ""),
+    graduationYear: String(formData.get("graduation_year") ?? ""),
+    researchInterests: commaList(formData.get("research_interests")),
+    skills: commaList(formData.get("skills")),
+    preferredRoles: commaList(formData.get("preferred_roles")),
+    preferredCountries: commaList(formData.get("preferred_countries")),
+    workArrangements: commaList(formData.get("work_arrangements")),
+    internshipAvailability: String(formData.get("internship_availability") ?? ""),
+    fundingPreference: String(formData.get("funding_preference") ?? ""),
+    careerStage: existingStudent.careerStage,
+    lookingFor: existingStudent.lookingFor,
+    industries: existingStudent.industries,
+    onboardingStatus: existingStudent.onboardingStatus,
+    reminders: existingStudent.reminders,
+  });
+
   const { error: saveError } = await supabase.from("profiles").upsert(
     {
       user_id: user.id,
       full_name: fullName,
       headline: headline,
       links_json: links,
+      student_profile_json: student,
     },
     { onConflict: "user_id" },
   );
@@ -100,64 +155,347 @@ export async function saveProfile(
   return { saved: true };
 }
 
-export async function trackJob(
+export async function importOpportunity(
   _previous: ProfileActionState,
   formData: FormData,
 ): Promise<ProfileActionState> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    redirect("/");
+  const { supabase, user } = await requireActionUser();
+  const sourceUrl = String(formData.get("source_url") ?? "").trim();
+  const pasted = String(formData.get("pasted_text") ?? "").trim().slice(0, 8000);
+  if (!sourceUrl && pasted.length < 20) {
+    return { error: "Paste an https link or at least a short announcement." };
   }
-
-  const jobId = String(formData.get("job_id") ?? "");
-  const requested = formData.get("status") === "applied" ? "applied" : "saved";
-  if (!jobId) {
-    return { error: "Choose a role to track." };
-  }
-
-  const { data: existing } = await supabase
-    .from("applications")
-    .select("status")
-    .eq("user_id", user.id)
-    .eq("job_id", jobId)
-    .maybeSingle();
-
-  if (existing?.status) {
-    if (requested === "applied" && existing.status === "saved") {
-      const { error } = await supabase
-        .from("applications")
-        .update({
-          status: "applied",
-          applied_at: new Date().toISOString(),
-        })
-        .eq("user_id", user.id)
-        .eq("job_id", jobId);
-      if (error) {
-        return { error: error.message };
-      }
-      revalidatePipeline();
-      return { saved: true, message: "Marked as applied." };
+  let excerpt = pasted;
+  if (sourceUrl) {
+    const fetched = await fetchPublicExcerpt(sourceUrl);
+    if ("error" in fetched && fetched.error) {
+      if (!pasted) return { error: fetched.error };
+    } else if ("excerpt" in fetched && fetched.excerpt) {
+      excerpt = pasted ? `${pasted}\n${fetched.excerpt}` : fetched.excerpt;
     }
-    return { saved: true, message: "Already in your pipeline." };
   }
-
-  const { error } = await supabase.from("applications").insert({
+  const extracted = extractAnnouncement({ url: sourceUrl || null, text: excerpt });
+  const { error } = await supabase.from("opportunity_imports").insert({
     user_id: user.id,
-    job_id: jobId,
-    status: requested satisfies ApplicationStatus,
-    applied_at: requested === "applied" ? new Date().toISOString() : null,
+    source_url: sourceUrl || null,
+    pasted_text: pasted || null,
+    title: extracted.title,
+    organization_name: extracted.organization,
+    review_status: "needs_review",
+    extracted,
   });
   if (error) {
-    return { error: error.message };
+    return { error: "The announcement could not be saved for review." };
   }
+  revalidatePath("/dashboard/live-jobs");
+  return { saved: true, message: "Saved for review. This did not publish a public listing, and the details stay unverified." };
+}
+
+export async function dismissOpportunity(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const jobId = String(formData.get("job_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(jobId)) {
+    return { error: "Choose an opportunity to dismiss." };
+  }
+  const { error } = await supabase.from("opportunity_dismissals").upsert(
+    { user_id: user.id, job_id: jobId },
+    { onConflict: "user_id,job_id" },
+  );
+  if (error) {
+    return { error: "That opportunity could not be dismissed." };
+  }
+  revalidatePath("/dashboard/live-jobs");
+  return { saved: true };
+}
+
+async function fetchPublicExcerpt(value: string): Promise<{ excerpt: string } | { error: string }> {
+  const problem = publicHttpsProblem(value);
+  if (problem) return { error: problem };
+  const url = new URL(value);
+  try {
+    const addresses = await lookup(url.hostname, { all: true });
+    if (addresses.length === 0 || addresses.some((item) => isPrivateAddress(item.address))) {
+      return { error: "That address is not a public website." };
+    }
+  } catch {
+    return { error: "That website could not be resolved." };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    let current = url;
+    for (let hop = 0; hop < 3; hop += 1) {
+      const response = await fetch(current, {
+        redirect: "manual",
+        signal: controller.signal,
+        headers: { "User-Agent": "GrowTrack/1.0" },
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location) return { error: "The link redirected without a destination." };
+        const next = new URL(location, current);
+        const nextProblem = publicHttpsProblem(next.toString());
+        if (nextProblem) return { error: nextProblem };
+        const nextAddresses = await lookup(next.hostname, { all: true });
+        if (nextAddresses.some((item) => isPrivateAddress(item.address))) {
+          return { error: "That address is not a public website." };
+        }
+        current = next;
+        continue;
+      }
+      if (!response.ok) {
+        return { error: `The page returned ${response.status}. Paste the announcement text instead.` };
+      }
+      const declared = Number(response.headers.get("content-length") || 0);
+      if (declared > 200_000) return { error: "That page is too large to import." };
+      const body = await response.text();
+      if (body.length > 200_000) return { error: "That page is too large to import." };
+      return { excerpt: plainExcerpt(body, 4000) };
+    }
+    return { error: "The link redirected too many times." };
+  } catch {
+    return { error: "The page could not be fetched. Paste the announcement text instead." };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function saveJob(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const jobId = String(formData.get("job_id") ?? "");
+  if (!jobId) {
+    return { error: "Choose a role to save." };
+  }
+
+  const existing = await loadApplication(supabase, user.id, jobId);
+  if (existing && !existing.removed_at) {
+    return { saved: true, message: "Already in your applications." };
+  }
+  if (existing?.removed_at) {
+    const { error: restoreError } = await supabase
+      .from("applications")
+      .update({ removed_at: null })
+      .eq("id", existing.id)
+      .eq("user_id", user.id);
+    if (restoreError) {
+      return { error: restoreError.message };
+    }
+    revalidatePipeline();
+    return { saved: true, message: "Saved." };
+  }
+
+  const recorded = await recordTransition(supabase, {
+    userId: user.id,
+    jobId,
+    status: "saved",
+    source: "user_correction",
+    evidence: { reason: "saved" },
+  });
+  if (recorded.error) {
+    return { error: recorded.error };
+  }
+  revalidatePipeline();
+  return { saved: true, message: "Saved." };
+}
+
+export async function startApplication(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const jobId = String(formData.get("job_id") ?? "");
+  if (!jobId) {
+    return { error: "Choose a role to apply for." };
+  }
+
+  const { data: job, error: jobError } = await supabase
+    .from("jobs")
+    .select("apply_url, availability_state, listing_status")
+    .eq("id", jobId)
+    .maybeSingle();
+  if (jobError) {
+    return { error: jobError.message };
+  }
+  if (!safeApplyUrl(job?.apply_url)) {
+    return { error: "This role has no verified application link." };
+  }
+
+  if (!canStartFromListing(job?.availability_state, job?.listing_status)) {
+    return { error: "This listing is not accepting new applications. Your tracker was not changed." };
+  }
+
+  const existing = await loadApplication(supabase, user.id, jobId);
+  const decision = portalTransition((existing?.status as ApplicationStatus | undefined) ?? null);
+  if (decision.status && decision.source) {
+    const recorded = await recordTransition(supabase, {
+      userId: user.id,
+      applicationId: existing?.id ?? null,
+      jobId,
+      status: decision.status,
+      source: decision.source,
+      evidence: { reason: "portal_opened" },
+    });
+    if (recorded.error) {
+      return { error: recorded.error };
+    }
+  }
+
   revalidatePipeline();
   return {
     saved: true,
-    message: requested === "applied" ? "Marked as applied." : "Saved to your pipeline.",
+    prompt: decision.prompt,
+    message: decision.prompt
+      ? "The application page is open. Did you submit it?"
+      : "The posting is open. Your current status was left as it is.",
   };
+}
+
+export async function confirmApplication(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const jobId = String(formData.get("job_id") ?? "");
+  const submitted = formData.get("submitted") === "yes";
+  if (!jobId) {
+    return { error: "Choose a role first." };
+  }
+
+  const existing = await loadApplication(supabase, user.id, jobId);
+  if (!existing) {
+    return { error: "Start the application before confirming it." };
+  }
+  const current = existing.status as ApplicationStatus;
+  if (!submitted) {
+    return { saved: true, prompt: false, message: `Kept as ${current === "saved" ? "saved" : "application started"}.` };
+  }
+
+  const decision = confirmSubmitted(current);
+  if (!decision.status) {
+    return { saved: true, prompt: false, message: "Your current status was left as it is." };
+  }
+  const recorded = await recordTransition(supabase, {
+    userId: user.id,
+    applicationId: existing.id,
+    status: decision.status,
+    source: "manual_confirmation",
+    evidence: { reason: "user_confirmed_submission" },
+  });
+  if (recorded.error) {
+    return { error: recorded.error };
+  }
+  revalidatePipeline();
+  return { saved: true, prompt: false, message: "Marked as applied." };
+}
+
+export async function resolveApplicationReview(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const applicationId = String(formData.get("application_id") ?? "");
+  const decision = String(formData.get("decision") ?? "");
+  if (!applicationId) {
+    return { error: "Choose an application to review." };
+  }
+
+  const { data: existing, error: readError } = await supabase
+    .from("applications")
+    .select("id, status")
+    .eq("id", applicationId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (readError) {
+    return { error: readError.message };
+  }
+  if (!existing) {
+    return { error: "That application is not in your account." };
+  }
+
+  const current = existing.status as ApplicationStatus;
+  if (decision === "submitted") {
+    if (current === "applied") {
+      const next = confirmRecordedSubmission(current);
+      if (!next) {
+        return { error: "Only an applied role can be confirmed from review." };
+      }
+      const recorded = await recordTransition(supabase, {
+        userId: user.id,
+        applicationId,
+        status: next.status,
+        source: "manual_confirmation",
+        allowSameStatusEvent: true,
+        evidence: { reason: "user_confirmed_existing_application" },
+      });
+      if (recorded.error) {
+        return { error: recorded.error };
+      }
+      revalidatePipeline();
+      return { saved: true, message: "Submission confirmed." };
+    }
+    const next = confirmSubmitted(current);
+    if (!next.status) {
+      return { error: "This stage cannot be confirmed as submitted from review." };
+    }
+    const recorded = await recordTransition(supabase, {
+      userId: user.id,
+      applicationId,
+      status: next.status,
+      source: "manual_confirmation",
+      evidence: { reason: "user_confirmed_submission" },
+    });
+    if (recorded.error) {
+      return { error: recorded.error };
+    }
+    revalidatePipeline();
+    return { saved: true, message: "Marked as applied." };
+  }
+
+  if (decision === "not_submitted") {
+    const next = revertUnconfirmedApplication(current);
+    if (!next) {
+      return { error: "Only an applied role can be moved back from review." };
+    }
+    const recorded = await recordTransition(supabase, {
+      userId: user.id,
+      applicationId,
+      status: next.status,
+      source: next.source,
+      clearAppliedAt: next.clearAppliedAt,
+      evidence: { reason: "user_rejected_false_applied" },
+    });
+    if (recorded.error) {
+      return { error: recorded.error };
+    }
+    revalidatePipeline();
+    return { saved: true, message: "Moved back to saved." };
+  }
+
+  if (decision === "opened" || decision === "keep") {
+    const next = historyReviewDecision(decision);
+    const recorded = await recordTransition(supabase, {
+      userId: user.id,
+      applicationId,
+      status: next.status,
+      source: next.source,
+      clearAppliedAt: next.clearAppliedAt,
+      allowSameStatusEvent: next.sameStatusEvent,
+      evidence: { reason: decision === "opened" ? "user_confirmed_portal_opened" : "history_reviewed" },
+    });
+    if (recorded.error) {
+      return { error: recorded.error };
+    }
+    revalidatePipeline();
+    return { saved: true, message: decision === "opened" ? "Marked as application started." : "Kept as saved." };
+  }
+
+  return { error: "Choose whether you submitted this application." };
 }
 
 export async function saveAlertPreferences(
@@ -172,12 +510,42 @@ export async function saveAlertPreferences(
     redirect("/");
   }
 
-  const preferences: AlertPreferences = {
-    roles: formData.getAll("roles").map(String),
-    experience: formData.getAll("experience").map(String),
-    locations: formData.getAll("locations").map(String),
-    enabled: formData.get("enabled") === "on",
-  };
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("alert_preferences_json")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (profileError) {
+    return { error: profileError.message };
+  }
+  const current = parseAlertPreferences(profile?.alert_preferences_json);
+  const intents = formData.getAll("intent").map(String);
+  const intent = intents.includes("delete") ? "delete" : intents.includes("pause") ? "pause" : "save";
+  const ruleId = String(formData.get("rule_id") ?? "").trim().slice(0, 80);
+  const ruleName = String(formData.get("rule_name") ?? "").trim().slice(0, 80) || "Job alert";
+  let preferences = current;
+  if (intent === "delete") {
+    if (!ruleId) {
+      return { error: "Choose an alert rule to delete." };
+    }
+    preferences = deleteAlertRule(current.rules, ruleId);
+  } else if (intent === "pause") {
+    if (!ruleId) {
+      return { error: "Choose an alert rule to pause." };
+    }
+    preferences = setAlertRulePaused(current.rules, ruleId, formData.get("paused") === "on");
+  } else {
+    const id = ruleId || crypto.randomUUID();
+    preferences = upsertAlertRule(current.rules, {
+      id,
+      name: ruleName,
+      roles: formData.getAll("roles").map(String),
+      experience: formData.getAll("experience").map(String),
+      locations: formData.getAll("locations").map(String),
+      categories: formData.getAll("categories").map(String).slice(0, 8),
+      paused: formData.get("paused") === "on",
+    });
+  }
 
   const { error } = await supabase
     .from("profiles")
@@ -187,27 +555,38 @@ export async function saveAlertPreferences(
     return { error: error.message };
   }
 
-  const { data: rows } = await supabase
-    .from("jobs")
-    .select(
-      "id, external_id, company, title, location, apply_url, source_ats, description_snippet, posted_at, is_stale, created_at, role_category, experience_band, city, company_type, source_portal, freshness_status",
-    )
-    .eq("is_stale", false)
-    .order("posted_at", { ascending: false })
-    .limit(200);
+  const rows = [];
+  for (let page = 0; page < 8; page += 1) {
+    const from = page * 100;
+    const { data, error: jobsError } = await supabase
+      .from("jobs")
+      .select(
+        "id, external_id, company, title, location, apply_url, source_ats, description_snippet, posted_at, is_stale, created_at, role_category, experience_band, city, company_type, source_portal, freshness_status, opportunity_type",
+      )
+      .eq("is_stale", false)
+      .neq("source_ats", "mail")
+      .order("posted_at", { ascending: false })
+      .range(from, from + 99);
+    if (jobsError) {
+      return { error: jobsError.message };
+    }
+    const batch = data ?? [];
+    rows.push(...batch);
+    if (batch.length < 100) {
+      break;
+    }
+  }
 
-  const matches = (rows ?? [])
+  const matches = rows
     .map((row) => mapJob(row as Record<string, unknown>))
-    .filter((job) => jobMatchesPreferences(job, preferences));
+    .filter((job) => jobMatchesPreferences(job, preferences, Date.now()));
 
   if (matches.length > 0) {
     const { error: alertError } = await supabase.from("job_alerts").upsert(
-      matches.map((job) => ({
-        user_id: user.id,
-        job_id: job.id,
-        matched_reason: alertReason(job, preferences),
-        is_read: false,
-      })),
+      alertPayload(
+        user.id,
+        matches.map((job) => ({ id: job.id, reason: alertReason(job, preferences) })),
+      ),
       { onConflict: "user_id,job_id", ignoreDuplicates: true },
     );
     if (alertError) {
@@ -267,33 +646,224 @@ export async function setApplicationStatus(
   const status = String(formData.get("status") ?? "");
   const allowed: ApplicationStatus[] = [
     "saved",
+    "started",
     "applied",
     "assessment",
     "interview",
     "offer",
     "rejected",
+    "withdrawn",
   ];
   if (!applicationId || !allowed.includes(status as ApplicationStatus)) {
-    return { error: "Choose a pipeline stage." };
+    return { error: "Choose an application status." };
   }
 
-  const patch: { status: ApplicationStatus; applied_at?: string } = {
-    status: status as ApplicationStatus,
-  };
-  if (status === "applied") {
-    patch.applied_at = new Date().toISOString();
-  }
-
-  const { error } = await supabase
+  const { data: existing, error: readError } = await supabase
     .from("applications")
-    .update(patch)
+    .select("status")
     .eq("id", applicationId)
-    .eq("user_id", user.id);
-  if (error) {
-    return { error: error.message };
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (readError) {
+    return { error: readError.message };
+  }
+  if (!existing) {
+    return { error: "That application is not in your account." };
+  }
+
+  const next = stageChange(existing.status as ApplicationStatus, status as ApplicationStatus);
+  if (!next.status) {
+    return { saved: true, message: "Status left unchanged." };
+  }
+
+  const recorded = await recordTransition(supabase, {
+    userId: user.id,
+    applicationId,
+    status: next.status,
+    source: next.source,
+    clearAppliedAt: next.clearAppliedAt,
+    evidence: { reason: "stage_change" },
+  });
+  if (recorded.error) {
+    return { error: recorded.error };
   }
   revalidatePipeline();
-  return { saved: true, message: `Moved to ${status}.` };
+  return { saved: true, message: "Status updated." };
+}
+
+const CAREER_STAGES = new Set(["college", "recent_graduate", "professional", "researcher", "switcher"]);
+const LOOKING_FOR = new Set(["full_time", "internships", "startups", "international", "research", "remote", "scholarships", "fellowships"]);
+const REMINDER_KINDS = new Set(["deadline", "interview", "assessment", "follow_up", "document", "research"]);
+
+async function saveStudentProfile(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  student: ReturnType<typeof parseStudentProfile>,
+) {
+  const { error } = await supabase.from("profiles").upsert(
+    { user_id: userId, student_profile_json: student },
+    { onConflict: "user_id" },
+  );
+  return error?.message ?? null;
+}
+
+export async function saveOnboarding(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const { data: current, error: readError } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  if (readError) redirect("/dashboard/onboarding?notice=save");
+  const student = parseStudentProfile(current?.student_profile_json);
+  if (String(formData.get("intent") ?? "") === "skip") {
+    student.onboardingStatus = "skipped";
+  } else {
+    const stage = String(formData.get("career_stage") ?? "");
+    student.careerStage = CAREER_STAGES.has(stage) ? stage : student.careerStage;
+    student.lookingFor = formData.getAll("looking_for").map((item) => String(item)).filter((item) => LOOKING_FOR.has(item)).slice(0, 8);
+    student.preferredRoles = commaList(formData.get("preferred_roles"));
+    student.skills = commaList(formData.get("skills"));
+    student.industries = commaList(formData.get("industries"));
+    student.preferredCountries = commaList(formData.get("preferred_countries"));
+    student.workArrangements = commaList(formData.get("work_arrangements")).filter((item) => ["remote", "hybrid", "onsite"].includes(item));
+    student.academicYear = String(formData.get("academic_year") ?? "").trim().slice(0, 40);
+    student.degree = String(formData.get("degree") ?? "").trim().slice(0, 80);
+    student.onboardingStatus = "completed";
+  }
+  const message = await saveStudentProfile(supabase, user.id, student);
+  if (message) redirect("/dashboard/onboarding?notice=save");
+  revalidatePath("/dashboard");
+  revalidatePath("/dashboard/live-jobs");
+  revalidatePath("/dashboard/settings");
+  redirect(student.onboardingStatus === "skipped" ? "/dashboard" : "/dashboard/live-jobs?category=for-you");
+}
+
+export async function createReminder(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const title = String(formData.get("title") ?? "").trim().slice(0, 140);
+  const dueAt = String(formData.get("due_at") ?? "").trim().slice(0, 40);
+  const timezone = String(formData.get("timezone") ?? "Asia/Kolkata").trim();
+  const kind = String(formData.get("kind") ?? "deadline");
+  if (title.length < 2 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(dueAt)) {
+    redirect("/dashboard/settings?notice=invalid");
+  }
+  if (!timezoneOk(timezone) || !Number.isFinite(reminderInstant(dueAt, timezone)) || !REMINDER_KINDS.has(kind)) {
+    redirect("/dashboard/settings?notice=invalid");
+  }
+  const { data: current, error: readError } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  if (readError) redirect("/dashboard/settings?notice=save");
+  const student = parseStudentProfile(current?.student_profile_json);
+  const reminder: ProfileReminder = {
+    id: crypto.randomUUID(),
+    title,
+    dueAt,
+    timezone,
+    kind: kind as ProfileReminder["kind"],
+    status: "open",
+  };
+  const saved = addReminder(student.reminders, reminder);
+  if (saved.error) redirect(`/dashboard/settings?notice=${saved.error}`);
+  student.reminders = saved.reminders;
+  const message = await saveStudentProfile(supabase, user.id, student);
+  if (message) redirect("/dashboard/settings?notice=save");
+  revalidatePath("/dashboard/settings");
+  redirect("/dashboard/settings");
+}
+
+export async function updateReminder(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const id = String(formData.get("id") ?? "");
+  const intent = String(formData.get("intent") ?? "");
+  const { data: current, error: readError } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  if (readError) redirect("/dashboard/settings?notice=save");
+  const student = parseStudentProfile(current?.student_profile_json);
+  if (intent === "edit") {
+    const title = String(formData.get("title") ?? "").trim().slice(0, 140);
+    const dueAt = String(formData.get("due_at") ?? "").trim().slice(0, 40);
+    const timezone = String(formData.get("timezone") ?? "").trim();
+    const kind = String(formData.get("kind") ?? "");
+    const target = student.reminders.find((item) => item.id === id);
+    if (!target || title.length < 2 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dueAt) || !timezoneOk(timezone) || !Number.isFinite(reminderInstant(dueAt, timezone)) || !REMINDER_KINDS.has(kind)) {
+      redirect("/dashboard/settings?notice=invalid");
+    }
+    const next: ProfileReminder = { ...target, title, dueAt, timezone, kind: kind as ProfileReminder["kind"] };
+    const duplicate = next.status === "open" && student.reminders.some((item) => item.id !== id && item.status === "open" && reminderKey(item) === reminderKey(next));
+    if (duplicate) redirect("/dashboard/settings?notice=duplicate");
+    student.reminders = student.reminders.map((item) => (item.id === id ? next : item));
+    const edited = await saveStudentProfile(supabase, user.id, student);
+    if (edited) redirect("/dashboard/settings?notice=save");
+    revalidatePath("/dashboard/settings");
+    redirect("/dashboard/settings");
+  }
+  const target = student.reminders.find((item) => item.id === id);
+  if (!target || !["delete", "done", "open"].includes(intent)) redirect("/dashboard/settings?notice=invalid");
+  if (intent === "open" && student.reminders.some((item) => item.id !== id && item.status === "open" && reminderKey(item) === reminderKey(target))) {
+    redirect("/dashboard/settings?notice=duplicate");
+  }
+  student.reminders = student.reminders.flatMap((reminder) => {
+    if (reminder.id !== id) return [reminder];
+    if (intent === "delete") return [];
+    return [{ ...reminder, status: intent === "done" ? "done" as const : "open" as const }];
+  });
+  const message = await saveStudentProfile(supabase, user.id, student);
+  if (message) redirect("/dashboard/settings?notice=save");
+  revalidatePath("/dashboard/settings");
+  redirect("/dashboard/settings");
+}
+
+async function requireActionUser() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    redirect("/");
+  }
+  return { supabase, user };
+}
+
+async function loadApplication(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  jobId: string,
+) {
+  const { data, error } = await supabase
+    .from("applications")
+    .select("id, status, removed_at")
+    .eq("user_id", userId)
+    .eq("job_id", jobId)
+    .maybeSingle();
+  if (error) {
+    throw new Error(error.message);
+  }
+  return data;
+}
+
+async function recordTransition(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  input: {
+    userId: string;
+    applicationId?: string | null;
+    jobId?: string | null;
+    status: ApplicationStatus;
+    source: StatusSource;
+    emailEventId?: string | null;
+    confidence?: number | null;
+    evidence?: Record<string, unknown>;
+    clearAppliedAt?: boolean;
+    allowSameStatusEvent?: boolean;
+  },
+) {
+  const { data, error } = await supabase.rpc("apply_application_transition", {
+    p_user_id: input.userId,
+    p_application_id: input.applicationId ?? null,
+    p_job_id: input.jobId ?? null,
+    p_new_status: input.status,
+    p_source: input.source,
+    p_email_event_id: input.emailEventId ?? null,
+    p_confidence: input.confidence ?? null,
+    p_evidence: input.evidence ?? {},
+    p_clear_applied_at: input.clearAppliedAt ?? false,
+    p_allow_same_status_event: input.allowSameStatusEvent ?? false,
+  });
+  return { id: typeof data === "string" ? data : null, error: error?.message };
 }
 
 function revalidatePipeline() {
@@ -302,6 +872,225 @@ function revalidatePipeline() {
   revalidatePath("/dashboard/tracker");
   revalidatePath("/dashboard/live-jobs");
   revalidatePath("/dashboard/mail-agents");
+}
+
+export async function removeApplication(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const applicationId = String(formData.get("application_id") ?? "");
+  if (!applicationId) {
+    return { error: "Choose an application to remove." };
+  }
+  const { data: existing, error: readError } = await supabase
+    .from("applications")
+    .select("id, user_id")
+    .eq("id", applicationId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (readError) {
+    return { error: readError.message };
+  }
+  if (!existing || !ownsRecord(user.id, existing.user_id)) {
+    return { error: "That application is not in your account." };
+  }
+  const { error } = await supabase
+    .from("applications")
+    .update({ removed_at: new Date().toISOString() })
+    .eq("id", applicationId)
+    .eq("user_id", user.id);
+  if (error) {
+    return { error: error.message };
+  }
+  revalidatePipeline();
+  return { saved: true, message: "Removed from tracker." };
+}
+
+export async function restoreApplication(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const applicationId = String(formData.get("application_id") ?? "");
+  if (!applicationId) {
+    return { error: "Choose an application to restore." };
+  }
+  const { error } = await supabase
+    .from("applications")
+    .update({ removed_at: null })
+    .eq("id", applicationId)
+    .eq("user_id", user.id);
+  if (error) {
+    return { error: error.message };
+  }
+  revalidatePipeline();
+  return { saved: true, message: "Restored." };
+}
+
+export async function saveApplicationNotes(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const applicationId = String(formData.get("application_id") ?? "");
+  const notes = String(formData.get("notes") ?? "").trim();
+  if (!applicationId) {
+    return { error: "Choose an application first." };
+  }
+  if (notes.length > 2000) {
+    return { error: "Notes must be 2,000 characters or fewer." };
+  }
+  const { error } = await supabase
+    .from("applications")
+    .update({ notes })
+    .eq("id", applicationId)
+    .eq("user_id", user.id);
+  if (error) {
+    return { error: error.message };
+  }
+  revalidatePipeline();
+  return { saved: true, message: "Notes saved." };
+}
+
+export async function addManualApplication(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const company = String(formData.get("company") ?? "").trim();
+  const title = String(formData.get("title") ?? "").trim();
+  const url = String(formData.get("url") ?? "").trim();
+  if (!company || company.length > 160 || !title || title.length > 180) {
+    return { error: "Enter a company and a role title." };
+  }
+  if (url && !safeApplyUrl(url)) {
+    return { error: "The listing link must be an https URL." };
+  }
+  const recorded = await recordTransition(supabase, {
+    userId: user.id,
+    status: "saved",
+    source: "user_correction",
+    evidence: { reason: "added_manually" },
+  });
+  if (recorded.error || !recorded.id) {
+    return { error: recorded.error ?? "The application could not be added." };
+  }
+  const { error } = await supabase
+    .from("applications")
+    .update({
+      manual_company: company,
+      manual_title: title,
+      manual_url: url || null,
+    })
+    .eq("id", recorded.id)
+    .eq("user_id", user.id);
+  if (error) {
+    return { error: error.message };
+  }
+  revalidatePipeline();
+  return { saved: true, message: "Application added." };
+}
+
+export async function followOrganization(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const organizationId = String(formData.get("organization_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(organizationId)) {
+    return;
+  }
+  const { error } = await supabase.from("organization_follows").insert({
+    user_id: user.id,
+    organization_id: organizationId,
+  });
+  if (error && !/duplicate|23505/i.test(error.message)) {
+    throw new Error(error.message);
+  }
+  revalidatePath("/dashboard/organizations");
+  revalidatePath(`/dashboard/organizations/${organizationId}`);
+}
+
+export async function unfollowOrganization(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const organizationId = String(formData.get("organization_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(organizationId)) {
+    return;
+  }
+  const { error } = await supabase
+    .from("organization_follows")
+    .delete()
+    .eq("user_id", user.id)
+    .eq("organization_id", organizationId);
+  if (error) {
+    throw new Error(error.message);
+  }
+  revalidatePath("/dashboard/organizations");
+  revalidatePath(`/dashboard/organizations/${organizationId}`);
+}
+
+export async function markNoticeRead(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const noticeId = String(formData.get("notice_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(noticeId)) {
+    return;
+  }
+  const { error } = await supabase
+    .from("opportunity_notices")
+    .update({ read_at: new Date().toISOString() })
+    .eq("id", noticeId)
+    .eq("user_id", user.id)
+    .is("read_at", null);
+  if (error) {
+    throw new Error(error.message);
+  }
+  revalidatePath("/dashboard/alerts");
+}
+
+export async function saveReferralContact(
+  _previous: ProfileActionState,
+  formData: FormData,
+): Promise<ProfileActionState> {
+  const { supabase, user } = await requireActionUser();
+  const applicationId = String(formData.get("application_id") ?? "");
+  const contact = String(formData.get("contact") ?? "").trim();
+  const note = String(formData.get("note") ?? "").trim();
+  if (!/^[0-9a-f-]{36}$/i.test(applicationId)) {
+    return { error: "Save the opportunity before recording a contact." };
+  }
+  if (!contact || contact.length > 200) {
+    return { error: "Enter a contact you already know, in 200 characters or fewer." };
+  }
+  if (note.length > 500) {
+    return { error: "The note must be 500 characters or fewer." };
+  }
+  const { data, error: readError } = await supabase
+    .from("applications")
+    .select("id, notes, user_id")
+    .eq("id", applicationId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (readError) {
+    return { error: readError.message };
+  }
+  if (!data || !ownsRecord(user.id, data.user_id)) {
+    return { error: "That application is not in your account." };
+  }
+  const line = note
+    ? `Referral contact (entered by you): ${contact} — ${note}`
+    : `Referral contact (entered by you): ${contact}`;
+  const next = [data.notes?.trim(), line].filter(Boolean).join("\n");
+  if (next.length > 2000) {
+    return { error: "Notes are full. Shorten the existing note before adding a contact." };
+  }
+  const { error } = await supabase
+    .from("applications")
+    .update({ notes: next })
+    .eq("id", applicationId)
+    .eq("user_id", user.id);
+  if (error) {
+    return { error: error.message };
+  }
+  revalidatePipeline();
+  return { saved: true, message: "Contact saved on this application." };
 }
 
 export async function signOut() {

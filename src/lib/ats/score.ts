@@ -38,31 +38,28 @@ export function profileCorpus(resume: ParsedResume, github: GitHubData) {
 export function localAtsDraft(jd: string, resume: ParsedResume, github: GitHubData): AtsDraft {
   const corpus = profileCorpus(resume, github);
   const wanted = keywords(jd);
-  const matched = wanted.filter((word) => corpus.includes(word));
-  const missing = wanted.filter((word) => !corpus.includes(word)).slice(0, 12);
+  const present = new Set(corpus.match(/[a-z][a-z0-9+.#-]{1,}/g) ?? []);
+  const matched = wanted.filter((word) => present.has(word));
+  const missing = wanted.filter((word) => !present.has(word)).slice(0, 12);
   const keyword = wanted.length === 0 ? 0 : Math.round((matched.length / wanted.length) * 100);
-  const experienceBase = resume.experience.length > 0 ? 55 : 20;
+  const experienceBase = resume.experience.some((row) => row.role.trim() || row.highlights.some((item) => item.trim())) ? 55 : 0;
   const experience = Math.min(100, experienceBase + Math.min(30, matched.length * 4));
   const proof = Math.min(
     100,
-    (github.repos.length > 0 ? 45 : 10) + (resume.projects.length > 0 ? 25 : 0) + Math.min(30, matched.length * 3),
+    (github.repos.length > 0 ? 45 : 0) + (resume.projects.length > 0 ? 25 : 0) + Math.min(30, matched.length * 3),
   );
   const ats = clamp(Math.round(keyword * 0.5 + experience * 0.3 + proof * 0.2));
   const supported = matched.slice(0, 6);
-  const summaryBase = resume.summary.trim() || resume.experience[0]?.role || "Software engineer";
+  const summaryBase = resume.summary.trim() || resume.experience[0]?.role || "Add a short summary that reflects your experience.";
   const tailored_summary = supported.length
     ? `${summaryBase} Relevant evidence already on the profile: ${supported.join(", ")}.`
     : summaryBase;
 
   const bullets = resume.experience.flatMap((item) =>
-    item.highlights.slice(0, 2).map((highlight) => {
-      const lower = highlight.toLowerCase();
-      const used = supported.find((word) => lower.includes(word));
-      return {
-        before: highlight,
-        after: used ? highlight : highlight,
-      };
-    }),
+    item.highlights.filter((bullet) => bullet.trim()).slice(0, 2).map((highlight) => ({
+      before: highlight,
+      after: highlight,
+    })),
   );
 
   return {
