@@ -304,5 +304,14 @@ describe("Apps Script source", () => {
     assert.match(script, /GrowTrack/);
     assert.match(script, /function pause\(/);
     assert.match(script, /function disconnect\(/);
+    assert.match(script, /function setPreviewBypass\(/);
+    assert.match(script, /getScriptProperties\(\)/);
+    assert.match(script, /x-vercel-protection-bypass/);
+    const hosts = script.match(/var TRUSTED_PREVIEW_HOSTS = \[([\s\S]*?)\];/);
+    assert.ok(hosts);
+    assert.match(hosts[1], /grow-track-git-feat-grow-track-ux-93a80d-jeffybrailins-projects\.vercel\.app/);
+    assert.doesNotMatch(hosts[1], /grow-track-go\.vercel\.app/);
+    assert.doesNotMatch(hosts[1], /grow-track-git-main-/);
+    assert.doesNotMatch(script, /GROW_TRACK_VERCEL_BYPASS"\s*,\s*"[A-Za-z0-9_-]{16,}"/);
   });
 });

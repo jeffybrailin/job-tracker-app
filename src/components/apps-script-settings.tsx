@@ -152,7 +152,8 @@ function installationSteps(endpoint: string) {
     "6. Approve view-only Gmail access. Stop if Google asks to send, delete, or change mail.",
     "7. Run testConnection. Then create a Gmail label named GrowTrack, or leave recruiting subjects to the keyword search.",
     "8. Run syncRecruitingMail once. Settings shows a last successful synchronization only after that run.",
-    "9. Delete the credential from install() after it is stored. The 15-minute trigger is already installed.",
-    "10. pause() skips work. disconnect() removes the trigger and asks Grow Track to revoke the credential.",
+    "9. Delete the credential from install() after it is stored. The 15-minute trigger is already installed. Do not run install() again.",
+    "10. For a protected preview only, run setPreviewBypass with the Vercel automation secret, then delete that call. It is stored in Script Properties and is sent only to the preview hosts listed in Code.gs.",
+    "11. Production https://grow-track-go.vercel.app/api/agents/mail-ingest does not use that bypass. pause() skips work. disconnect() removes the trigger and asks Grow Track to revoke the credential.",
   ].join("\n");
 }

@@ -38,7 +38,20 @@ You can disconnect and revoke the credential from Settings at any time. After th
 6. Open the execution log. It should say the credential was stored in user properties.
 7. Put both placeholders back into `install()` and save. The secret remains in Apps Script User Properties, not in the source.
 
-`install` also creates one time-driven trigger that calls `syncRecruitingMail` every 15 minutes. Running `install` again does not add a second trigger.
+`install` also creates one time-driven trigger that calls `syncRecruitingMail` every 15 minutes. Running `install` again does not add a second trigger. If the credential is already stored, do not run `install` again.
+
+## Protected preview and production
+
+Vercel preview deployments can ask for a protection secret before the request reaches Grow Track. That secret is not part of the mail credential.
+
+1. In Vercel, copy the automation bypass for the preview. Do not commit it and do not paste it into chat.
+2. In the Apps Script editor, run `setPreviewBypass` with that value once.
+3. Delete the call from the editor and save. The value stays in Script Properties.
+4. The script adds `x-vercel-protection-bypass` only when the endpoint host is one of the preview hosts in `TRUSTED_PREVIEW_HOSTS`.
+5. For production, set the endpoint to `https://grow-track-go.vercel.app/api/agents/mail-ingest` by running `connect` with the existing credential. That host is not a trusted preview host, so the bypass header is omitted. Production does not need the preview bypass.
+6. Run `clearPreviewBypass` when you no longer use a protected preview. `disconnect` clears User Properties and does not remove the bypass.
+
+The current feature deployment is still a preview. Production at `https://grow-track-go.vercel.app` is the older `main` branch until you promote this branch.
 
 ## Test without treating Gmail as connected
 

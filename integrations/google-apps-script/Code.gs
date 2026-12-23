@@ -45,6 +45,17 @@ var GROW_TRACK_MAX_MESSAGES = 10;
 var GROW_TRACK_PROCESSED_LIMIT = 150;
 
 /**
+ * Hosts that may receive the Vercel automation bypass header.
+ * Production aliases, including grow-track-go.vercel.app, are not in this list.
+ * The bypass value lives in Script Properties, never in this file.
+ */
+var TRUSTED_PREVIEW_HOSTS = [
+  "grow-track-git-feat-grow-track-ux-93a80d-jeffybrailins-projects.vercel.app",
+  "grow-track-j50yf207o-jeffybrailins-projects.vercel.app",
+  "grow-track-b7mywl02s-jeffybrailins-projects.vercel.app",
+];
+
+/**
  * Paste the endpoint and credential, run this once, then put the placeholders back.
  */
 function install() {
@@ -76,6 +87,27 @@ function connect(endpoint, credential) {
   Logger.log("Credential stored in user properties. Run testConnection, then syncRecruitingMail. Remove the credential from install().");
 }
 
+/**
+ * Store a Vercel automation bypass in Script Properties, then delete this call from the editor.
+ * The value is attached only when the endpoint host is in TRUSTED_PREVIEW_HOSTS.
+ */
+function setPreviewBypass(secret) {
+  if (typeof secret !== "string") {
+    throw new Error("Pass the Vercel automation bypass, store it, then remove it from the editor.");
+  }
+  secret = secret.trim();
+  if (secret.length < 16 || /[\s"'<>]/.test(secret) || secret.indexOf("PASTE_") === 0) {
+    throw new Error("Pass the Vercel automation bypass, store it, then remove it from the editor.");
+  }
+  PropertiesService.getScriptProperties().setProperty("GROW_TRACK_VERCEL_BYPASS", secret);
+  Logger.log("Preview bypass stored in script properties. It is sent only to the trusted preview hosts.");
+}
+
+function clearPreviewBypass() {
+  PropertiesService.getScriptProperties().deleteProperty("GROW_TRACK_VERCEL_BYPASS");
+  Logger.log("Preview bypass removed from script properties.");
+}
+
 function pause() {
   PropertiesService.getUserProperties().setProperty("GROW_TRACK_ENABLED", "false");
   Logger.log("Paused. The trigger remains installed and will skip Gmail until resume().");
@@ -99,7 +131,7 @@ function disconnect() {
     }
   });
   PropertiesService.getUserProperties().deleteAllProperties();
-  Logger.log("Trigger removed and user properties cleared. No Gmail messages were changed.");
+  Logger.log("Trigger removed and user properties cleared. Script properties were left in place. Run clearPreviewBypass() to remove a preview bypass. No Gmail messages were changed.");
 }
 
 function testConnection() {
@@ -192,7 +224,10 @@ function installTrigger_() {
   });
   if (!found) {
     ScriptApp.newTrigger("syncRecruitingMail").timeBased().everyMinutes(15).create();
+    Logger.log("Installed one 15-minute trigger.");
+    return;
   }
+  Logger.log("The 15-minute trigger is already installed. No second trigger was created.");
 }
 
 function searchQuery_() {
@@ -257,20 +292,40 @@ function postJson_(payload) {
   var nonce = Utilities.getUuid().replace(/-/g, "") + Utilities.getUuid().replace(/-/g, "").slice(0, 8);
   var signatureBytes = Utilities.computeHmacSha256Signature(timestamp + "." + nonce + "." + raw, secret);
   var signature = Utilities.base64EncodeWebSafe(signatureBytes).replace(/=+$/g, "");
+  var headers = {
+    "x-grow-track-integration": integrationId,
+    "x-grow-track-timestamp": timestamp,
+    "x-grow-track-nonce": nonce,
+    "x-grow-track-signature": signature,
+  };
+  var bypass = previewBypassFor_(endpoint);
+  if (bypass) {
+    headers["x-vercel-protection-bypass"] = bypass;
+  }
   var response = UrlFetchApp.fetch(endpoint, {
     method: "post",
     contentType: "application/json",
     payload: raw,
     followRedirects: false,
     muteHttpExceptions: true,
-    headers: {
-      "x-grow-track-integration": integrationId,
-      "x-grow-track-timestamp": timestamp,
-      "x-grow-track-nonce": nonce,
-      "x-grow-track-signature": signature,
-    },
+    headers: headers,
   });
   return { code: response.getResponseCode() };
+}
+
+function previewBypassFor_(endpoint) {
+  if (!isTrustedPreviewEndpoint_(endpoint)) return "";
+  return PropertiesService.getScriptProperties().getProperty("GROW_TRACK_VERCEL_BYPASS") || "";
+}
+
+function isTrustedPreviewEndpoint_(endpoint) {
+  var match = String(endpoint || "").match(/^https:\/\/([^\/]+)\/api\/agents\/mail-ingest$/i);
+  if (!match) return false;
+  var host = match[1].toLowerCase();
+  for (var i = 0; i < TRUSTED_PREVIEW_HOSTS.length; i++) {
+    if (host === TRUSTED_PREVIEW_HOSTS[i]) return true;
+  }
+  return false;
 }
 
 function isAllowedEndpoint_(endpoint) {
