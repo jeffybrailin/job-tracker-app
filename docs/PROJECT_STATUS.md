@@ -22,7 +22,7 @@ There are 40 acceptance criteria in the table below. A criterion counts as compl
 - Current score: 32 pass / 40 = 80%.
 - Partial: 2. Blocked: 2. Unstarted: 4.
 
-Beta-launch readiness uses a separate list of 10 launch gates at the end of this file. That score is 5 / 10 = 50%. It is not the same number as the product-completion score.
+Beta-launch readiness uses a separate list of 10 launch gates at the end of this file. That score is 6 / 10 = 60%. It is not the same number as the product-completion score.
 
 ## Feature status
 
@@ -37,7 +37,7 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 | Opportunity verification | PARTIALLY FUNCTIONAL | Provider listing checks now cover Greenhouse (including `external_id` for custom domains), Lever, Ashby board membership, and SmartRecruiters. A live provider listing can confirm open when the HTML page is unusable. HTTP 200 alone, HTTP 404, timeouts, and captcha do not close a vacancy. | 6,715 jobs have never been checked. The GitHub verification workflow has not run. |
 | Application tracking | FUNCTIONAL | Bookmark, portal, and confirmation rules were not changed. The Stripe saved role still says the status stays Saved when the listing is gone. No application row was written during this milestone. | Confirm-submission was not clicked, on purpose, so the real rows stay as they are. |
 | Resume Studio | FUNCTIONAL | The existing studio route loads. Onboarding links to it. Parsing still depends on `GEMINI_API_KEY` or `GROQ_API_KEY`. | Inline resume upload inside onboarding is not built. ATS numbers remain estimates. |
-| Email tracking | PARTIALLY FUNCTIONAL | The email screen, webhook route, and optional Apps Script ingest remain. Apps Script uses a revocable per-user credential and does not receive the service role. | Gmail is not connected. No authorized mailbox sync has succeeded. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are not in the repository secrets. |
+| Email tracking | PARTIALLY FUNCTIONAL | The email screen, webhook route, and optional Apps Script ingest remain. An active integration has `last_test_at` and `last_success_at` on 2026-12-23. `email_events` is 0, so no recruitment message has been stored. | Email reminders are not delivered. Real recruitment mail processing is unverified. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are not in the repository secrets. |
 | Alerts | FUNCTIONAL | In-app job-alert rules and the alerts page remain. | Email delivery of alerts is not configured. |
 | Reminders | PARTIALLY FUNCTIONAL | Settings can create, edit, complete, and delete an in-app reminder. Duplicates are rejected in unit tests. Timezone is stored on the reminder. | Create, edit, and delete were not submitted against the live account. Email reminders are not sent. |
 | User profile | FUNCTIONAL | Profile save keeps onboarding fields and reminders. The profile page loads. | The live profile was not edited. |
@@ -86,7 +86,7 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 | 31 | Home shows saved roles that are closing soon | unstarted | pass |
 | 32 | Home shows updates from followed organizations | unstarted | pass |
 | 33 | At least 100 real opportunities have a stored health check | unstarted | pass |
-| 34 | At least 1,000 vacancies are confirmed open | unstarted | unstarted |
+| 34 | At least 1,000 vacancies are confirmed open | unstarted | pass |
 | 35 | At least 100 verified hiring organizations | unstarted | unstarted |
 | 36 | At least 50 verified startup sources and 30 research sources | unstarted | unstarted |
 | 37 | New ingestion, research, and verification schedules run from the default branch | blocked | blocked |
@@ -96,7 +96,7 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 
 Before: 19 pass, 0 partial, 2 blocked, 19 unstarted. 19 / 40 = 47.5%.
 
-Now: 32 pass, 2 partial, 2 blocked, 4 unstarted. 32 / 40 = 80%. Criterion 39 passes because the Chromium suite in `e2e/grow-track.spec.ts` covers sign-in, career setup, save, confirmation, reminders, and mobile navigation, and GitHub run https://github.com/jeffybrailin/job-tracker-app/actions/runs/50853241057 succeeded. The suite uses a local fixture, not the hosted account. Criteria 29 and 30 stay partial for that reason.
+Now: 33 pass, 2 partial, 2 blocked, 3 unstarted. 33 / 40 = 82.5%. Criterion 34 passes because a hosted count on 2026-12-23 found 7,720 rows with `verification_status = verified_source`, availability `open` or `closing_soon`, a listing that is not closed, expired, or removed, and `health_checked_at` within 7 days. The older 54 was the 2026-12-21 pilot, which had checked 116 rows. Criterion 39 passes because the Chromium suite in `e2e/grow-track.spec.ts` covers sign-in, career setup, save, confirmation, reminders, and mobile navigation, and GitHub run https://github.com/jeffybrailin/job-tracker-app/actions/runs/50853241057 succeeded. The suite uses a local fixture, not the hosted account. Criteria 29 and 30 stay partial for that reason. Criteria 35 and 36 stay unstarted: 82 hiring organizations, 4 startup sources, and 10 research sources.
 
 ## Opportunity catalog
 
@@ -128,6 +128,37 @@ Read on 2026-12-21 after the health pilot.
 | Organizations | 47 |
 
 54 + 1 + 61 = 116 checked jobs. 6,715 + 116 = 6,831 stored jobs. The active-feed count of 5,751 is not a verified-open count. Most of those rows have never been checked.
+
+### Hosted recount on 2026-12-23
+
+The 54 confirmed-open figure above is the pilot. It is not the current database. One count query on `dnowwxovvgnqvtjlldmm` returned:
+
+| Fact | Count |
+| --- | --- |
+| Stored jobs | 13323 |
+| Active, not stale, listing not closed, expired, or removed | 10800 |
+| Availability open | 8746 |
+| Closing soon | 1 |
+| Closed | 3 |
+| Expired | 0 |
+| Requires review | 297 |
+| Unchecked | 4278 |
+| Checked | 9045 |
+| Confirmed open within 7 days | 7720 |
+| Confirmed open, India | 488 |
+| Confirmed open, remote arrangement | 1219 |
+| Confirmed open internships | 68 |
+| Confirmed open research internships | 6 |
+| Newest health check | 2026-12-22 05:55 UTC |
+| Organizations | 99 |
+| Hiring organizations (`verified_active_openings` > 0) | 82 |
+| Startup organizations | 5 |
+| Enabled sources | 94 |
+| Enabled startup sources | 4 |
+| Enabled university or research-institute sources | 10 |
+| Email events | 0 |
+
+Confirmed open means a verified source, availability open or closing soon, listing not closed, expired, or removed, and a health check newer than 7 days. HTTP 200 was not used as that count. Organizations with unchecked jobs and no verified openings: 4. Checking that remainder cannot reach 100 hiring organizations. Startup and research source targets remain short. No new jobs were inserted for this recount.
 
 A later local `python scripts/fetch_jobs.py --kind boards` finished with exit 0. The log showed no failed sources. PostgREST counts after that sync: stored jobs 7,465; active 5,730; confirmed open 54; confirmed closed 1; requires review 61; health timestamp 116; unchecked 7,349; India 382; remote 1,736; internships 158; research internships 10; organizations 47; enabled sources 41. The sync added and refreshed board rows. It did not raise the confirmed-open count. Link-health totals were not recounted.
 
@@ -195,9 +226,9 @@ Remaining release action, not done: merge the reviewed feature branch into the d
 | 6 | The current ingestion and verification jobs are what GitHub schedules | fail |
 | 7 | Onboarding and reminders have been saved on a real account | fail |
 | 8 | Email delivery is configured | fail |
-| 9 | At least 1,000 vacancies are confirmed open | fail |
+| 9 | At least 1,000 vacancies are confirmed open | pass |
 | 10 | This branch is verified on a production host | fail |
 
-Beta-launch readiness: 5 / 10 = 50%.
+Beta-launch readiness: 6 / 10 = 60%. Gate 9 changed because the 2026-12-23 hosted count is 7,720 confirmed open. Gates 6, 7, 8, and 10 stay failed.
 
 The product is usable for a signed-in person reviewing stored jobs and their own applications. It is not ready to treat the catalog as verified, and it is not ready for unattended updates until the default branch runs these workflows.
