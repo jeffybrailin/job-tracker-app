@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assessIngestAuth, parseIngestRequest } from "./ingest-auth.ts";
 import { openSecret, sealSecret, signBody } from "./integration-secret.ts";
-import { RECRUITING_RULES, planRecruitingUpdate } from "./recruiting.ts";
+import { RECRUITING_RULES, confirmReviewedEvent, planRecruitingUpdate } from "./recruiting.ts";
 import type { TrackedApplication } from "./recruiting.ts";
 
 const now = Date.parse("2026-12-22T12:00:00.000Z");
@@ -286,6 +286,60 @@ describe("mail ingest request checks", () => {
   });
 });
 
+describe("review confirmation", () => {
+  it("links only the application the user chose and does not move status backward", () => {
+    const confirmed = confirmReviewedEvent({
+      eventOwned: true,
+      alreadyLinked: false,
+      applicationOwned: true,
+      currentStatus: "applied",
+      stage: "interview",
+      confidence: 92,
+    });
+    assert.equal(confirmed.ok, true);
+    if (confirmed.ok) assert.equal(confirmed.nextStatus, "interview");
+
+    const regression = confirmReviewedEvent({
+      eventOwned: true,
+      alreadyLinked: false,
+      applicationOwned: true,
+      currentStatus: "interview",
+      stage: "applied",
+      confidence: 92,
+    });
+    assert.equal(regression.ok, true);
+    if (regression.ok) assert.equal(regression.nextStatus, null);
+
+    const ambiguous = confirmReviewedEvent({
+      eventOwned: true,
+      alreadyLinked: false,
+      applicationOwned: true,
+      currentStatus: "applied",
+      stage: "general_update",
+      confidence: 92,
+    });
+    assert.equal(ambiguous.ok, true);
+    if (ambiguous.ok) assert.equal(ambiguous.nextStatus, null);
+
+    assert.equal(confirmReviewedEvent({
+      eventOwned: true,
+      alreadyLinked: true,
+      applicationOwned: true,
+      currentStatus: "applied",
+      stage: "interview",
+      confidence: 92,
+    }).ok, false);
+    assert.equal(confirmReviewedEvent({
+      eventOwned: false,
+      alreadyLinked: false,
+      applicationOwned: true,
+      currentStatus: "applied",
+      stage: "offer",
+      confidence: 99,
+    }).ok, false);
+  });
+});
+
 describe("Apps Script source", () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const script = readFileSync(join(root, "integrations", "google-apps-script", "Code.gs"), "utf8");
@@ -305,6 +359,8 @@ describe("Apps Script source", () => {
     assert.match(script, /function pause\(/);
     assert.match(script, /function disconnect\(/);
     assert.match(script, /function setPreviewBypass\(/);
+    assert.match(script, /VERCEL_BYPASS_SECRET/);
+    assert.ok(script.indexOf("if (!isTrustedPreviewEndpoint_(endpoint)) return \"\";") < script.indexOf("VERCEL_BYPASS_SECRET"));
     assert.match(script, /getScriptProperties\(\)/);
     assert.match(script, /x-vercel-protection-bypass/);
     const hosts = script.match(/var TRUSTED_PREVIEW_HOSTS = \[([\s\S]*?)\];/);

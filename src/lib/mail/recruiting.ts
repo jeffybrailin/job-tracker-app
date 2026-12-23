@@ -152,6 +152,33 @@ function valueAfterPhrase(text: string, phrase: string, pattern: string) {
   return text.slice(at + phrase.length).match(new RegExp(`^(${pattern})`))?.[1] ?? "";
 }
 
+export const PROPOSED_STATUS_LABEL: Record<MailStage, string> = {
+  applied: "Application received",
+  assessment: "Assessment",
+  interview: "Interview",
+  offer: "Offer",
+  rejected: "Rejection",
+  general_update: "Ambiguous recruitment update",
+};
+
+/** The user must choose one owned application. A review row is never matched by itself. */
+export function confirmReviewedEvent(input: {
+  eventOwned: boolean;
+  alreadyLinked: boolean;
+  applicationOwned: boolean;
+  currentStatus: ApplicationStatus;
+  stage: MailStage;
+  confidence: number;
+}): { ok: true; nextStatus: ApplicationStatus | null } | { ok: false } {
+  if (!input.eventOwned || input.alreadyLinked || !input.applicationOwned) {
+    return { ok: false };
+  }
+  return {
+    ok: true,
+    nextStatus: emailStatusTransition(input.currentStatus, input.stage, input.confidence),
+  };
+}
+
 export function planRecruitingUpdate(text: string, applications: TrackedApplication[]): IngestPlan {
   const classified = classifyRecruiting(text);
   if (!classified) {

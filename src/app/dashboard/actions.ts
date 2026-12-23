@@ -16,6 +16,8 @@ import {
 } from "@/lib/application-status";
 import { alertReason, jobMatchesPreferences, mapJob } from "@/lib/jobs";
 import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExcerpt, isPrivateAddress, type ProfileReminder } from "@/lib/opportunity";
+import { confirmReviewedEvent } from "@/lib/mail/recruiting";
+import { deliverReminder } from "@/lib/reminder-delivery";
 import { addReminder, reminderInstant, reminderKey, timezoneOk } from "@/lib/reminders";
 import { isValidProfileUrl, readLink } from "@/lib/profile";
 import {
@@ -30,6 +32,7 @@ import { ownsRecord } from "@/lib/ui-state";
 import { createClient } from "@/lib/supabase/server";
 import type {
   ApplicationStatus,
+  MailStage,
   ParsedResume,
   ProfileLinks,
 } from "@/lib/types/database";
@@ -763,8 +766,72 @@ export async function createReminder(formData: FormData) {
   student.reminders = saved.reminders;
   const message = await saveStudentProfile(supabase, user.id, student);
   if (message) redirect("/dashboard/settings?notice=save");
+  if (user.email) {
+    await deliverReminder({ to: user.email, title, dueAt, timezone });
+  }
   revalidatePath("/dashboard/settings");
   redirect("/dashboard/settings");
+}
+
+export async function confirmMailReview(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const eventId = String(formData.get("event_id") ?? "");
+  const applicationId = String(formData.get("application_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(eventId) || !/^[0-9a-f-]{36}$/i.test(applicationId)) {
+    redirect("/dashboard/settings?notice=review");
+  }
+  const { data: event, error: eventError } = await supabase
+    .from("email_events")
+    .select("id, application_id, classified_stage, confidence_score, detected_company, detected_role, subject, agent_trace_json")
+    .eq("id", eventId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  const { data: application, error: applicationError } = await supabase
+    .from("applications")
+    .select("id, status")
+    .eq("id", applicationId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  const trace = event?.agent_trace_json;
+  const source = trace && typeof trace === "object" && "source" in trace ? trace.source : null;
+  const decision = confirmReviewedEvent({
+    eventOwned: !eventError && Boolean(event),
+    alreadyLinked: Boolean(event?.application_id),
+    applicationOwned: !applicationError && Boolean(application) && source === "apps_script",
+    currentStatus: (application?.status ?? "saved") as ApplicationStatus,
+    stage: (event?.classified_stage ?? "general_update") as MailStage,
+    confidence: Number(event?.confidence_score ?? 0),
+  });
+  if (!decision.ok || !event || !application) redirect("/dashboard/settings?notice=review");
+  const { data: linked, error: linkError } = await supabase
+    .from("email_events")
+    .update({ application_id: application.id })
+    .eq("id", event.id)
+    .eq("user_id", user.id)
+    .is("application_id", null)
+    .select("id");
+  if (linkError || !linked?.length) redirect("/dashboard/settings?notice=review");
+  if (decision.nextStatus) {
+    const recorded = await recordTransition(supabase, {
+      userId: user.id,
+      applicationId: application.id,
+      status: decision.nextStatus,
+      source: "email_confirmation",
+      emailEventId: event.id,
+      confidence: Number(event.confidence_score ?? 0),
+      evidence: {
+        company: event.detected_company,
+        role: event.detected_role,
+        stage: event.classified_stage,
+        subject: event.subject,
+        source: "apps_script_review",
+      },
+    });
+    if (recorded.error) redirect("/dashboard/settings?notice=review");
+  }
+  revalidatePath("/dashboard/settings");
+  revalidatePath("/dashboard/tracker");
+  redirect("/dashboard/settings?notice=linked");
 }
 
 export async function updateReminder(formData: FormData) {

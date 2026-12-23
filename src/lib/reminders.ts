@@ -55,6 +55,26 @@ export function reminderKey(reminder: Pick<ProfileReminder, "kind" | "title" | "
   return `${reminder.kind}|${reminder.title.trim().toLowerCase()}|${Number.isFinite(instant) ? instant : reminder.dueAt + "|" + reminder.timezone}`;
 }
 
+const RESEND_KEY = /^re_[A-Za-z0-9_-]{8,}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Resend is used only when a free-tier key and sender are already configured. Otherwise the reminder stays in the app. */
+export function reminderDeliveryMode(env: { RESEND_API_KEY?: string; REMINDER_FROM_EMAIL?: string } = {}): "in_app" | "resend" {
+  const key = (env.RESEND_API_KEY ?? "").trim();
+  const from = (env.REMINDER_FROM_EMAIL ?? "").trim();
+  if (RESEND_KEY.test(key) && EMAIL.test(from)) return "resend";
+  return "in_app";
+}
+
+export function reminderMailPayload(input: { to: string; from: string; title: string; dueAt: string; timezone: string }) {
+  return {
+    from: input.from,
+    to: [input.to],
+    subject: `Grow Track reminder: ${input.title}`.slice(0, 140),
+    text: `Reminder: ${input.title}\nWhen: ${input.dueAt} (${input.timezone})\nOpen Grow Track to complete it.`,
+  };
+}
+
 export function addReminder(existing: ProfileReminder[], next: ProfileReminder) {
   const duplicate = existing.some((item) => item.status === "open" && reminderKey(item) === reminderKey(next));
   if (duplicate) return { reminders: existing, error: "duplicate" as const };

@@ -2,14 +2,22 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { confirmMailReview } from "@/app/dashboard/actions";
 import { generateMailIntegration, revokeMailIntegration } from "@/app/dashboard/mail-integration-actions";
 
 type PendingUpdate = {
   id: string;
   subject: string;
   company: string;
+  role: string;
+  proposedStatus: string;
   category: string;
   createdAt: string;
+};
+
+type OwnedApplication = {
+  id: string;
+  label: string;
 };
 
 export function AppsScriptSettings({
@@ -18,6 +26,9 @@ export function AppsScriptSettings({
   lastSuccess,
   lastTest,
   pending,
+  applications,
+  storedCount,
+  reviewCount,
   storageReady,
 }: {
   origin: string;
@@ -25,6 +36,9 @@ export function AppsScriptSettings({
   lastSuccess: string | null;
   lastTest: string | null;
   pending: PendingUpdate[];
+  applications: OwnedApplication[];
+  storedCount: number;
+  reviewCount: number;
   storageReady: boolean;
 }) {
   const router = useRouter();
@@ -123,15 +137,39 @@ export function AppsScriptSettings({
         </div>
       ) : null}
       <div className="mt-4">
+        <h3 className="text-sm font-semibold">Synchronization</h3>
+        <p className="mt-2 text-sm text-muted">Incoming recruitment tracking has stored {storedCount} message {storedCount === 1 ? "record" : "records"}. {reviewCount} {reviewCount === 1 ? "is" : "are"} awaiting review. Message text is not shown here.</p>
+        <p className="mt-1 text-sm text-muted">Outgoing reminder delivery is separate and does not use this mailbox credential.</p>
+      </div>
+      <div className="mt-4">
         <h3 className="text-sm font-semibold">Review pending updates</h3>
         {pending.length === 0 ? (
           <p className="mt-2 text-sm text-muted">No Apps Script updates are waiting for review.</p>
         ) : (
           <ul className="mt-2 divide-y divide-rule border border-rule">
             {pending.map((item) => (
-              <li key={item.id} className="px-3 py-2 text-sm">
-                <p className="text-ink">{item.company} · {item.subject}</p>
-                <p className="text-[13px] text-muted">{item.category} · {item.createdAt} · Needs a manual match</p>
+              <li key={item.id} className="px-3 py-3 text-sm">
+                <p className="text-ink">{item.company}</p>
+                <p className="text-[13px] text-muted">{item.role}</p>
+                <p className="text-[13px] text-muted">Proposed status: {item.proposedStatus}</p>
+                <p className="text-[13px] text-muted">{item.category} · {item.createdAt}</p>
+                {applications.length === 0 ? (
+                  <p className="mt-2 text-[13px] text-muted">Save an application before confirming a match. This does not create one.</p>
+                ) : (
+                  <form action={confirmMailReview} className="mt-2 flex flex-wrap items-center gap-2">
+                    <input type="hidden" name="event_id" value={item.id} />
+                    <label className="text-[13px]">
+                      <span className="sr-only">Application for {item.company}</span>
+                      <select name="application_id" required className="h-9 max-w-full border border-rule bg-paper px-2 text-sm">
+                        <option value="">Choose your application</option>
+                        {applications.map((application) => (
+                          <option key={application.id} value={application.id}>{application.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <button type="submit" className="h-9 bg-primary px-3 text-sm text-on-primary">Confirm match</button>
+                  </form>
+                )}
               </li>
             ))}
           </ul>
@@ -153,7 +191,7 @@ function installationSteps(endpoint: string) {
     "7. Run testConnection. Then create a Gmail label named GrowTrack, or leave recruiting subjects to the keyword search.",
     "8. Run syncRecruitingMail once. Settings shows a last successful synchronization only after that run.",
     "9. Delete the credential from install() after it is stored. The 15-minute trigger is already installed. Do not run install() again.",
-    "10. For a protected preview only, run setPreviewBypass with the Vercel automation secret, then delete that call. It is stored in Script Properties and is sent only to the preview hosts listed in Code.gs.",
+    "10. For a protected preview only, an existing Script Property or User Property named VERCEL_BYPASS_SECRET is read. setPreviewBypass still stores GROW_TRACK_VERCEL_BYPASS. Do not run install() again. The header is sent only to the preview hosts listed in Code.gs.",
     "11. Production https://grow-track-go.vercel.app/api/agents/mail-ingest does not use that bypass. pause() skips work. disconnect() removes the trigger and asks Grow Track to revoke the credential.",
   ].join("\n");
 }

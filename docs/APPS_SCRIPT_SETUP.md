@@ -45,9 +45,9 @@ You can disconnect and revoke the credential from Settings at any time. After th
 Vercel preview deployments can ask for a protection secret before the request reaches Grow Track. That secret is not part of the mail credential.
 
 1. In Vercel, copy the automation bypass for the preview. Do not commit it and do not paste it into chat.
-2. In the Apps Script editor, run `setPreviewBypass` with that value once.
-3. Delete the call from the editor and save. The value stays in Script Properties.
-4. The script adds `x-vercel-protection-bypass` only when the endpoint host is one of the preview hosts in `TRUSTED_PREVIEW_HOSTS`.
+2. If Script Properties or User Properties already contain `VERCEL_BYPASS_SECRET`, leave it. The script reads that name and `GROW_TRACK_VERCEL_BYPASS`. You do not need to run `install` again.
+3. Otherwise run `setPreviewBypass` once, then delete the call from the editor and save. The value stays in Script Properties.
+4. The script adds `x-vercel-protection-bypass` only when the endpoint host is one of the preview hosts in `TRUSTED_PREVIEW_HOSTS`. Production hosts never receive it.
 5. For production, set the endpoint to `https://grow-track-go.vercel.app/api/agents/mail-ingest` by running `connect` with the existing credential. That host is not a trusted preview host, so the bypass header is omitted. Production does not need the preview bypass.
 6. Run `clearPreviewBypass` when you no longer use a protected preview. `disconnect` clears User Properties and does not remove the bypass.
 
@@ -69,7 +69,7 @@ A test only proves the credential and signature. It does not read the inbox.
 4. Run `syncRecruitingMail` once from the editor.
 5. Refresh Settings. A “Last successful synchronization” time appears only after Grow Track accepts that run. That is the first authorized mailbox sync. The Connected accounts line for Gmail OAuth stays “Gmail is not connected” because this path is not OAuth.
 
-Messages that name one saved application can move that application forward. A message that matches more than one application, or names no company, stays in “Review pending updates” and does not change a status. Statuses do not move backward. A document request or a recruiter follow-up does not by itself change the status.
+Messages that name one saved application can move that application forward. A message that matches more than one application, or names no company, stays in “Review pending updates” and does not change a status. The review row shows the company, role, and proposed status. Confirming it requires you to choose one of your existing applications. Statuses do not move backward. A document request or a recruiter follow-up does not by itself change the status. The synchronization counts do not include message text.
 
 ## Pause and disconnect
 

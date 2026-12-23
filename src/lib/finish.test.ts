@@ -4,11 +4,40 @@ import test from "node:test";
 import { canStartFromListing, safeApplyUrl } from "./application-status.ts";
 import { localAtsDraft } from "./ats/score.ts";
 import { openRemindersDue } from "./home-queues.ts";
-import { addReminder, reminderInstant, reminderKey } from "./reminders.ts";
+import { deliverReminder } from "./reminder-delivery.ts";
+import { addReminder, reminderDeliveryMode, reminderInstant, reminderKey } from "./reminders.ts";
 import { extractResumeLocally } from "./resume/local.ts";
 import { RESUME_MAX_BYTES, resumeFileProblem } from "./resume/upload-policy.ts";
 import { emptyGitHubData, emptyResume } from "./records.ts";
 import { isSameOrigin } from "./request-policy.ts";
+
+test("reminder email stays in the app unless a sender is configured, and the sender is not called in that case", async () => {
+  assert.equal(reminderDeliveryMode({}), "in_app");
+  assert.equal(reminderDeliveryMode({ RESEND_API_KEY: "re_testkey123", REMINDER_FROM_EMAIL: "reminders@example.com" }), "resend");
+  let called = false;
+  const skipped = await deliverReminder({
+    to: "person@example.com",
+    title: "Portfolio review",
+    dueAt: "2026-12-24T09:00",
+    timezone: "Asia/Kolkata",
+    env: {},
+    fetchImpl: async () => {
+      called = true;
+      return new Response(null, { status: 200 });
+    },
+  });
+  assert.equal(skipped, "in_app");
+  assert.equal(called, false);
+  const failed = await deliverReminder({
+    to: "person@example.com",
+    title: "Portfolio review",
+    dueAt: "2026-12-24T09:00",
+    timezone: "Asia/Kolkata",
+    env: { RESEND_API_KEY: "re_testkey123", REMINDER_FROM_EMAIL: "reminders@example.com" },
+    fetchImpl: async () => new Response("no", { status: 403 }),
+  });
+  assert.equal(failed, "failed");
+});
 
 test("local PDF extraction uses input, leaves unrecognized sections out and does not invent skills", () => {
   const result = extractResumeLocally("Jane Fixture\nSummary\nEngineer who writes tests and works on services.\nSkills: Python, SQL; Python\nExperience\nEngineer at Example\n• Added a regression test\nEducation\nBachelor of Engineering\nExample College\nLanguages\nTamil and English");

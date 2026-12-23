@@ -5,6 +5,9 @@ import { createReminder, signOut, updateReminder } from "@/app/dashboard/actions
 import { AppsScriptSettings } from "@/components/apps-script-settings";
 import { ThemeChoiceControl } from "@/components/theme-choice";
 import { loadProfile, requireUser } from "@/lib/dashboard-data";
+import { PROPOSED_STATUS_LABEL } from "@/lib/mail/recruiting";
+import { reminderDeliveryMode } from "@/lib/reminders";
+import type { MailStage } from "@/lib/types/database";
 
 export default function SettingsPage({
   searchParams,
@@ -40,6 +43,8 @@ async function Settings({
       {notice === "invalid" ? <p role="alert" className="text-sm text-warn">Add a title and a time that exists in the selected timezone.</p> : null}
       {notice === "limit" ? <p role="alert" className="text-sm text-warn">You have 30 reminders. Delete one to add another.</p> : null}
       {notice === "save" ? <p className="text-sm text-warn">The reminder could not be saved.</p> : null}
+      {notice === "review" ? <p role="alert" className="text-sm text-warn">That review item could not be linked. The application status was left unchanged.</p> : null}
+      {notice === "linked" ? <p className="text-sm text-muted">The recruitment update was linked. The status changes only when the proposed stage is allowed from the current status.</p> : null}
       <section>
         <h2 className="text-lg font-semibold">Account</h2>
         <p className="mt-2 text-sm text-muted">{user.email}</p>
@@ -66,7 +71,14 @@ async function Settings({
       </section>
       <section>
         <h2 className="text-lg font-semibold">Notifications</h2>
-        <p className="mt-2 text-sm text-muted">In-app alerts are available. Email delivery is not configured, so these reminders stay in the app.</p>
+        <p className="mt-2 text-sm text-muted">
+          {reminderDeliveryMode({
+            RESEND_API_KEY: process.env.RESEND_API_KEY,
+            REMINDER_FROM_EMAIL: process.env.REMINDER_FROM_EMAIL,
+          }) === "resend"
+            ? "Outgoing reminder email can use the configured Resend sender when a reminder is saved. This screen does not confirm that a message was delivered. The in-app reminder remains either way."
+            : "Outgoing reminder email is not configured. Reminders stay in the app. Mailbox synchronization and incoming recruitment tracking are separate."}
+        </p>
         <Link href="/dashboard/alerts" className="mt-2 inline-block text-sm text-primary">Job alerts</Link>
       </section>
       <section>
@@ -79,6 +91,9 @@ async function Settings({
         lastSuccess={mailSetup.lastSuccess}
         lastTest={mailSetup.lastTest}
         pending={mailSetup.pending}
+        applications={mailSetup.applications}
+        storedCount={mailSetup.storedCount}
+        reviewCount={mailSetup.reviewCount}
         storageReady={mailSetup.storageReady}
       />
       <section>
@@ -186,31 +201,61 @@ async function loadMailSetup(
     .maybeSingle();
   const { data: rows, error: pendingError } = await supabase
     .from("email_events")
-    .select("id, subject, detected_company, agent_trace_json, created_at")
+    .select("id, subject, detected_company, detected_role, classified_stage, agent_trace_json, created_at")
     .eq("user_id", userId)
     .is("application_id", null)
     .not("external_message_id", "is", null)
     .order("created_at", { ascending: false })
     .limit(20);
+  const { count: storedCount, error: storedError } = await supabase
+    .from("email_events")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .not("external_message_id", "is", null);
+  const { count: reviewCount, error: reviewError } = await supabase
+    .from("email_events")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .is("application_id", null)
+    .not("external_message_id", "is", null);
+  const { data: applicationRows, error: applicationError } = await supabase
+    .from("applications")
+    .select("id, status, manual_company, manual_title, jobs(company, title)")
+    .eq("user_id", userId)
+    .is("removed_at", null)
+    .order("last_updated", { ascending: false })
+    .limit(40);
   const pending = (rows ?? []).flatMap((row) => {
     const trace = row.agent_trace_json;
     const category = trace && typeof trace === "object" && "category" in trace ? String(trace.category ?? "review") : "review";
     const source = trace && typeof trace === "object" && "source" in trace ? trace.source : null;
     if (source !== "apps_script") return [];
+    const stage = String(row.classified_stage || "general_update") as MailStage;
     return [{
       id: String(row.id),
       subject: String(row.subject || "Recruitment email"),
       company: String(row.detected_company || "Unknown company"),
+      role: String(row.detected_role || "Role not stated"),
+      proposedStatus: PROPOSED_STATUS_LABEL[stage] ?? "Ambiguous recruitment update",
       category,
       createdAt: formatStamp(row.created_at) ?? "",
     }];
   });
+  const applications = (applicationRows ?? []).map((row) => {
+    const job = Array.isArray(row.jobs) ? row.jobs[0] : row.jobs;
+    const company = String(job?.company || row.manual_company || "Unknown company");
+    const role = String(job?.title || row.manual_title || "Untitled role");
+    return { id: String(row.id), label: `${company} · ${role} · ${row.status}` };
+  });
   return {
-    storageReady: !integrationError && !pendingError,
+    storageReady: !integrationError && !pendingError && !storedError && !reviewError && !applicationError,
     credentialActive: Boolean(integration && integration.status !== "revoked"),
     lastSuccess: formatStamp(integration?.last_success_at ?? null),
     lastTest: formatStamp(integration?.last_test_at ?? null),
+    storedCount: storedCount ?? 0,
+    reviewCount: reviewCount ?? 0,
     pending,
+    applications,
   };
 }
 

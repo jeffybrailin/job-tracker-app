@@ -315,7 +315,12 @@ function postJson_(payload) {
 
 function previewBypassFor_(endpoint) {
   if (!isTrustedPreviewEndpoint_(endpoint)) return "";
-  return PropertiesService.getScriptProperties().getProperty("GROW_TRACK_VERCEL_BYPASS") || "";
+  var scriptProperties = PropertiesService.getScriptProperties();
+  var userProperties = PropertiesService.getUserProperties();
+  return scriptProperties.getProperty("GROW_TRACK_VERCEL_BYPASS")
+    || scriptProperties.getProperty("VERCEL_BYPASS_SECRET")
+    || userProperties.getProperty("VERCEL_BYPASS_SECRET")
+    || "";
 }
 
 function isTrustedPreviewEndpoint_(endpoint) {
