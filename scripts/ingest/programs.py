@@ -101,6 +101,22 @@ PROGRAMS = [
         "title": "University of Tokyo UTRIP",
         "must_contain": ["UTRIP", "research internship"],
     },
+    {
+        "key": "iitk-surge",
+        "url": "https://surge.iitk.ac.in/",
+        "organization": "IIT Kanpur",
+        "organization_type": "university",
+        "title": "IIT Kanpur SURGE",
+        "must_contain": ["SURGE", "IIT Kanpur", "internship"],
+    },
+    {
+        "key": "cern-summer",
+        "url": "https://home.cern/summer-student-programme",
+        "organization": "CERN",
+        "organization_type": "research_institute",
+        "title": "CERN Summer Student Programme",
+        "must_contain": ["Summer Student Programme", "CERN"],
+    },
 ]
 
 

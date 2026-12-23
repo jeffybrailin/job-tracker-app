@@ -591,6 +591,7 @@ def main(argv: list[str] | None = None) -> int:
             failures += 1
         limit = int(source.get("rate_limit_per_minute") or 30)
         time.sleep(max(0.0, 60 / max(limit, 1)))
+    print(f"summary attempted={attempted} failed={failures}")
     if kind:
         if dry_run:
             print("dry-run finished; no database writes")

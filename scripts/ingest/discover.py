@@ -134,6 +134,24 @@ GREENHOUSE_CANDIDATES = [
     "betterment",
     "public",
     "zenoti",
+    "mercury",
+    "make",
+    "tavily",
+    "warp",
+    "attentive",
+    "yotpo",
+    "zoominfo",
+    "salesloft",
+    "veracode",
+    "celonis",
+    "monzo",
+    "n26",
+    "nubank",
+    "digit",
+    "remotecom",
+    "globalizationpartners",
+    "storyblok",
+    "glide",
 ]
 
 # Public SmartRecruiters company tokens. A token is registered only when the
@@ -145,6 +163,8 @@ SMARTRECRUITERS_CANDIDATES = [
     "Vodafone",
     "Deloitte",
     "Continental",
+    "Swiggy",
+    "Freshworks",
 ]
 
 # These boards returned HTTP 404 and stay disabled. Discovery must not turn them back on.
