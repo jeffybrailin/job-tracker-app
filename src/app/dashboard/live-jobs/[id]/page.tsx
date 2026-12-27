@@ -118,7 +118,7 @@ async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
           <p>{sourceProvenance({ sourceAts: job.source_ats, verificationStatus: job.verification_status, organizationType: job.organization_type })}.</p>
           <p>Source trust: {job.verification_status.replaceAll("_", " ")}.</p>
           <p>
-            <HealthMark availability={job.availability_state} linkHealth={job.link_health} checkedAt={job.health_checked_at} evidence={job.health_evidence} deadline={job.application_deadline} now={now} />
+            <HealthMark availability={job.availability_state} linkHealth={job.link_health} checkedAt={job.health_checked_at} evidence={job.health_evidence} deadline={job.application_deadline} listingStatus={job.listing_status} now={now} />
             {job.health_checked_at ? null : " The health agent has not checked this link yet."}
           </p>
           {job.health_evidence ? <p>{job.health_evidence}</p> : null}

@@ -309,6 +309,7 @@ export function healthSummary(input: {
   evidence: string | null;
   deadline: string | null;
   now: number;
+  listingStatus?: string | null;
 }) {
   if (!input.checkedAt) {
     return null;
@@ -329,8 +330,11 @@ export function healthSummary(input: {
   if (input.availability === "unknown") {
     return { label: "Unknown", detail, tone: "neutral" as const };
   }
+  if (input.listingStatus === "removed" && input.availability !== "open" && input.availability !== "closing_soon") {
+    return { label: "Removed", detail, tone: "expired" as const };
+  }
   if (input.availability === "requires_manual") {
-    return { label: "Requires review", detail, tone: "warning" as const };
+    return { label: "Needs review", detail, tone: "warning" as const };
   }
   if (input.availability === "closed") {
     return { label: "Application closed", detail, tone: "expired" as const };

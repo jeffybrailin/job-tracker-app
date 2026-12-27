@@ -37,7 +37,7 @@ async function Organization({ params }: { params: Promise<{ id: string }> }) {
       .neq("source_ats", "mail"),
     supabase
       .from("jobs")
-      .select("id, title, city, country, availability_state, link_health, health_checked_at, health_evidence, application_deadline, verification_status")
+      .select("id, title, city, country, availability_state, listing_status, link_health, health_checked_at, health_evidence, application_deadline, verification_status")
       .eq("organization_id", id)
       .neq("source_ats", "mail")
       .order("posted_at", { ascending: false })
@@ -109,6 +109,7 @@ async function Organization({ params }: { params: Promise<{ id: string }> }) {
                   checkedAt={job.health_checked_at}
                   evidence={job.health_evidence}
                   deadline={job.application_deadline}
+                  listingStatus={job.listing_status}
                   now={now}
                 />
                 {job.health_checked_at ? null : <span className="text-muted">Not checked yet.</span>}

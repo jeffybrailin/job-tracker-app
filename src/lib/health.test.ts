@@ -141,6 +141,25 @@ describe("opportunity health", () => {
       now,
     });
     assert.equal(summary?.label, "Verified open");
+    const removed = healthSummary({
+      availability: "requires_manual",
+      linkHealth: "working",
+      checkedAt: new Date(now).toISOString(),
+      evidence: "The source no longer lists this posting.",
+      deadline: null,
+      now,
+      listingStatus: "removed",
+    });
+    assert.equal(removed?.label, "Removed");
+    const review = healthSummary({
+      availability: "requires_manual",
+      linkHealth: "requires_verification",
+      checkedAt: new Date(now).toISOString(),
+      evidence: "The official list was complete and did not include this posting.",
+      deadline: null,
+      now,
+    });
+    assert.equal(review?.label, "Needs review");
     assert.equal(ACTION_LABELS.confirm, "Confirm submission");
     assert.equal(ACTION_LABELS.notYet, "Not yet");
     const draft = referralDraft({ title: "Summer student", company: "Example Lab", skills: ["Python", "Rust", "Go", "SQL"] });

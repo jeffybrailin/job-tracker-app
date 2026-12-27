@@ -223,6 +223,8 @@ export async function searchJobs(query: JobSearch = {}) {
       .in("availability_state", ["open", "closing_soon"])
       .not("listing_status", "in", "(closed,expired,removed)")
       .gte("health_checked_at", new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString());
+  } else if (query.availability === "removed") {
+    request = request.eq("listing_status", "removed");
   } else if (query.availability && ["open", "closing_soon", "closed", "expired", "upcoming", "paused", "unknown", "requires_manual"].includes(query.availability)) {
     request = request.eq("availability_state", query.availability);
   }

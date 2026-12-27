@@ -15,6 +15,7 @@ export function HealthMark({
   evidence,
   deadline,
   now,
+  listingStatus = null,
 }: {
   availability: string | null;
   linkHealth: string | null;
@@ -22,8 +23,9 @@ export function HealthMark({
   evidence: string | null;
   deadline: string | null;
   now: number;
+  listingStatus?: string | null;
 }) {
-  const summary = healthSummary({ availability, linkHealth, checkedAt, evidence, deadline, now });
+  const summary = healthSummary({ availability, linkHealth, checkedAt, evidence, deadline, now, listingStatus });
   if (!summary) {
     return null;
   }

@@ -169,7 +169,8 @@ export function LiveJobsBoard({
             <option value="closed">Closed</option>
             <option value="expired">Expired</option>
             <option value="unknown">Availability unknown</option>
-            <option value="requires_manual">Requires verification</option>
+            <option value="requires_manual">Needs review</option>
+            <option value="removed">Removed</option>
           </select>
         </label>
         <div className="col-span-2 flex items-end gap-2 xl:col-span-1">
@@ -267,7 +268,7 @@ export function LiveJobsBoard({
                 <span className={`mt-1 block font-mono text-[0.65rem] ${job.freshness_status.startsWith("New") ? "text-fresh" : "text-muted"}`}>
                   {timingLabel(job, now)}
                 </span>
-                <span className="mt-1 block"><HealthMark availability={job.availability_state} linkHealth={job.link_health} checkedAt={job.health_checked_at} evidence={job.health_evidence} deadline={job.application_deadline} now={now} /></span>
+                <span className="mt-1 block"><HealthMark availability={job.availability_state} linkHealth={job.link_health} checkedAt={job.health_checked_at} evidence={job.health_evidence} deadline={job.application_deadline} listingStatus={job.listing_status} now={now} /></span>
               </span>
             </button>
             <Link href={`/dashboard/live-jobs/${job.id}`} className="flex shrink-0 items-center justify-between border-t border-rule px-4 py-3 text-sm font-medium text-primary">
