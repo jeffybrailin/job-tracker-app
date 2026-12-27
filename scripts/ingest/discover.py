@@ -165,6 +165,7 @@ SMARTRECRUITERS_CANDIDATES = [
     "Continental",
     "Swiggy",
     "Freshworks",
+    "Whatfix",
 ]
 
 # These boards returned HTTP 404 and stay disabled. Discovery must not turn them back on.

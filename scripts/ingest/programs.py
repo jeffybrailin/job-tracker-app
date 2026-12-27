@@ -117,6 +117,22 @@ PROGRAMS = [
         "title": "CERN Summer Student Programme",
         "must_contain": ["Summer Student Programme", "CERN"],
     },
+    {
+        "key": "desy-summer",
+        "url": "https://summerstudents.desy.de/",
+        "organization": "DESY",
+        "organization_type": "research_institute",
+        "title": "DESY Summer Student Programme",
+        "must_contain": ["Summer Student Programme", "DESY"],
+    },
+    {
+        "key": "nist-surf",
+        "url": "https://www.nist.gov/surf",
+        "organization": "NIST",
+        "organization_type": "research_institute",
+        "title": "NIST Summer Undergraduate Research Fellowship",
+        "must_contain": ["Summer Undergraduate Research Fellowship", "NIST"],
+    },
 ]
 
 

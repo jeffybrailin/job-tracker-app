@@ -243,7 +243,7 @@ def fetch_exact(page_url: str) -> tuple[int | str, str]:
             return response.status, response.read(1_000_000).decode("utf-8", "replace")
     except urllib.error.HTTPError as error:
         return error.code, ""
-    except (urllib.error.URLError, TimeoutError) as error:
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
         return error.__class__.__name__, ""
 
 
