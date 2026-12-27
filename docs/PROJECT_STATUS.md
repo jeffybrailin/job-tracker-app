@@ -255,3 +255,25 @@ Remaining release action, not done: merge the reviewed feature branch into the d
 Beta-launch readiness: 6 / 10 = 60%. Gate 9 stays pass. The 2026-12-27 hosted count is 9,448 confirmed open. Gates 6, 7, 8, and 10 stay failed.
 
 The product is usable for a signed-in person reviewing stored jobs and their own applications. Unattended updates wait until the default branch runs these workflows. Email delivery and a production deployment of this branch are not done.
+
+## Milestone I
+
+Checked on 2026-12-27. No catalog rows were inserted. The score stays 34 / 40 = 85%. Beta stays 6 / 10 = 60%. Production stays NO-GO. Draft PR #1 was not merged.
+
+A read-only count on `dnowwxovvgnqvtjlldmm` returned the same catalog as the 2026-12-27 recount above: 15,105 stored jobs, 9,448 confirmed open within 7 days, 736 confirmed open with `country = 'India'`, 113 hiring organizations, 4 enabled startup sources, 13 enabled university or research-institute sources, and 0 email events. Confirmed-open internship or research internship rows with a named country other than India: 52. Confirmed-open research internships: 6. The internships page can also list visiting programmes and fellowships that are not confirmed open. That wider stored set is 139 rows and is not the confirmed-open count.
+
+Startup organizations remain Linear, Notion, Ramp, Razorpay, and Vercel. Razorpay has no verified opening count and no enabled source. Vercel has 0 verified openings. CRED, Groww, and Swiggy are not stored as startups and are not listed on the new directory.
+
+What shipped in the app, without a new migration:
+
+- Match explanations on the overview and on a job. The percent uses the existing weights. Graduation year and a funding preference are shown as notes and are not scored. A stated eligibility conflict still hides the percent. The text says the percent is not a chance of being hired.
+- `/dashboard/internships` groups stored named-country listings into open, upcoming, closed, and uncertain. Open requires a verified source and availability open or closing soon. An unverified programme stays uncertain. India eligibility is shown only when the row states it.
+- `/dashboard/startups` lists organizations stored as startups. Hiring now still requires `verified_active_openings` greater than 0. A careers page is not treated as hiring. Fresher, internship, and remote figures use at most 1,000 job rows.
+- `/dashboard/copilot` answers from stored resume, job, and application fields. A configured Gemini or Groq key may rephrase those notes after consent. A rewrite that adds eligibility or a selection guarantee is discarded. The local answer remains. The route does not mark an application applied.
+- Application tracking shows interview conversion only after a row has reached applied, plus follow-up text, a closure note, and the existing status history. A manual add is refused when the same company and role are already tracked. Applied still requires an explicit confirmation or a unique high-confidence email match.
+- Resume studio keeps up to six extracted copies in the profile, accepts PDF and DOCX, and does not store the original file. A downloaded text resume keeps the stored summary, skills, experience, and education. A suggested bullet is included only when its previous text is already on the resume.
+- The sidebar adds Internships, Startups, and Copilot. The overview shows seven UTC days of status events, saved and outcome counts, and the overlap between profile skills and resume skills. No earlier skill snapshot is stored, so no trend is shown. Job alerts stay in the app. Email digests are not sent.
+
+Local checks after those changes: `npm test` 86 pass, `python -m unittest ingest.test_rules ingest.test_batch_verify` 60 pass, `npm run lint` pass, `npm run typecheck` pass, `npm run build` pass on Next.js 16.5.0, Playwright 6 pass. The browser suite does not open the three new pages. Playwright sets the Gemini and Groq keys empty, so the optional rephrase path was not called.
+
+Still unmet: criterion 36, India confirmed open at 1,000, 50 confirmed-open research internships, hosted onboarding and reminder writes, schedules on the default branch, a stored recruitment message plus email reminder delivery, and a production deployment of this branch.
