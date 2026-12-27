@@ -169,7 +169,10 @@ describe("interface state", () => {
     assert.deepEqual(NAV_ITEMS.map((item) => item.label), [
       "Overview",
       "Explore",
+      "Internships",
+      "Startups",
       "Applications",
+      "Copilot",
       "Resume studio",
       "Email tracking",
       "Job alerts",

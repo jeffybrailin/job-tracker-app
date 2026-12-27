@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { StatusBadge } from "@/components/ui/badge";
 import { APPLICATION_STATUSES, SOURCE_LABEL, safeApplyUrl, statusLabel } from "@/lib/application-status";
+import { closureAlert, followUpSuggestion, interviewConversion, outcomeCounts } from "@/lib/career-platform";
 import type { DeskCard } from "@/lib/dashboard-data";
 import type { ApplicationStatus } from "@/lib/types/database";
 
@@ -38,7 +39,7 @@ export type ManagedApplication = {
   history: { id: string; previous: string | null; next: string; source: string; at: string }[];
 };
 
-export function ApplicationsManager({ rows }: { rows: ManagedApplication[] }) {
+export function ApplicationsManager({ rows, now }: { rows: ManagedApplication[]; now: number }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<ApplicationStatus | "all">("all");
   const [sort, setSort] = useState<"updated" | "company" | "status">("updated");
@@ -84,8 +85,16 @@ export function ApplicationsManager({ rows }: { rows: ManagedApplication[] }) {
     listingStatus: row.listingStatus,
   }));
 
+  const counts = outcomeCounts(rows.map((row) => row.status));
+  const conversion = interviewConversion(rows.map((row) => row.status));
   return (
     <div className="mt-6">
+      <p className="mb-3 text-sm text-muted">
+        {conversion
+          ? `Interview conversion is ${conversion.percent}% (${conversion.interviews} of ${conversion.considered} applications that reached Applied or later). Saved and started roles are not included.`
+          : "Interview conversion is not shown yet. Saved and started roles are not counted as applied."}
+        {` Offers ${counts.offer}. Rejections ${counts.rejected}.`}
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         {APPLICATION_STATUSES.map((item) => (
           <span key={item} className="rounded-full bg-surface px-2.5 py-1 text-xs text-muted">
@@ -131,7 +140,7 @@ export function ApplicationsManager({ rows }: { rows: ManagedApplication[] }) {
       ) : (
         <ul className="mt-4 divide-y divide-rule rounded-[10px] border border-rule bg-card">
           {visible.map((row) => (
-            <ApplicationRow key={row.id} row={row} />
+            <ApplicationRow key={row.id} row={row} now={now} />
           ))}
         </ul>
       )}
@@ -159,11 +168,13 @@ export function ApplicationsManager({ rows }: { rows: ManagedApplication[] }) {
   );
 }
 
-function ApplicationRow({ row }: { row: ManagedApplication }) {
+function ApplicationRow({ row, now }: { row: ManagedApplication; now: number }) {
   const [open, setOpen] = useState(false);
   const [statusState, statusAction, statusPending] = useActionState(setApplicationStatus, initial);
   const [noteState, noteAction, notePending] = useActionState(saveApplicationNotes, initial);
   const link = safeApplyUrl(row.applyUrl);
+  const closed = closureAlert(row.status, row.availability, row.listingStatus);
+  const suggestion = followUpSuggestion({ status: row.status, updatedAt: row.updated, now, availability: row.availability, listingStatus: row.listingStatus });
   return (
     <li id={`application-${row.id}`} className="px-4 py-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -178,6 +189,8 @@ function ApplicationRow({ row }: { row: ManagedApplication }) {
         {link ? <a href={link} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-[9px] px-3 text-sm font-medium text-primary">Open listing</a> : null}
       </div>
       <AvailabilityNote availability={row.availability} listingStatus={row.listingStatus} status={row.status} />
+      {closed ? <p className="mt-1 text-[13px] text-stale">{closed}</p> : null}
+      <p className="mt-1 text-[13px] text-muted">{suggestion}</p>
       {row.deadline ? <p className="mt-1 font-mono text-[12px] text-muted">Deadline {row.deadline.slice(0, 10)}</p> : null}
       {row.needsReview ? <ApplicationReview applicationId={row.id} applyUrl={row.applyUrl} /> : null}
       {row.needsHistoryReview ? <ApplicationReview applicationId={row.id} applyUrl={row.applyUrl} variant="history" /> : null}

@@ -1,7 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { isSameOrigin } from "@/lib/request-policy";
 import pdfParse from "pdf-parse/lib/pdf-parse.js";
+import { rememberResume, resumeHasContent } from "@/lib/career-platform";
+import { parseStudentProfile } from "@/lib/opportunity";
+import { parseResume } from "@/lib/records";
 import { createClient } from "@/lib/supabase/server";
+import { docxToText } from "@/lib/resume/docx";
 import { extractResumeLocally } from "@/lib/resume/local";
 import { parseResumeText } from "@/lib/resume/extract";
 import { RESUME_REQUEST_LIMIT, resumeFileProblem } from "@/lib/resume/upload-policy";
@@ -37,7 +42,7 @@ export async function POST(request: Request) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return reply({ error: "Sign in required." }, 401);
   if (Number(request.headers.get("content-length")) > RESUME_REQUEST_LIMIT) {
-    return reply({ error: "Choose a PDF that is 4 MB or smaller." }, 413);
+    return reply({ error: "Choose a resume that is 4 MB or smaller." }, 413);
   }
 
   let form: FormData | null;
@@ -45,29 +50,41 @@ export async function POST(request: Request) {
     form = await readForm(request);
   } catch (error) {
     return error instanceof RangeError
-      ? reply({ error: "Choose a PDF that is 4 MB or smaller." }, 413)
-      : reply({ error: "The upload could not be read. Please choose the PDF again." }, 400);
+      ? reply({ error: "Choose a resume that is 4 MB or smaller." }, 413)
+      : reply({ error: "The upload could not be read. Please choose the file again." }, 400);
   }
   const file = form?.get("file");
-  if (!(file instanceof File)) return reply({ error: "Choose a PDF resume." }, 400);
+  if (!(file instanceof File)) return reply({ error: "Choose a PDF or DOCX resume." }, 400);
   const problem = resumeFileProblem(file);
   if (problem) return reply({ error: problem }, 400);
   const buffer = Buffer.from(await file.arrayBuffer());
-  if (buffer.subarray(0, 5).toString("ascii") !== "%PDF-") {
-    return reply({ error: "That file is not a readable PDF." }, 422);
+  const docx = /\.docx$/i.test(file.name);
+  let raw = "";
+  if (docx) {
+    if (buffer.subarray(0, 2).toString("ascii") !== "PK") {
+      return reply({ error: "That file is not a readable DOCX." }, 422);
+    }
+    try {
+      raw = docxToText(buffer);
+    } catch (error) {
+      return reply({ error: error instanceof Error ? error.message : "That DOCX could not be read." }, 422);
+    }
+  } else {
+    if (buffer.subarray(0, 5).toString("ascii") !== "%PDF-") {
+      return reply({ error: "That file is not a readable PDF." }, 422);
+    }
+    let parsedPdf: Awaited<ReturnType<typeof pdfParse>>;
+    try {
+      parsedPdf = await pdfParse({ data: new Uint8Array(buffer), isEvalSupported: false }, { max: 25 });
+    } catch {
+      return reply({ error: "That PDF could not be read. Export a new, unlocked PDF and try again." }, 422);
+    }
+    if (parsedPdf.numpages > 25) return reply({ error: "Choose a PDF with 25 pages or fewer." }, 422);
+    raw = parsedPdf.text ?? "";
   }
-  let parsedPdf: Awaited<ReturnType<typeof pdfParse>>;
-  try {
-    // Give PDF.js its own typed array and disable runtime font evaluation.
-    parsedPdf = await pdfParse({ data: new Uint8Array(buffer), isEvalSupported: false }, { max: 25 });
-  } catch {
-    return reply({ error: "That PDF could not be read. Export a new, unlocked PDF and try again." }, 422);
-  }
-  if (parsedPdf.numpages > 25) return reply({ error: "Choose a PDF with 25 pages or fewer." }, 422);
 
   let resume;
   let method: "local" | "ai" = "local";
-  const raw = parsedPdf.text ?? "";
   if (form?.get("ai_consent") === "yes" && (process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY)) {
     try {
       resume = (await parseResumeText(raw)).resume;
@@ -84,9 +101,25 @@ export async function POST(request: Request) {
     }
   }
 
+  const { data: existing, error: readError } = await supabase
+    .from("profiles")
+    .select("parsed_resume_json, student_profile_json")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (readError) return reply({ error: "The resume could not be saved. Please try again." }, 503);
+  const student = parseStudentProfile(existing?.student_profile_json);
+  const previous = parseResume(existing?.parsed_resume_json);
+  const savedAt = new Date().toISOString();
+  let versions = student.resumeVersions;
+  if (resumeHasContent(previous)) {
+    versions = rememberResume(versions, { id: randomUUID(), label: "Earlier import", savedAt, resume: previous });
+  }
+  const label = file.name.replace(/[^\w. -]+/g, "").slice(0, 80) || (docx ? "DOCX import" : "PDF import");
+  versions = rememberResume(versions, { id: randomUUID(), label, savedAt, resume });
   const { error } = await supabase.from("profiles").upsert({
     user_id: user.id,
     parsed_resume_json: resume,
+    student_profile_json: { ...student, resumeVersions: versions },
   }, { onConflict: "user_id" });
   if (error) return reply({ error: "The resume could not be saved. Please try again." }, 503);
 

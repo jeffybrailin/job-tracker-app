@@ -47,12 +47,12 @@ test("sign in, save career setup, revisit preferences, and import a PDF", async 
   await page.getByLabel("Preferred roles").fill("Platform engineer");
   await page.getByLabel("Skills").fill("Python, SQL");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
-  const file = page.getByLabel("Resume PDF", { exact: true });
+  const file = page.getByLabel("Resume file", { exact: true });
   await file.setInputFiles({ name: "test.pdf", mimeType: "application/pdf", buffer: Buffer.from("Not a PDF") });
-  await page.getByRole("button", { name: "Import PDF" }).click();
+  await page.getByRole("button", { name: "Import resume" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "not a readable PDF" })).toBeVisible();
   await file.setInputFiles({ name: "fixture-resume.pdf", mimeType: "application/pdf", buffer: resumePdf() });
-  await page.getByRole("button", { name: "Import PDF" }).click();
+  await page.getByRole("button", { name: "Import resume" }).click();
   await expect(page.getByText("Resume imported.", { exact: false })).toBeVisible();
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByRole("button", { name: "Show opportunities" }).click();

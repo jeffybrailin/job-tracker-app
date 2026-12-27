@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useResumeVersion } from "@/app/dashboard/actions";
 import { ResumeUpload } from "@/components/resume-upload";
 import { Button } from "@/components/ui/button";
-import type { GitHubData, ParsedResume, TailoredBullet } from "@/lib/types/database";
+import { resumeReadability, tailoredResumeText } from "@/lib/career-platform";
+import type { GitHubData, ParsedResume, ResumeVersion, TailoredBullet } from "@/lib/types/database";
 
 type ScoreResponse = {
   ats_score: number;
@@ -35,6 +37,7 @@ export function AtsStudio({
   resume,
   github,
   jobs,
+  versions,
 }: {
   jobId: string | null;
   company: string;
@@ -43,6 +46,7 @@ export function AtsStudio({
   resume: ParsedResume;
   github: GitHubData;
   jobs: StudioJob[];
+  versions: ResumeVersion[];
 }) {
   const router = useRouter();
   const [currentResume, setCurrentResume] = useState(resume);
@@ -104,6 +108,17 @@ export function AtsStudio({
     setCopied(label);
   }
 
+  function downloadResume() {
+    const text = tailoredResumeText(currentResume, result && !result.error ? { summary: result.tailored_summary, bullets: result.bullets } : undefined);
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "grow-track-resume.txt";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   const markdown = result
     ? [`## Summary`, result.tailored_summary, "", "## Bullets", ...result.bullets.map((bullet) => `- ${bullet.after}`)].join("\n")
     : "";
@@ -127,6 +142,26 @@ export function AtsStudio({
         </p>
         {currentResume.skills.length > 0 ? (
           <p className="mt-3 text-[13px] text-muted">{currentResume.skills.slice(0, 12).join(" · ")}</p>
+        ) : null}
+        <ul className="mt-3 space-y-1 text-[13px] text-muted">
+          {resumeReadability(currentResume).map((note) => <li key={note}>{note}</li>)}
+        </ul>
+        {versions.length > 0 ? (
+          <div className="mt-4">
+            <h3 className="text-sm font-semibold text-ink">Saved versions</h3>
+            <ul className="mt-2 divide-y divide-rule border border-rule">
+              {versions.map((version) => (
+                <li key={version.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                  <span className="text-[13px] text-ink">{version.label} · {version.savedAt.slice(0, 10)}</span>
+                  <form action={useResumeVersion}>
+                    <input type="hidden" name="version_id" value={version.id} />
+                    <Button type="submit" size="sm" variant="outline">Use this version</Button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[13px] text-muted">Using a version restores that extracted copy. It does not change the other copies.</p>
+          </div>
         ) : null}
         <div className="mt-4">
           <ResumeUpload allowAi onImported={(next) => { setCurrentResume(next); setResult(null); router.refresh(); }} />
@@ -206,6 +241,7 @@ export function AtsStudio({
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <Button type="button" variant="outline" size="sm" onClick={() => copy("Markdown", markdown)}>Copy Markdown</Button>
                 <Button type="button" variant="outline" size="sm" onClick={() => copy("plain text", plain)}>Copy plain text</Button>
+                <Button type="button" variant="outline" size="sm" onClick={downloadResume}>Download text resume</Button>
                 {copied ? <span className="text-xs text-fresh">Copied {copied}</span> : null}
               </div>
             </>

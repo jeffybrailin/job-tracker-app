@@ -53,6 +53,8 @@ test("validate empty, oversized and non-PDF uploads", () => {
   assert(resumeFileProblem({ name: "empty.pdf", type: "", size: 0 }));
   assert(resumeFileProblem({ name: "huge.pdf", type: "application/pdf", size: RESUME_MAX_BYTES + 1 }));
   assert.equal(resumeFileProblem({ name: "resume.PDF", type: "application/pdf", size: RESUME_MAX_BYTES }), null);
+  assert.equal(resumeFileProblem({ name: "resume.docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: 1200 }), null);
+  assert(resumeFileProblem({ name: "resume.doc", type: "application/msword", size: 1200 }));
 });
 
 test("analysis never matches Java inside JavaScript or credits empty evidence", () => {

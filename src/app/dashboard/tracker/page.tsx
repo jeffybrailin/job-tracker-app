@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { ApplicationsManager, type ManagedApplication } from "@/components/applications-manager";
 import { PageHeader } from "@/components/page-header";
 import { needsHistoryReview, needsSubmissionReview } from "@/lib/application-status";
-import { requireUser } from "@/lib/dashboard-data";
+import { requestTime, requireUser } from "@/lib/dashboard-data";
 import { createClient } from "@/lib/supabase/server";
 import type { ApplicationStatus } from "@/lib/types/database";
 
@@ -15,7 +15,7 @@ export default function TrackerPage() {
 }
 
 async function Tracker() {
-  const { user } = await requireUser();
+  const [{ user }, now] = await Promise.all([requireUser(), requestTime()]);
   const supabase = await createClient();
   const [{ data, error }, { data: events, error: eventError }] = await Promise.all([
     supabase
@@ -84,7 +84,7 @@ async function Tracker() {
         title="Applications"
         description="Saved roles stay saved until you confirm that you submitted an application."
       />
-      <ApplicationsManager rows={rows} />
+      <ApplicationsManager rows={rows} now={now} />
     </div>
   );
 }

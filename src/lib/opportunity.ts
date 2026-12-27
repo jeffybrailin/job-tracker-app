@@ -1,4 +1,5 @@
-import type { Job } from "@/lib/types/database";
+import { parseResumeVersions } from "./career-platform.ts";
+import type { Job, ResumeVersion } from "@/lib/types/database";
 
 export const OPPORTUNITY_TYPES = [
   "job",
@@ -142,6 +143,7 @@ export interface StudentProfile {
   industries: string[];
   onboardingStatus: "" | "completed" | "skipped";
   reminders: ProfileReminder[];
+  resumeVersions: ResumeVersion[];
 }
 
 export interface ProfileReminder {
@@ -171,6 +173,8 @@ export interface OpportunityFacts {
   workArrangement: string | null;
   remoteEligibility: string | null;
   fundingDetails: string | null;
+  stipendMin?: number | null;
+  stipendMax?: number | null;
   applicationDeadline: string | null;
   listingStatus: ListingStatus;
   companyType: string;
@@ -220,6 +224,7 @@ export function emptyStudentProfile(): StudentProfile {
     industries: [],
     onboardingStatus: "",
     reminders: [],
+    resumeVersions: [],
   };
 }
 
@@ -255,6 +260,7 @@ export function parseStudentProfile(value: unknown): StudentProfile {
     industries: list("industries"),
     onboardingStatus: row.onboardingStatus === "completed" || row.onboardingStatus === "skipped" ? row.onboardingStatus : "",
     reminders: parseReminders(row.reminders),
+    resumeVersions: parseResumeVersions(row.resumeVersions),
   };
 }
 
@@ -597,13 +603,25 @@ export function profileHasPreferences(profile: StudentProfile) {
   );
 }
 
+export type ScoreLine = {
+  label: string;
+  weight: number;
+  matched: number;
+  detail: string;
+};
+
 export type MatchScore = {
   percent: number | null;
   reasons: string[];
   missing: string[];
   blocked: boolean;
   excluded: boolean;
+  calculation: ScoreLine[];
 };
+
+function scoreLine(label: string, weight: number, score: number, detail: string): ScoreLine & { score: number } {
+  return { label, weight, score, matched: Math.round(score * 100), detail };
+}
 
 const EMPLOYMENT_WEIGHTS = { skills: 40, experience: 20, interests: 15, location: 15, freshness: 10 };
 const RESEARCH_WEIGHTS = { skills: 15, experience: 0, interests: 40, location: 15, freshness: 10, education: 20 };
@@ -642,6 +660,7 @@ export function scoreOpportunity(profile: StudentProfile, opportunity: Opportuni
       missing: [],
       blocked: false,
       excluded: true,
+      calculation: [],
     };
   }
   const eligibility = evaluateEligibility(profile, opportunity);
@@ -652,16 +671,17 @@ export function scoreOpportunity(profile: StudentProfile, opportunity: Opportuni
       missing: [],
       blocked: true,
       excluded: false,
+      calculation: [],
     };
   }
   const research = isResearchOpportunity(opportunity);
   const weights = research ? RESEARCH_WEIGHTS : EMPLOYMENT_WEIGHTS;
-  const parts: { weight: number; score: number }[] = [];
+  const parts: (ScoreLine & { score: number })[] = [];
   const skillFacts = listedSkills(profile, opportunity);
   if (skillFacts.known.length > 0 && skillFacts.required.length > 0) {
-    parts.push({ weight: weights.skills, score: skillFacts.matchedRequired.length / skillFacts.required.length });
+    parts.push(scoreLine("Skills", weights.skills, skillFacts.matchedRequired.length / skillFacts.required.length, `${skillFacts.matchedRequired.length} of ${skillFacts.required.length} stated skills matched.`));
   } else if (skillFacts.known.length > 0 && skillFacts.hits.length > 0) {
-    parts.push({ weight: weights.skills, score: Math.min(1, skillFacts.hits.length / skillFacts.known.length) });
+    parts.push(scoreLine("Skills", weights.skills, Math.min(1, skillFacts.hits.length / skillFacts.known.length), `${skillFacts.hits.length} of your skills appear in the listing text.`));
   }
   const band = opportunity.experienceBand.toLowerCase();
   const bandKnown = band.length > 0 && !band.includes("not stated");
@@ -671,7 +691,8 @@ export function scoreOpportunity(profile: StudentProfile, opportunity: Opportuni
     const senior = /5\+|senior|8\+|lead/.test(band);
     const early = profile.careerStage === "college" || profile.careerStage === "recent_graduate" || profile.careerStage === "researcher";
     const score = early ? (fresher ? 1 : senior ? 0.25 : 0.55) : fresher ? 0.45 : senior ? 0.85 : 0.7;
-    parts.push({ weight: weights.experience, score });
+    const stage = profile.careerStage || (profile.graduationYear ? `graduation year ${profile.graduationYear}` : "your saved stage");
+    parts.push(scoreLine("Experience", weights.experience, score, `Listing band “${opportunity.experienceBand}” compared with ${stage}.`));
   }
   const interestKnown = profile.researchInterests.length > 0 || profile.preferredRoles.length > 0 || profile.industries.length > 0 || profile.lookingFor.length > 0;
   if (interestKnown) {
@@ -680,7 +701,7 @@ export function scoreOpportunity(profile: StudentProfile, opportunity: Opportuni
     const industryHit = profile.industries.some((industry) => `${opportunity.title} ${opportunity.description} ${opportunity.company}`.toLowerCase().includes(industry.toLowerCase()));
     const hits = [roleHit, fieldHit, industryHit].filter(Boolean).length;
     const asked = [profile.preferredRoles.length > 0, profile.researchInterests.length > 0, profile.industries.length > 0].filter(Boolean).length;
-    if (asked > 0) parts.push({ weight: weights.interests, score: hits / asked });
+    if (asked > 0) parts.push(scoreLine("Interests", weights.interests, hits / asked, `${hits} of ${asked} stated interests appear in the listing.`));
   }
   const placeKnown = profile.preferredCountries.length > 0 || profile.workArrangements.length > 0 || profile.lookingFor.includes("remote");
   if (placeKnown && (opportunity.country || opportunity.workArrangement)) {
@@ -689,19 +710,37 @@ export function scoreOpportunity(profile: StudentProfile, opportunity: Opportuni
     const countryFit = Boolean(opportunity.country && profile.preferredCountries.some((country) => country.toLowerCase() === opportunity.country?.toLowerCase()));
     const countryMiss = Boolean(opportunity.country && profile.preferredCountries.length > 0 && !countryFit);
     const score = remoteFit || countryFit ? 1 : countryMiss ? 0.2 : 0.5;
-    parts.push({ weight: weights.location, score });
+    parts.push(scoreLine("Location", weights.location, score, remoteFit ? "The listing is remote and you asked for remote." : countryFit ? "The listing country matches a country you saved." : "Location was only partly comparable."));
   }
   if (research && profile.degree && opportunity.educationLevel) {
-    parts.push({ weight: RESEARCH_WEIGHTS.education, score: degreeCompatible(profile.degree, opportunity.educationLevel) ? 1 : 0.3 });
+    const compatible = degreeCompatible(profile.degree, opportunity.educationLevel);
+    parts.push(scoreLine("Education", RESEARCH_WEIGHTS.education, compatible ? 1 : 0.3, compatible ? "Your degree matches the stated level." : "Your degree does not match the stated level."));
   }
   const fresh = opportunity.listingStatus === "open" || opportunity.listingStatus === "closing_soon" ? 1 : opportunity.listingStatus === "upcoming" ? 0.7 : 0.5;
-  if (parts.length > 0) parts.push({ weight: weights.freshness, score: fresh });
+  if (parts.length > 0) parts.push(scoreLine("Freshness", weights.freshness, fresh, `Listing state is ${opportunity.listingStatus.replaceAll("_", " ")}.`));
   const weightTotal = parts.reduce((sum, part) => sum + part.weight, 0);
   const percent = weightTotal > 0 ? Math.round((parts.reduce((sum, part) => sum + part.weight * part.score, 0) / weightTotal) * 100) : null;
   const notes = [...reasons];
+  if (profile.graduationYear && /^\d{4}$/.test(profile.graduationYear) && !opportunity.educationLevel) {
+    notes.push(`Graduation year ${profile.graduationYear} is saved. This listing does not state a graduation-year rule, so that year was left out of the score.`);
+  }
+  if (profile.fundingPreference.trim()) {
+    const stipend = opportunity.stipendMin != null ? `a stipend from ${opportunity.stipendMin}${opportunity.stipendMax != null ? ` to ${opportunity.stipendMax}` : ""}` : "";
+    const stated = [opportunity.fundingDetails, stipend].filter(Boolean).join("; ");
+    notes.push(stated
+      ? `Funding preference “${profile.fundingPreference}” was not scored. The listing states ${stated}.`
+      : `Funding preference “${profile.fundingPreference}” was not scored because stipend and funding are not stated.`);
+  }
   if (percent === null) notes.push("Not enough stated profile or listing detail to score this role.");
   else notes.push("This score compares the listing with details you entered. It is not a probability of being hired.");
-  return { percent, reasons: notes, missing: skillFacts.known.length > 0 ? skillFacts.missing : [], blocked: false, excluded: false };
+  return {
+    percent,
+    reasons: notes,
+    missing: skillFacts.known.length > 0 ? skillFacts.missing : [],
+    blocked: false,
+    excluded: false,
+    calculation: parts.map(({ label, weight, matched, detail }) => ({ label, weight, matched, detail })),
+  };
 }
 
 export function jobToFacts(job: Job): OpportunityFacts {
@@ -722,6 +761,8 @@ export function jobToFacts(job: Job): OpportunityFacts {
     workArrangement: job.work_arrangement,
     remoteEligibility: job.remote_eligibility,
     fundingDetails: job.funding_details,
+    stipendMin: job.stipend_min,
+    stipendMax: job.stipend_max,
     applicationDeadline: job.application_deadline,
     listingStatus: job.listing_status as OpportunityFacts["listingStatus"],
     companyType: job.company_type,

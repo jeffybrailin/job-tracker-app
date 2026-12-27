@@ -46,6 +46,7 @@ async function Studio({ searchParams }: { searchParams: Promise<{ job?: string }
           resume={record.parsed_resume_json}
           github={record.github_data_json}
           jobs={jobs}
+          versions={record.student_profile_json.resumeVersions}
         />
       </div>
     </div>

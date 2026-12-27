@@ -70,6 +70,13 @@ export interface ParsedResume {
   projects: ParsedProject[];
 }
 
+export interface ResumeVersion {
+  id: string;
+  label: string;
+  savedAt: string;
+  resume: ParsedResume;
+}
+
 export interface StudentProfile {
   college: string;
   country: string;
@@ -90,6 +97,7 @@ export interface StudentProfile {
   industries: string[];
   onboardingStatus: "" | "completed" | "skipped";
   reminders: ProfileReminder[];
+  resumeVersions: ResumeVersion[];
 }
 
 export interface ProfileReminder {

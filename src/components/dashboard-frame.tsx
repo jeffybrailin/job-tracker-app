@@ -6,10 +6,13 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import {
   Bell,
   Briefcase,
+  Building2,
   FileText,
+  Globe,
   LayoutDashboard,
   Mail,
   Menu,
+  MessagesSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -36,7 +39,10 @@ import {
 const icons: Record<(typeof NAV_ITEMS)[number]["href"], LucideIcon> = {
   "/dashboard": LayoutDashboard,
   "/dashboard/live-jobs": Search,
+  "/dashboard/internships": Globe,
+  "/dashboard/startups": Building2,
   "/dashboard/tracker": Briefcase,
+  "/dashboard/copilot": MessagesSquare,
   "/dashboard/ats-studio": FileText,
   "/dashboard/mail-agents": Mail,
   "/dashboard/alerts": Bell,
@@ -193,7 +199,7 @@ export function DashboardFrame({
             {collapsed ? null : <span className="truncate font-wordmark text-[15px] font-semibold">Grow Track</span>}
           </Link>
         </div>
-        <nav className="flex flex-1 flex-col gap-0.5 px-2" aria-label="Dashboard navigation">
+        <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2" aria-label="Dashboard navigation">
           {NAV_ITEMS.map((link) => (
             <NavLink key={link.href} href={link.href} label={link.label} pathname={pathname} collapsed={collapsed} />
           ))}

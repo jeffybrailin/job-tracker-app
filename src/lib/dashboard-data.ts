@@ -527,6 +527,21 @@ export async function loadDesk(userId: string) {
   };
 }
 
+export async function loadCareerActivity(userId: string) {
+  const supabase = await createClient();
+  const [applications, events] = await Promise.all([
+    supabase.from("applications").select("status").eq("user_id", userId).is("removed_at", null).limit(500),
+    supabase.from("application_status_events").select("created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(400),
+  ]);
+  if (applications.error || events.error) {
+    return { statuses: [] as string[], events: [] as string[] };
+  }
+  return {
+    statuses: (applications.data ?? []).map((row) => String(row.status)),
+    events: (events.data ?? []).map((row) => String(row.created_at)),
+  };
+}
+
 function embedJob(value: unknown) {
   const row = Array.isArray(value) ? value[0] : value;
   if (!row || typeof row !== "object") {

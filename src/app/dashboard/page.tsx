@@ -3,7 +3,8 @@ import { Suspense } from "react";
 import { ApplicationReview } from "@/components/application-review";
 import { AvailabilityNote } from "@/components/availability-note";
 import { StatusBadge } from "@/components/ui/badge";
-import { loadDesk, loadHomeQueues, loadJobs, loadProfile, requestTime, requireUser, searchJobs } from "@/lib/dashboard-data";
+import { interviewConversion, outcomeCounts, skillOverlap, weeklyActivity } from "@/lib/career-platform";
+import { loadCareerActivity, loadDesk, loadHomeQueues, loadJobs, loadProfile, requestTime, requireUser, searchJobs } from "@/lib/dashboard-data";
 import { openRemindersDue } from "@/lib/home-queues";
 import { postedLabel } from "@/lib/jobs";
 import { jobToFacts, profileHasPreferences, scoreOpportunity } from "@/lib/opportunity";
@@ -19,11 +20,12 @@ export default function DashboardPage() {
 async function Overview() {
   const { user } = await requireUser();
   const now = await requestTime();
-  const [desk, jobs, profile, queues] = await Promise.all([
+  const [desk, jobs, profile, queues, activity] = await Promise.all([
     loadDesk(user.id),
     loadJobs(),
     loadProfile(user.id),
     loadHomeQueues(user.id, now),
+    loadCareerActivity(user.id),
   ]);
   const student = profile?.student_profile_json ?? null;
   const guided = student ? profileHasPreferences(student) : false;
@@ -50,11 +52,41 @@ async function Overview() {
 
   const attention = desk.cards.filter((card) => card.needsReview || card.needsHistoryReview);
   const dueReminders = openRemindersDue(student?.reminders ?? [], now);
+  const week = weeklyActivity(activity.events, now);
+  const weekMax = Math.max(1, ...week.map((bucket) => bucket.count));
+  const conversion = interviewConversion(activity.statuses);
+  const outcomes = outcomeCounts(activity.statuses);
+  const skills = skillOverlap(student?.skills ?? [], profile?.parsed_resume_json.skills ?? []);
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6">
         <h1 className="text-[1.75rem] font-semibold leading-9 tracking-tight text-ink">Overview</h1>
         {desk.active > 0 ? <p className="text-sm text-muted">{desk.active} applications in your tracker.</p> : null}
+        <section>
+          <h2 className="mb-3 text-lg font-semibold text-ink">This week</h2>
+          <ul className="grid grid-cols-7 gap-2" aria-label="Application updates over seven days">
+            {week.map((bucket) => (
+              <li key={bucket.start} className="text-center">
+                <div className="flex h-16 items-end rounded-md bg-surface">
+                  <div className="w-full rounded-md bg-primary/80" style={{ height: `${Math.max(bucket.count === 0 ? 0 : 8, (bucket.count / weekMax) * 100)}%` }} />
+                </div>
+                <p className="mt-1 text-[11px] text-muted">{bucket.count}</p>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-sm text-muted">
+            {conversion
+              ? `Interview conversion is ${conversion.percent}% from ${conversion.considered} applications that reached Applied or later.`
+              : "Interview conversion is not calculated until an application is Applied."}
+            {` ${outcomes.saved} saved. ${outcomes.offer} offers. ${outcomes.rejected} rejections.`}
+          </p>
+          <p className="mt-1 text-sm text-muted">
+            {skills.profile} skills on your profile. {skills.shared} of them also appear on the stored resume. No earlier skill snapshot is stored, so a trend is not shown.
+          </p>
+          <p className="mt-1 text-sm text-muted">
+            <Link href="/dashboard/alerts" className="text-primary">Job alerts</Link> stay in the app until you save a rule. Email digests are not sent.
+          </p>
+        </section>
         {showSetup ? (
           <p className="text-sm text-ink">
             Tell Grow Track what you are looking for. <Link href="/dashboard/onboarding" className="text-primary">Set up preferences</Link>
@@ -71,6 +103,12 @@ async function Overview() {
                 <li key={job.id} className="px-4 py-3">
                   <Link href={`/dashboard/live-jobs/${job.id}`} className="text-[15px] font-medium text-ink">{job.title}</Link>
                   <p className="text-[13px] text-muted">{job.company} · {score.percent}% overlap · {score.reasons[0]}</p>
+                  <ul className="mt-1 space-y-0.5 text-[12px] text-muted">
+                    {score.calculation.map((line) => <li key={line.label}>{line.label}: {line.matched}% of its {line.weight}-point share. {line.detail}</li>)}
+                  </ul>
+                  {score.missing.length > 0 ? <p className="text-[12px] text-muted">Missing stated skills: {score.missing.join(", ")}.</p> : null}
+                  {score.reasons.filter((reason) => reason.startsWith("Eligibility")).map((reason) => <p key={reason} className="text-[12px] text-stale">{reason}</p>)}
+                  <p className="text-[12px] text-muted">{job.application_deadline ? `Deadline ${job.application_deadline.slice(0, 10)}.` : "No deadline is stored."}</p>
                 </li>
               ))}
             </ul>

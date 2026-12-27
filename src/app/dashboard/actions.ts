@@ -15,6 +15,7 @@ import {
   type StatusSource,
 } from "@/lib/application-status";
 import { alertReason, jobMatchesPreferences, mapJob } from "@/lib/jobs";
+import { sameTrackedApplication } from "@/lib/career-platform";
 import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExcerpt, isPrivateAddress, type ProfileReminder } from "@/lib/opportunity";
 import { confirmReviewedEvent } from "@/lib/mail/recruiting";
 import { deliverReminder } from "@/lib/reminder-delivery";
@@ -136,6 +137,7 @@ export async function saveProfile(
     industries: existingStudent.industries,
     onboardingStatus: existingStudent.onboardingStatus,
     reminders: existingStudent.reminders,
+    resumeVersions: existingStudent.resumeVersions,
   });
 
   const { error: saveError } = await supabase.from("profiles").upsert(
@@ -633,6 +635,20 @@ export async function saveParsedResume(
   return { saved: true, message: "Resume cards saved." };
 }
 
+export async function useResumeVersion(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const versionId = String(formData.get("version_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(versionId)) return;
+  const { data, error } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  if (error || !data) return;
+  const version = parseStudentProfile(data.student_profile_json).resumeVersions.find((item) => item.id === versionId);
+  if (!version) return;
+  const { error: updateError } = await supabase.from("profiles").update({ parsed_resume_json: version.resume }).eq("user_id", user.id);
+  if (updateError) return;
+  revalidatePath("/dashboard/ats-studio");
+  revalidatePath("/dashboard/profile");
+}
+
 export async function setApplicationStatus(
   _previous: ProfileActionState,
   formData: FormData,
@@ -1033,6 +1049,20 @@ export async function addManualApplication(
   }
   if (url && !safeApplyUrl(url)) {
     return { error: "The listing link must be an https URL." };
+  }
+  const { data: tracked, error: trackedError } = await supabase
+    .from("applications")
+    .select("manual_company, manual_title, jobs(company, title)")
+    .eq("user_id", user.id)
+    .is("removed_at", null)
+    .limit(300);
+  if (trackedError) return { error: trackedError.message };
+  const existing = (tracked ?? []).map((row) => {
+    const job = Array.isArray(row.jobs) ? row.jobs[0] : row.jobs;
+    return { company: job?.company || row.manual_company || "", title: job?.title || row.manual_title || "" };
+  });
+  if (sameTrackedApplication(existing, company, title)) {
+    return { error: "You already track this company and role." };
   }
   const recorded = await recordTransition(supabase, {
     userId: user.id,

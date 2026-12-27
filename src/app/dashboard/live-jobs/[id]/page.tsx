@@ -7,7 +7,8 @@ import { HealthMark } from "@/components/health-mark";
 import { ReferralPanel } from "@/components/referral-panel";
 import { loadJobById, loadProfile, loadRelatedJobs, loadTrackedStatuses, requestTime, requireUser } from "@/lib/dashboard-data";
 import { explainMatch, referralDraft, sourceProvenance } from "@/lib/health";
-import { fundingLabel, actionLabel, type OpportunityType } from "@/lib/opportunity";
+import { fundingLabel, actionLabel, jobToFacts, profileHasPreferences, scoreOpportunity, type OpportunityType, type StudentProfile } from "@/lib/opportunity";
+import type { Job } from "@/lib/types/database";
 import { postedLabel } from "@/lib/jobs";
 
 export default function OpportunityPage({ params }: { params: Promise<{ id: string }> }) {
@@ -129,6 +130,7 @@ async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
           {job.organization_id ? <p><Link href={`/dashboard/organizations/${job.organization_id}`} className="text-primary">Organization record</Link></p> : null}
         </Section>
         <Fit job={job} profile={profile?.student_profile_json ?? null} />
+        <MatchCalculation job={job} profile={profile?.student_profile_json ?? null} now={now} />
         <ReferralPanel
           applicationId={tracked.get(job.id)?.applicationId ?? null}
           company={job.company}
@@ -148,6 +150,26 @@ async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
         </Section>
       </div>
     </div>
+  );
+}
+
+function MatchCalculation({ job, profile, now }: { job: Job; profile: StudentProfile | null; now: number }) {
+  if (!profile || !profileHasPreferences(profile)) {
+    return <Section title="Match calculation"><p>Save skills, a role, or a location before an overlap is calculated. No eligibility is assumed.</p></Section>;
+  }
+  const score = scoreOpportunity(profile, jobToFacts(job), now);
+  return (
+    <Section title="Match calculation">
+      <p>{score.excluded ? "This listing is left out of recommendations." : score.blocked ? "A stated eligibility rule conflicts, so no percentage is shown." : score.percent === null ? "No overlap percentage." : `${score.percent}% overlap.`}</p>
+      {score.calculation.length > 0 ? (
+        <ul className="list-disc pl-5">
+          {score.calculation.map((line) => <li key={line.label}>{line.label}: {line.matched}% of its {line.weight}-point share. {line.detail}</li>)}
+        </ul>
+      ) : null}
+      <p>{score.missing.length ? `Missing stated skills: ${score.missing.join(", ")}.` : "No missing required skill is stored."}</p>
+      {score.reasons.map((reason) => <p key={reason}>{reason}</p>)}
+      <p>{job.application_deadline ? `Deadline ${job.application_deadline.slice(0, 10)}.` : "No deadline is stored."}</p>
+    </Section>
   );
 }
 
