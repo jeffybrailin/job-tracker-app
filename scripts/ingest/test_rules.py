@@ -3,11 +3,11 @@ import json
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from ingest.discover import BLOCKED_BOARDS, ats_from_url, board_candidates, hiring_label, names_match, should_disable_source
+from ingest.discover import BLOCKED_BOARDS, ats_from_url, board_candidates, extract_ats_references, hiring_label, linked_board_acceptable, names_match, should_disable_source
 from ingest.health import classify_health, provider_api_url, provider_target
-from verify_opportunities import address_is_blocked
+from verify_opportunities import address_is_blocked, country_clause, normalize_country
 from ingest.normalize import classify_location, india_eligibility, infer_experience, infer_role, infer_type
-from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, secure_apply_url, smartrecruiters_rows
+from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, secure_apply_url, smartrecruiters_rows, workable_rows
 from ingest.programs import extract_program
 from ingest.registry import canonical_job_url, can_enable, company_type_for, dedupe_rows, missing_listing_ids, next_health, overlap_active, parse_source_rows, source_due, source_group
 from ingest.research import accept_extracted, classify_funding, focused_page, parse_deadline, research_fields
@@ -352,6 +352,51 @@ class ProviderTests(unittest.TestCase):
 
     def test_announcement_adapter_creates_nothing(self):
         self.assertEqual(announcement_rows(), [])
+
+    def test_career_page_links_are_not_guessed_names(self):
+        html = """
+            <a href="https://boards.greenhouse.io/stripe">Stripe</a>
+            <a href="https://jobs.lever.co/spotify">Spotify</a>
+            <a href="https://apply.workable.com/acme">Acme</a>
+            <a href="https://apply.workable.com/j/ABC123">one job</a>
+        """
+        self.assertEqual(
+            extract_ats_references(html),
+            [("greenhouse", "stripe"), ("lever", "spotify"), ("workable", "acme")],
+        )
+        self.assertTrue(linked_board_acceptable("Stripe", "greenhouse", "redirect", "Other Name", True))
+        self.assertTrue(linked_board_acceptable("HackerRank", "greenhouse", "link", "HackerRank Careers", True))
+        self.assertFalse(linked_board_acceptable("Porter", "greenhouse", "link", "Porter Works", True))
+        self.assertTrue(linked_board_acceptable("Spotify", "lever", "link", None, True))
+        self.assertFalse(linked_board_acceptable("Spotify", "lever", "link", None, False))
+        self.assertFalse(linked_board_acceptable("Stripe", "greenhouse", "link", None, True))
+        self.assertFalse(linked_board_acceptable("Stripe", "greenhouse", "link", "General Assembly Remote Jobs", True))
+        self.assertEqual(country_clause("India"), "&country=eq.India")
+        self.assertEqual(normalize_country("  "), "")
+        with self.assertRaises(ValueError):
+            normalize_country("India;drop")
+
+    def test_workable_widget_keeps_the_published_date(self):
+        source = {"provider": "workable", "external_key": "acme", "company": "Acme", "company_type": "Product Company"}
+        payload = json.dumps({
+            "name": "Acme",
+            "jobs": [{
+                "shortcode": "ABC",
+                "title": "Software Engineer",
+                "published_on": "2026-12-20",
+                "url": "https://apply.workable.com/j/ABC",
+                "location": {"city": "Chennai", "country": "India"},
+            }],
+        })
+        rows, ids, complete = workable_rows(lambda _url: payload, source, NOW)
+        self.assertTrue(complete)
+        self.assertEqual(ids, ["workable:acme:ABC"])
+        self.assertTrue(rows[0]["published_at"].startswith("2026-12-20"))
+        self.assertEqual(rows[0]["country"], "India")
+        self.assertEqual(rows[0]["city"], "Chennai")
+        self.assertEqual(list_url(source), "https://apply.workable.com/api/v1/widget/accounts/acme")
+        _rows, _ids, empty_complete = workable_rows(lambda _url: "{}", source, NOW)
+        self.assertFalse(empty_complete)
 
 
 class ResearchTests(unittest.TestCase):

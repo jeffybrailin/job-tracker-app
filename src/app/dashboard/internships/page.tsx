@@ -26,6 +26,8 @@ type InternshipRow = {
   application_deadline: string | null;
   official_source_url: string | null;
   apply_url: string | null;
+  published_at: string | null;
+  discovered_at: string | null;
   last_verified_at: string | null;
   health_checked_at: string | null;
   listing_status: string | null;
@@ -67,7 +69,7 @@ async function Internships({ searchParams }: { searchParams: Promise<Record<stri
   // Conditional filters on this select exceed TypeScript's instantiation depth.
   let request = supabase
     .from("jobs")
-    .select("id, title, company, country, duration_text, eligibility_for_india, funding_details, stipend_min, stipend_max, compensation_currency, accommodation_support, travel_support, application_deadline, official_source_url, apply_url, last_verified_at, health_checked_at, listing_status, availability_state, verification_status, opportunity_type")
+    .select("id, title, company, country, duration_text, eligibility_for_india, funding_details, stipend_min, stipend_max, compensation_currency, accommodation_support, travel_support, application_deadline, official_source_url, apply_url, published_at, discovered_at, last_verified_at, health_checked_at, listing_status, availability_state, verification_status, opportunity_type")
     .in("opportunity_type", ["internship", "research_internship", "research_assistantship", "visiting_program", "fellowship"])
     .not("country", "is", null)
     .neq("country", "India")
@@ -100,6 +102,12 @@ async function Internships({ searchParams }: { searchParams: Promise<Record<stri
         title="International internships"
         description="Stored research and internship listings with a named country other than India. A row stays uncertain until the source is verified open."
       />
+      <nav aria-label="Internship filters" className="mt-4 flex flex-wrap gap-2 text-sm">
+        <Link href="/dashboard/live-jobs?category=internships&paid=yes&city=all" className="rounded-[9px] bg-surface px-3 py-1.5 text-ink">Paid internships</Link>
+        <Link href="/dashboard/live-jobs?category=funded" className="rounded-[9px] bg-surface px-3 py-1.5 text-ink">Fully funded</Link>
+        <Link href="/dashboard/live-jobs?category=research&city=all&outside=India" className="rounded-[9px] bg-surface px-3 py-1.5 text-ink">International research</Link>
+        <Link href="/dashboard/live-jobs?availability=closing_soon&city=all" className="rounded-[9px] bg-surface px-3 py-1.5 text-ink">Closing soon</Link>
+      </nav>
       <form className="mt-4 flex flex-wrap items-end gap-3 text-sm" method="get">
         <label>Search titles
           <input name="q" defaultValue={q} className="mt-1 block h-10 rounded-[9px] border border-rule bg-card px-3" />
@@ -144,6 +152,7 @@ async function Internships({ searchParams }: { searchParams: Promise<Record<stri
                       <div>Funding: {fundingText(row)}.</div>
                       <div>Accommodation: {row.accommodation_support || "not stated"}. Travel: {row.travel_support || "not stated"}.</div>
                       <div>Deadline: {row.application_deadline ? row.application_deadline.slice(0, 10) : "not stated"}.</div>
+                      <div>Published: {row.published_at ? row.published_at.slice(0, 10) : "not stated"}. First stored: {row.discovered_at ? row.discovered_at.slice(0, 10) : "not stated"}.</div>
                       <div>Last verified: {verified ? verified.slice(0, 10) : "not recorded"}.</div>
                     </dl>
                     {link ? <a href={link} className="mt-2 inline-block text-primary" target="_blank" rel="noreferrer">Official application</a> : <p className="mt-2">No official link is stored.</p>}

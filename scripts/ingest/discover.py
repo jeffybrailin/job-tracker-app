@@ -1,8 +1,10 @@
 """Bounded organization discovery.
 
 A portfolio page is not a job. Accelerator and investor sites are recorded as
-candidates and are not crawled. A board is registered only after a documented
-public list endpoint returns HTTP 200 and states the organization name.
+candidates and are not crawled. A board is registered only after a documented public list endpoint returns HTTP 200.
+A guessed token still has to match the stated organization name. Lever and Ashby
+lists do not include a name, so those boards are accepted only from the employer's
+own career page.
 """
 
 from __future__ import annotations
@@ -260,9 +262,39 @@ def ats_from_url(url: str) -> tuple[str, str] | None:
         if destination != "PUBLIC":
             return None
         provider, token = "smartrecruiters", parts[2]
+    elif host == "apply.workable.com" and parts and parts[0] not in {"api", "j"}:
+        provider, token = "workable", parts[0]
+    elif host == "apply.workable.com" and len(parts) >= 5 and parts[:4] == ["api", "v1", "widget", "accounts"]:
+        provider, token = "workable", parts[4]
     if provider and token and slug_ok(token):
         return provider, token
     return None
+
+
+def extract_ats_references(html: str) -> list[tuple[str, str]]:
+    """Read ATS board URLs from a career page. A token is not guessed from a company name."""
+    found: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for match in re.findall(r"https://[^\s\"'<>]+", html or "", flags=re.I):
+        parsed = ats_from_url(match.rstrip(").,;]"))
+        if parsed and parsed not in seen:
+            seen.add(parsed)
+            found.append(parsed)
+    return found
+
+
+def linked_board_acceptable(org_name: str, provider: str, via: str, api_name: str | None, list_ok: bool) -> bool:
+    """A career-page redirect may rename a company. A linked board must name that company, except Lever and Ashby payloads that contain no name."""
+    if not list_ok or provider not in {"greenhouse", "lever", "ashby", "smartrecruiters", "workable"}:
+        return False
+    if via == "redirect":
+        return True
+    if via != "link":
+        return False
+    named = api_name.strip() if isinstance(api_name, str) else ""
+    if provider in {"lever", "ashby"} and not named:
+        return True
+    return bool(named) and normalize_org_name(org_name) == normalize_org_name(named)
 
 
 def careers_url_for(provider: str, token: str) -> str:
@@ -274,6 +306,8 @@ def careers_url_for(provider: str, token: str) -> str:
         return f"https://jobs.ashbyhq.com/{token}"
     if provider == "smartrecruiters":
         return f"https://careers.smartrecruiters.com/{token}"
+    if provider == "workable":
+        return f"https://apply.workable.com/{token}"
     raise KeyError(provider)
 
 

@@ -376,10 +376,19 @@ export function sourceProvenance(input: {
   if (input.sourceAts === "official_page" && input.verificationStatus === "verified_source") {
     return "Official employer listing";
   }
-  if (["greenhouse", "lever", "ashby", "smartrecruiters"].includes(input.sourceAts) && input.verificationStatus === "verified_source") {
+  if (["greenhouse", "lever", "ashby", "smartrecruiters", "workable"].includes(input.sourceAts) && input.verificationStatus === "verified_source") {
     return "Authorized job provider";
   }
   return "Requires review";
+}
+
+export function publicationSince(kind: string, now: number): string | null {
+  if (kind === "today") {
+    const start = new Date(now);
+    start.setUTCHours(0, 0, 0, 0);
+    return start.toISOString();
+  }
+  return freshnessWindow(kind, now).since;
 }
 
 export function freshnessWindow(kind: string, now: number) {

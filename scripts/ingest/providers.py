@@ -30,6 +30,7 @@ ALLOWED_HOSTS = {
     "lever": "api.lever.co",
     "ashby": "api.ashbyhq.com",
     "smartrecruiters": "api.smartrecruiters.com",
+    "workable": "apply.workable.com",
 }
 LEVER_PAGE = 100
 SMART_PAGE = 100
@@ -518,6 +519,60 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
     return rows, ids, complete
 
 
+def workable_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tuple[list[dict], list[str], bool]:
+    token = source["external_key"]
+    payload = json.loads(fetch(list_url(source)))
+    jobs = payload.get("jobs") if isinstance(payload, dict) else None
+    if not isinstance(jobs, list):
+        return [], [], False
+    rows = []
+    ids = []
+    for item in jobs:
+        if not isinstance(item, dict):
+            continue
+        short = item.get("shortcode") or item.get("id")
+        if not short:
+            continue
+        external_id = f"workable:{token}:{short}"
+        ids.append(external_id)
+        if not title_in_scope(source, item.get("title") or ""):
+            continue
+        location = item.get("location") if isinstance(item.get("location"), dict) else {}
+        country = location.get("country") if isinstance(location.get("country"), str) else None
+        code = country.strip() if isinstance(country, str) and len(country.strip()) == 2 else None
+        country_name = None if code else country
+        published = parse_time(item.get("published_on") if isinstance(item.get("published_on"), str) else None)
+        apply_url = item.get("url") if isinstance(item.get("url"), str) else ""
+        if not apply_url.startswith("https://"):
+            short_text = str(short)
+            apply_url = f"https://apply.workable.com/j/{short_text}"
+        row = build_row(
+            external_id=external_id,
+            company=source["company"],
+            title=item.get("title") or "",
+            location=" ".join(part for part in (location.get("city"), location.get("region"), country) if isinstance(part, str) and part.strip()),
+            apply_url=apply_url,
+            provider="workable",
+            portal="Workable",
+            company_type=source.get("company_type") or "Product Company",
+            organization_type=source.get("organization_type"),
+            description=item.get("description") or item.get("title") or "",
+            posted=published,
+            published=published,
+            now=now,
+            source_id=source.get("id"),
+            organization_id=source.get("organization_id"),
+            workplace="remote" if location.get("telecommuting") is True else None,
+            country_code=code,
+            country_name=country_name,
+            locality=location.get("city") if isinstance(location.get("city"), str) else None,
+            department=item.get("department") if isinstance(item.get("department"), str) else None,
+        )
+        if row:
+            rows.append(row)
+    return rows, ids, True
+
+
 def announcement_rows(*_args: object, **_kwargs: object) -> list[dict]:
     """Disabled. A program page existing is not an active opportunity."""
     return []
@@ -535,6 +590,8 @@ def list_url(source: dict) -> str:
         return f"https://{host}/posting-api/job-board/{token}"
     if provider == "smartrecruiters":
         return f"https://{host}/v1/companies/{token}/postings?limit={SMART_PAGE}&offset=0&destination=PUBLIC"
+    if provider == "workable":
+        return f"https://{host}/api/v1/widget/accounts/{token}"
     raise KeyError(provider)
 
 
@@ -543,4 +600,5 @@ ADAPTERS = {
     "lever": lever_rows,
     "ashby": ashby_rows,
     "smartrecruiters": smartrecruiters_rows,
+    "workable": workable_rows,
 }

@@ -17,6 +17,7 @@ export const BOARD_PROVIDERS = [
   { id: "lever", label: "Lever" },
   { id: "ashby", label: "Ashby" },
   { id: "smartrecruiters", label: "SmartRecruiters" },
+  { id: "workable", label: "Workable" },
 ] as const;
 
 export function normalizeItFamily(value: string | undefined) {

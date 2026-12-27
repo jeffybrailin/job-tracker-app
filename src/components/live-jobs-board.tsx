@@ -34,7 +34,22 @@ type BoardFilters = {
   itFamily: string;
   itLevel: string;
   provider: string;
+  paid: string;
+  outside: string;
 };
+
+const QUICK_FILTERS: { label: string; patch: Partial<BoardFilters> }[] = [
+  { label: "Posted today", patch: { freshness: "today" } },
+  { label: "Last 24 hours", patch: { freshness: "24h" } },
+  { label: "Last 7 days", patch: { freshness: "7d" } },
+  { label: "Freshers", patch: { experience: "Fresher / 0-1 yr" } },
+  { label: "Hiring startups", patch: { category: "startups", availability: "confirmed" } },
+  { label: "Remote from India", patch: { category: "remote" } },
+  { label: "Paid internships", patch: { category: "internships", paid: "yes", city: "all" } },
+  { label: "International research", patch: { category: "research", city: "all", outside: "India" } },
+  { label: "Fully funded", patch: { category: "funded" } },
+  { label: "Closing soon", patch: { availability: "closing_soon", city: "all" } },
+];
 
 const initial: ProfileActionState = {};
 
@@ -94,11 +109,28 @@ export function LiveJobsBoard({
           ))}
         </div>
       </details>
+      <nav aria-label="Quick filters" className="mb-3 flex flex-wrap gap-2">
+        {QUICK_FILTERS.map((item) => {
+          const active = quickActive(filters, item.patch);
+          return (
+            <Link
+              key={item.label}
+              href={quickHref(filters, item.patch)}
+              aria-current={active ? "page" : undefined}
+              className={`rounded-[9px] px-3 py-1.5 text-sm ${active ? "bg-primary text-on-primary" : "bg-surface text-ink hover:bg-card"}`}
+            >
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
       {category === "for-you" ? (
         <h2 className="mb-3 text-base font-semibold text-ink">Research opportunities for you</h2>
       ) : null}
       <form key={JSON.stringify(filters)} method="get" className="grid grid-cols-2 gap-3 rounded-[10px] border border-rule bg-card p-4 xl:grid-cols-4">
         <input type="hidden" name="category" value={category} />
+        {filters.paid === "yes" ? <input type="hidden" name="paid" value="yes" /> : null}
+        {filters.outside === "India" ? <input type="hidden" name="outside" value="India" /> : null}
         {category === "it" ? <>
           <label className="min-w-0 text-sm text-ink">IT specialization
             <select name="itFamily" defaultValue={filters.itFamily} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
@@ -136,11 +168,12 @@ export function LiveJobsBoard({
         <label className="min-w-0 text-sm text-ink">Freshness
           <select name="freshness" defaultValue={filters.freshness || "active"} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
             <option value="active">Active</option>
-            <option value="today">Source date today</option>
-            <option value="3d">Last 3 days</option>
-            <option value="7d">Last 7 days</option>
-            <option value="14d">Last 14 days</option>
-            <option value="30d">Last 30 days</option>
+            <option value="today">Published today</option>
+            <option value="24h">Published in the last 24 hours</option>
+            <option value="3d">Published in the last 3 days</option>
+            <option value="7d">Published in the last 7 days</option>
+            <option value="14d">Published in the last 14 days</option>
+            <option value="30d">Published in the last 30 days</option>
             <option value="older">Inactive / stale</option>
             <option value="any">All ages and states</option>
           </select>
@@ -265,9 +298,7 @@ export function LiveJobsBoard({
                 <span className="block text-xs text-ink">
                   {platformLabel(job.source_portal)}
                 </span>
-                <span className={`mt-1 block font-mono text-[0.65rem] ${job.freshness_status.startsWith("New") ? "text-fresh" : "text-muted"}`}>
-                  {timingLabel(job, now)}
-                </span>
+                <span className="mt-1 block text-[11px] leading-4 text-muted">{timingFacts(job)}</span>
                 <span className="mt-1 block"><HealthMark availability={job.availability_state} linkHealth={job.link_health} checkedAt={job.health_checked_at} evidence={job.health_evidence} deadline={job.application_deadline} listingStatus={job.listing_status} now={now} /></span>
               </span>
             </button>
@@ -406,6 +437,7 @@ function DetailFacts({ job, now }: { job: Job; now: number }) {
   return (
     <div className="mt-6 space-y-2 text-sm leading-6 text-muted">
       <p>Official source: {platformLabel(job.source_portal)}. {job.verification_status === "verified_source" ? "Fetched from that source." : "Not verified against an official feed."}</p>
+      <p>{timingFacts(job)}</p>
       {job.last_verified_at ? <p>Last verified {timingLabel({ ...job, published_at: null, posted_at: job.last_verified_at }, now).replace("Source date ", "")}.</p> : <p>Last verification time is not recorded yet.</p>}
       {job.duration_text ? <p>Duration: {job.duration_text}</p> : null}
       {job.education_level ? <p>Education stated: {job.education_level}</p> : <p>Academic level is not stated.</p>}
@@ -452,6 +484,43 @@ function emptyCopy(category: string) {
   return "No stored opportunities match these filters.";
 }
 
+function calendarDay(value: string | null | undefined) {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return null;
+  return new Date(parsed).toISOString().slice(0, 10);
+}
+
+function timingFacts(job: Job) {
+  const published = calendarDay(job.published_at);
+  const stored = calendarDay(job.discovered_at || job.created_at);
+  const verified = calendarDay(job.last_verified_at);
+  return `Published ${published ?? "date not stated"} · First stored ${stored ?? "date not stated"} · Verified ${verified ?? "not recorded"}`;
+}
+
+function quickHref(filters: BoardFilters, patch: Partial<BoardFilters>) {
+  const next: BoardFilters = { ...filters, ...patch };
+  if (patch.category && patch.category !== filters.category) {
+    next.itFamily = "";
+    next.itLevel = "";
+    if (!("paid" in patch)) next.paid = "";
+    if (!("outside" in patch)) next.outside = "";
+  }
+  return pageHref(next, 1);
+}
+
+function quickActive(filters: BoardFilters, patch: Partial<BoardFilters>) {
+  return Object.entries(patch).every(([key, value]) => {
+    if (key === "city") {
+      const category = patch.category || filters.category;
+      const expected = value || defaultCityForCategory(category);
+      const actual = filters.city || defaultCityForCategory(filters.category);
+      return actual === expected;
+    }
+    return (filters[key as keyof BoardFilters] || "") === value;
+  });
+}
+
 function pageHref(filters: BoardFilters, page: number) {
   const params = new URLSearchParams();
   if (filters.q) params.set("q", filters.q);
@@ -460,7 +529,7 @@ function pageHref(filters: BoardFilters, page: number) {
   if (filters.freshness && filters.freshness !== "active") params.set("freshness", filters.freshness);
   if (filters.category && filters.category !== "it") params.set("category", filters.category);
   if (filters.sort && filters.sort !== "published") params.set("sort", filters.sort);
-  for (const key of ["country", "field", "funding", "eligibility", "degree", "duration", "stipend", "starts", "availability", "arrangement", "deadline", "itFamily", "itLevel", "provider"] as const) {
+  for (const key of ["country", "field", "funding", "eligibility", "degree", "duration", "stipend", "starts", "availability", "arrangement", "deadline", "itFamily", "itLevel", "provider", "paid", "outside"] as const) {
     if (filters[key]) params.set(key, filters[key]);
   }
   if (page > 1) params.set("page", String(page));

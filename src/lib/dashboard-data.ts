@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { needsHistoryReview, needsSubmissionReview } from "@/lib/application-status";
 import { EXPERIENCE_BANDS, mapJob } from "@/lib/jobs";
 import { BOARD_PROVIDERS, IT_TITLE_EXCLUSIONS, itTitleFilter, normalizeItFamily, normalizeItLevel, normalizeProvider } from "@/lib/it-discovery";
-import { freshnessWindow } from "@/lib/health";
+import { freshnessWindow, publicationSince } from "@/lib/health";
 import { followedOrgUpdates, savedClosingSoon } from "@/lib/home-queues";
 import { categoryTypes, defaultCityForCategory, FUNDING_TYPES, RESEARCH_FIELD_TAGS, type ExploreCategory } from "@/lib/opportunity";
 import { emptyLinks, parseLinks } from "@/lib/profile";
@@ -109,6 +109,8 @@ export type JobSearch = {
   availability?: string;
   arrangement?: string;
   deadline?: string;
+  paid?: string;
+  outside?: string;
   itFamily?: string;
   itLevel?: string;
   provider?: string;
@@ -165,6 +167,12 @@ export async function searchJobs(query: JobSearch = {}) {
   if (query.stipend === "stated") {
     request = request.not("stipend_min", "is", null);
   }
+  if (query.paid === "yes") {
+    request = request.in("compensation_type", ["fully_funded", "partially_funded", "stipend_provided"]);
+  }
+  if (query.outside === "India") {
+    request = request.not("country", "is", null).neq("country", "India");
+  }
   if (query.starts && /^\d{4}$/.test(query.starts)) {
     request = request.gte("program_start_date", `${query.starts}-01-01`).lte("program_start_date", `${query.starts}-12-31`);
   }
@@ -204,8 +212,9 @@ export async function searchJobs(query: JobSearch = {}) {
   }
   const now = await requestTime();
   const window = freshnessWindow(query.freshness || "active", now);
-  if (window.since) {
-    request = request.gte("posted_at", window.since);
+  const publishedSince = publicationSince(query.freshness || "active", now);
+  if (publishedSince) {
+    request = request.gte("published_at", publishedSince);
   }
   const availabilityHides = query.availability === "closed" || query.availability === "expired" || query.availability === "paused";
   if ((category === "for-you" || (category === "it" && window.stale === "hide")) && !query.availability) {

@@ -266,8 +266,31 @@ def finish_run(url: str, key: str, run_id: str, count: int, status: str) -> None
     )
 
 
-def select_jobs(url: str, key: str, limit: int, spread: bool = False) -> list[dict]:
-    columns = "id,title,company,apply_url,official_source_url,external_id,organization_id,availability_state,link_health,application_deadline,field_provenance,health_etag,discovered_at,verification_status,source_ats"
+def normalize_country(country: str) -> str:
+    cleaned = " ".join(country.split())
+    if not cleaned:
+        return ""
+    allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz .'-")
+    if (
+        len(cleaned) < 2
+        or len(cleaned) > 40
+        or cleaned[0] not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+        or any(char not in allowed for char in cleaned)
+    ):
+        raise ValueError("invalid country")
+    return cleaned
+
+
+def country_clause(country: str) -> str:
+    cleaned = normalize_country(country)
+    if not cleaned:
+        return ""
+    return "&country=eq." + urllib.parse.quote(cleaned)
+
+
+def select_jobs(url: str, key: str, limit: int, spread: bool = False, country: str = "") -> list[dict]:
+    clause = country_clause(country)
+    columns = "id,title,company,apply_url,official_source_url,external_id,organization_id,availability_state,link_health,application_deadline,field_provenance,health_etag,discovered_at,verification_status,source_ats,country"
     saved_status, saved = rest_json(
         url,
         key,
@@ -284,19 +307,19 @@ def select_jobs(url: str, key: str, limit: int, spread: bool = False) -> list[di
     jobs: list[dict] = []
     if ids:
         quoted = ",".join(ids[:limit])
-        _status, payload = rest_json(url, key, "GET", f"/rest/v1/jobs?select={columns}&id=in.({quoted})")
+        _status, payload = rest_json(url, key, "GET", f"/rest/v1/jobs?select={columns}&id=in.({quoted}){clause}")
         if isinstance(payload, list):
             jobs.extend(payload)
     seen = {row["id"] for row in jobs}
     cutoff = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(hours=12)).isoformat())
     if spread and len(jobs) < limit:
         per = max(1, limit // 5)
-        for provider in ("greenhouse", "lever", "ashby", "smartrecruiters", "official_page"):
+        for provider in ("greenhouse", "lever", "ashby", "smartrecruiters", "workable", "official_page"):
             _status, extra = rest_json(
                 url,
                 key,
                 "GET",
-                f"/rest/v1/jobs?select={columns}&source_ats=eq.{provider}&is_stale=eq.false&or=(health_checked_at.is.null,health_checked_at.lt.{cutoff})&order=posted_at.desc&limit={per}",
+                f"/rest/v1/jobs?select={columns}&source_ats=eq.{provider}&is_stale=eq.false&or=(health_checked_at.is.null,health_checked_at.lt.{cutoff})&order=posted_at.desc&limit={per}{clause}",
             )
             if isinstance(extra, list):
                 for row in extra:
@@ -306,13 +329,35 @@ def select_jobs(url: str, key: str, limit: int, spread: bool = False) -> list[di
             if len(jobs) >= limit:
                 break
     if len(jobs) < limit:
+        now = datetime.now(timezone.utc)
+        deadline_start = urllib.parse.quote(now.isoformat())
+        deadline_end = urllib.parse.quote((now + timedelta(days=14)).isoformat())
+        deadline_limit = min(200, limit - len(jobs))
+        _status, due = rest_json(
+            url,
+            key,
+            "GET",
+            f"/rest/v1/jobs?select={columns}&source_ats=neq.mail&is_stale=eq.false"
+            f"&application_deadline=gte.{deadline_start}&application_deadline=lte.{deadline_end}"
+            f"&or=(health_checked_at.is.null,health_checked_at.lt.{cutoff})"
+            f"&order=application_deadline.asc&limit={deadline_limit}{clause}",
+        )
+        if isinstance(due, list):
+            for row in due:
+                if row.get("id") in seen:
+                    continue
+                jobs.append(row)
+                seen.add(row["id"])
+                if len(jobs) >= limit:
+                    break
+    if len(jobs) < limit:
         remaining = limit - len(jobs)
         fetch_limit = min(1000, remaining + 40)
         _status, extra = rest_json(
             url,
             key,
             "GET",
-            f"/rest/v1/jobs?select={columns}&source_ats=neq.mail&is_stale=eq.false&or=(health_checked_at.is.null,health_checked_at.lt.{cutoff})&order=health_checked_at.asc.nullsfirst&limit={fetch_limit}",
+            f"/rest/v1/jobs?select={columns}&source_ats=neq.mail&is_stale=eq.false&or=(health_checked_at.is.null,health_checked_at.lt.{cutoff})&order=health_checked_at.asc.nullsfirst&limit={fetch_limit}{clause}",
         )
         if isinstance(extra, list):
             for row in extra:
@@ -516,18 +561,18 @@ def board_jobs(url: str, key: str, provider: str, token: str, limit: int, since:
     return rows[:limit]
 
 
-def run_per_job(url: str, key: str, limit: int, spread: bool) -> dict:
+def run_per_job(url: str, key: str, limit: int, spread: bool, country: str = "", dry_run: bool = False) -> dict:
     counts = {"checked": 0}
-    jobs = select_jobs(url, key, limit, spread=spread)
+    jobs = select_jobs(url, key, limit, spread=spread, country=country)
     now = datetime.now(timezone.utc)
     now_ms = int(now.timestamp() * 1000)
     now_iso = now.isoformat()
-    saved, follows = notice_maps(url, key)
+    saved, follows = ({}, {}) if dry_run else notice_maps(url, key)
     for index, job in enumerate(jobs):
-        if index:
+        if index and not dry_run:
             time.sleep(0.4)
         checked = check_job(job, now_ms)
-        record_job(url, key, job, checked, now_iso, saved, follows, dry_run=False)
+        record_job(url, key, job, checked, now_iso, saved, follows, dry_run)
         counts["checked"] += 1
         availability = checked["result"]["availability"]
         counts[availability] = counts.get(availability, 0) + 1
@@ -651,16 +696,27 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Read provider listings and print decisions without writing.")
     parser.add_argument("--workers", type=int, default=3, help="Concurrent board fetches.")
     parser.add_argument("--newer-than-hours", type=int, default=0, help="Only rows discovered within this many hours.")
+    parser.add_argument("--country", default="", help="Stored country for a per-job check, for example India.")
     args = parser.parse_args()
+    try:
+        country = normalize_country(args.country)
+    except ValueError:
+        print("invalid country")
+        return 2
     limit = max(1, min(args.limit, 5000))
     root = Path(__file__).resolve().parents[1]
     load_dotenv(root / ".env.local")
     url, key = credentials()
     checkpoint_path = Path(__file__).resolve().parent / ".verify-checkpoint.json"
     since = discovered_since(max(0, args.newer_than_hours))
+    per_job = bool(args.per_job or args.spread or country)
+    spread = bool(args.per_job or args.spread)
     if args.dry_run:
-        checkpoint_path = Path(tempfile.gettempdir()) / "grow-verify-dry-run.json"
-        counts = run_batch(url, key, limit, True, checkpoint_path, max(1, min(args.workers, 4)), since)
+        if per_job:
+            counts = run_per_job(url, key, limit, spread, country, dry_run=True)
+        else:
+            checkpoint_path = Path(tempfile.gettempdir()) / "grow-verify-dry-run.json"
+            counts = run_batch(url, key, limit, True, checkpoint_path, max(1, min(args.workers, 4)), since)
         print("summary " + json.dumps(counts, sort_keys=True))
         return 0
     run_id = claim_run(url, key)
@@ -668,8 +724,8 @@ def main() -> int:
         return 0
     counts = {"checked": 0}
     try:
-        if args.per_job or args.spread:
-            counts = run_per_job(url, key, limit, spread=args.spread or True)
+        if per_job:
+            counts = run_per_job(url, key, limit, spread, country, dry_run=False)
         else:
             counts = run_batch(url, key, limit, False, checkpoint_path, max(1, min(args.workers, 4)), since)
         finish_run(url, key, run_id, counts["checked"], "finished")

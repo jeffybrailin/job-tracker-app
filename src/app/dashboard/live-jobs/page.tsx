@@ -48,6 +48,8 @@ async function LiveJobs({
     itFamily: normalizeItFamily(one(params.itFamily)),
     itLevel: normalizeItLevel(one(params.itLevel)),
     provider: normalizeProvider(one(params.provider)),
+    paid: one(params.paid) === "yes" ? "yes" : "",
+    outside: one(params.outside) === "India" ? "India" : "",
   };
   const page = Math.max(1, Number(one(params.page)) || 1);
   const { user } = await requireUser();

@@ -19,12 +19,15 @@ import urllib.request
 from pathlib import Path
 
 from ingest.discover import (
+    BLOCKED_BOARDS,
     CANDIDATE_ECOSYSTEMS,
     CAREER_PATHS,
     ats_from_url,
     board_candidates,
     careers_url_for,
+    extract_ats_references,
     host_allowed,
+    linked_board_acceptable,
     names_match,
     normalize_org_name,
     should_disable_source,
@@ -102,7 +105,89 @@ def probe_board(provider: str, token: str) -> tuple[int | str, str | None]:
     if provider == "ashby":
         status, _body = fetch_status(f"https://api.ashbyhq.com/posting-api/job-board/{token}")
         return status, None
+    if provider == "workable":
+        status, body = fetch_status(f"https://apply.workable.com/api/v1/widget/accounts/{token}")
+        name = None
+        if status == 200 and body:
+            try:
+                raw = json.loads(body).get("name")
+                name = raw.strip() if isinstance(raw, str) else None
+            except json.JSONDecodeError:
+                name = None
+        return status, name
     return "unsupported", None
+
+
+def public_list_ok(provider: str, token: str) -> bool:
+    if provider == "greenhouse":
+        return greenhouse_list_ok(token)
+    if provider == "lever":
+        status, body = fetch_status(f"https://api.lever.co/v0/postings/{token}?mode=json&limit=1")
+        return status == 200 and body.lstrip().startswith("[")
+    if provider == "ashby":
+        status, body = fetch_status(f"https://api.ashbyhq.com/posting-api/job-board/{token}")
+        if status != 200:
+            return False
+        try:
+            data = json.loads(body)
+        except json.JSONDecodeError:
+            return False
+        return isinstance(data, dict) and isinstance(data.get("jobs"), list)
+    if provider == "workable":
+        status, body = fetch_status(f"https://apply.workable.com/api/v1/widget/accounts/{token}")
+        if status != 200:
+            return False
+        try:
+            data = json.loads(body)
+        except json.JSONDecodeError:
+            return False
+        return isinstance(data, dict) and isinstance(data.get("jobs"), list)
+    if provider == "smartrecruiters":
+        status, body = fetch_status(
+            f"https://api.smartrecruiters.com/v1/companies/{token}/postings?limit=1&destination=PUBLIC"
+        )
+        return status == 200 and bool(body)
+    return False
+
+
+def read_public(start: str) -> tuple[str | None, str]:
+    parsed = urllib.parse.urlparse(start)
+    if parsed.scheme != "https" or parsed.username or not host_allowed(parsed.hostname):
+        return None, ""
+    opener = urllib.request.build_opener(LimitedRedirect)
+    request = urllib.request.Request(start, headers={"User-Agent": USER_AGENT, "Accept": "text/html"})
+    try:
+        with opener.open(request, timeout=TIMEOUT) as response:
+            return response.geturl(), response.read(400_000).decode("utf-8", "replace")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None, ""
+
+
+def career_boards(website: str) -> list[dict]:
+    """Find ATS boards linked from an official site. Does not invent a token from the company name."""
+    parsed = urllib.parse.urlparse(website)
+    if parsed.scheme != "https" or parsed.username or not host_allowed(parsed.hostname):
+        return []
+    base = website.rstrip("/")
+    found: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for path in ("", *CAREER_PATHS):
+        final, html = read_public(base + path)
+        if not final and not html:
+            time.sleep(0.2)
+            continue
+        redirected = ats_from_url(final or "")
+        if redirected and redirected not in seen:
+            seen.add(redirected)
+            found.append({"provider": redirected[0], "token": redirected[1], "via": "redirect"})
+        for provider, token in extract_ats_references(html):
+            if (provider, token) not in seen:
+                seen.add((provider, token))
+                found.append({"provider": provider, "token": token, "via": "link"})
+        if found:
+            break
+        time.sleep(0.2)
+    return found
 
 
 def list_rows(url: str, key: str, path: str) -> list[dict]:
@@ -414,7 +499,69 @@ def register_new_boards(url: str, key: str, seen: set[tuple[str, str]]) -> int:
     return registered
 
 
+def scan_unlinked_careers(url: str, key: str, seen: set[tuple[str, str]]) -> None:
+    """Read ATS links from organizations that have a site and no enabled source."""
+    orgs = list_rows(
+        url,
+        key,
+        "/rest/v1/organizations?select=id,name,website,careers_url&or=(website.not.is.null,careers_url.not.is.null)&limit=200",
+    )
+    enabled = {
+        row.get("organization_id")
+        for row in list_rows(url, key, "/rest/v1/sources?select=organization_id,enabled&enabled=eq.true")
+    }
+    checked = 0
+    for org in orgs:
+        website = org.get("careers_url") or org.get("website")
+        if org.get("id") in enabled or not website:
+            continue
+        if checked >= 24:
+            print("career-page check stopped at 24 organizations")
+            break
+        checked += 1
+        boards = career_boards(website)
+        if not boards:
+            print(f"{org['name']}: no public ATS link on the career page")
+            continue
+        for board in boards:
+            provider, token, via = board["provider"], board["token"], board["via"]
+            if (provider, token) in seen or (provider, token) in BLOCKED_BOARDS:
+                print(f"{org['name']}: {provider}:{token} already registered or blocked")
+                continue
+            status, api_name = probe_board(provider, token)
+            list_ok = status == 200 and public_list_ok(provider, token)
+            if not linked_board_acceptable(org.get("name") or "", provider, via, api_name, list_ok):
+                print(f"{org['name']}: {provider}:{token} via {via} status {status} name {api_name or ''} refused")
+                continue
+            result = register(url, key, provider, token, (org.get("name") or api_name or "").strip())
+            print(f"{org['name']}: {provider}:{token} via {via} {result}")
+            if result == "registered":
+                seen.add((provider, token))
+        time.sleep(0.4)
+
+
+def career_only() -> int:
+    root = Path(__file__).resolve().parents[1]
+    load_dotenv(root / ".env.local")
+    try:
+        url, key = credentials()
+    except RuntimeError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    sources = list_rows(
+        url,
+        key,
+        "/rest/v1/sources?select=provider,external_key&source_type=eq.job_board_api",
+    )
+    seen = {(row.get("provider"), row.get("external_key")) for row in sources}
+    scan_unlinked_careers(url, key, seen)
+    print("Career-page scan finished. No token was guessed from a company name.")
+    return 0
+
+
 def main() -> int:
+    if "--career-only" in sys.argv:
+        return career_only()
     if "--research-only" in sys.argv:
         return research_only()
     candidates_only = "--candidates-only" in sys.argv
@@ -458,36 +605,7 @@ def main() -> int:
         print(f"candidate smartrecruiters:smartrecruiters {status} {name or ''}".rstrip())
         if status == 200 and name:
             print(f"smartrecruiters:smartrecruiters {register(url, key, 'smartrecruiters', 'smartrecruiters', name)}")
-    orgs = list_rows(url, key, "/rest/v1/organizations?select=id,name,website&website=not.is.null")
-    enabled = {
-        row.get("organization_id")
-        for row in list_rows(url, key, "/rest/v1/sources?select=organization_id,enabled&enabled=eq.true")
-    }
-    checked = 0
-    for org in orgs:
-        if org.get("id") in enabled or not org.get("website"):
-            continue
-        if checked >= 8:
-            print("career-page check stopped at 8 organizations")
-            break
-        checked += 1
-        found = career_redirect(org["website"])
-        if not found:
-            print(f"{org['name']}: no ATS redirect on the four career paths")
-            continue
-        provider, token = found
-        status, api_name = probe_board(provider, token)
-        if status != 200:
-            print(f"{org['name']}: {provider}:{token} redirect did not return HTTP 200")
-            continue
-        if provider in {"lever", "ashby"} or not api_name:
-            print(f"{org['name']}: {provider}:{token} has no organization name in the public payload, so it was not linked")
-            continue
-        if not names_match(org["name"], api_name):
-            print(f"{org['name']}: {provider}:{token} is named {api_name}; names differ, so it was not linked")
-            continue
-        print(f"{org['name']}: {register(url, key, provider, token, org['name'])}")
-        time.sleep(0.4)
+    scan_unlinked_careers(url, key, seen)
     print("Discovery finished. fetch_jobs.py syncs enabled sources. No portfolio company was marked hiring.")
     return 0
 

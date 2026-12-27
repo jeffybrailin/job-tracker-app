@@ -322,3 +322,41 @@ Do not deploy this branch until criteria 36, 37, 38, and 40 have evidence.
 - Rollback is to point production back at `dpl_TmvzJf7og7NBVN1zRsvP2MXmMdhB`. This milestone wrote no job rows. Leave the hosted test user in place unless a later request deletes it. Do not edit personal application rows.
 
 Still unmet: criterion 36, 1,000 confirmed-open India jobs, 50 confirmed-open research internships, schedules on the default branch, a stored recruitment message plus configured email reminder delivery, and a production deployment of this branch.
+
+## Milestone K
+
+Checked on 2026-12-27. Score stays 36 / 40 = 90%. Beta stays 7 / 10 = 70%. Production stays NO-GO. Draft PR #1 was not merged and production was not promoted.
+
+Explore date filters now use `published_at`. “Published today” is the UTC calendar day. “Published in the last 24 hours” is a rolling window. A row with no publication date is left out of those windows. Cards show the publication date, the first stored date, and the last verified date. A recent import or recheck is not labeled as a new publication. Quick filters cover posted today, the last 24 hours, the last 7 days, freshers, hiring startups, remote from India, paid internships, international research, fully funded, and closing soon. The internships page links to the same paid, funded, research, and closing-soon filters and shows publication and first-stored dates.
+
+Workable’s public widget is parsed when an official career page links to it. Tokens are not guessed. A career-page redirect may land on a renamed board. A link inside the page is kept only when the public list is HTTP 200 and the stated name matches after legal-suffix cleanup. Lever and Ashby lists have no name, so a link from the employer’s own page is the evidence. `porter` / `Porter Works` still does not match. Guessed Greenhouse tokens are not retried.
+
+`verify_opportunities.py --country India` checks that country one job at a time, saved applications in that country first, then deadlines inside 14 days, then unchecked or stale rows. The existing retry stays: four attempts, delay starting at 0.5 seconds and doubling, and only 429, 5xx, and timeouts are retried. A 2,000-job run every 12 hours is about 4,000 jobs a day once the workflow is on the default branch. It is not on the default branch. A free-tier runtime for a 2,000-job run has not been observed.
+
+Read-only recount while `fetch_jobs.py --kind boards --due` was still running:
+
+| Fact | Before | During the sync |
+| --- | --- | --- |
+| Stored jobs | 15105 | 15134 |
+| First stored in 24 hours | 4 | 33 |
+| Published in 24 hours | 0 | 0 |
+| Confirmed open within 7 days | 9448 | 9448 |
+| Confirmed open with country India | 736 | 736 |
+| Hiring organizations | 113 | 113 |
+| Enabled sources | 131 | 131 |
+| Enabled startup sources | 4 | 4 |
+| Enabled research or university sources | 13 | 13 |
+| Confirmed-open research internships | 6 | 6 |
+
+The 29 additional stored rows were already published before the last 24 hours. Boards finished in that partial sync included Greenhouse Lattice, GitLab (11 listings removed after a complete read), Calendly (not modified), and Airtable. The sync had not finished. Official career HTML for Zoho, PhonePe, Meesho, and Flipkart contained no Greenhouse, Lever, Ashby, SmartRecruiters, or Workable link. No startup was relabeled. Adzuna, Remotive, Arbeitnow, Jobicy, JobsInternshipsWale, LinkedIn, and yc-oss were not connected.
+
+### Deploy and rollback
+
+The Milestone J checklist still applies.
+
+- GitHub schedules run only from the default branch. This branch already has `workflow_dispatch` and cron for discovery, board sync, research sync, and verification. Do not merge to turn the cron on.
+- Leave Vercel production on `main` `b1efc789dc90e87e4218939580ad01d166422ca8`, deployment `dpl_TmvzJf7og7NBVN1zRsvP2MXmMdhB`.
+- Supabase ref `dnowwxovvgnqvtjlldmm`. No migration was added. Do not reapply old migrations.
+- Apps Script was not reinstalled and personal mail was not read. Paste `Code.gs` only if the bypass read order is wanted, and do not run `install()`.
+- Resend stays off. `email_events` was 0. No reminder email was sent.
+- Rollback remains the production deployment above. Do not delete the hosted test user from Milestone J.

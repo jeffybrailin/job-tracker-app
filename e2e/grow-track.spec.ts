@@ -220,6 +220,10 @@ test("IT-first Explore exposes source health and filters across the stored catal
   await expect(page.getByText("Cybersecurity Engineer", { exact: true })).toBeVisible();
   await expect(page.getByText("Platform Engineer", { exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Reset", exact: true }).click();
+  await page.getByRole("link", { name: "Posted today" }).click();
+  await expect(page).toHaveURL(/freshness=today/);
+  await expect(page.getByText(/Published \d{4}-\d{2}-\d{2}/).first()).toBeVisible();
+  await page.getByRole("link", { name: "Reset", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByText("Platform Engineer", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
