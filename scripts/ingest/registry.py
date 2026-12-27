@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -263,19 +264,27 @@ def rest_json(
             "Prefer": prefer,
         },
     )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read().decode("utf-8", "replace")
-            return response.status, json.loads(raw) if raw else None
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")
-        message = detail[:300]
+    delay = 1.0
+    for attempt in range(3):
         try:
-            parsed = json.loads(detail)
-            if isinstance(parsed, dict) and isinstance(parsed.get("message"), str):
-                message = parsed["message"][:300]
-        except json.JSONDecodeError:
-            found = re.search(r'"message"\s*:\s*"([^"]+)"', detail)
-            if found:
-                message = found.group(1)[:300]
-        raise RuntimeError(f"{method} {path.split('?')[0]} failed ({error.code}): {message}") from None
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read().decode("utf-8", "replace")
+                return response.status, json.loads(raw) if raw else None
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", "replace")
+            message = detail[:300]
+            try:
+                parsed = json.loads(detail)
+                if isinstance(parsed, dict) and isinstance(parsed.get("message"), str):
+                    message = parsed["message"][:300]
+            except json.JSONDecodeError:
+                found = re.search(r'"message"\s*:\s*"([^"]+)"', detail)
+                if found:
+                    message = found.group(1)[:300]
+            raise RuntimeError(f"{method} {path.split('?')[0]} failed ({error.code}): {message}") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == 2:
+                raise
+            time.sleep(delay)
+            delay *= 2
+    raise RuntimeError(f"{method} {path.split('?')[0]} failed (transport)")

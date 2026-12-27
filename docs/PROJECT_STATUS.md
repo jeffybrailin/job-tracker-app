@@ -10,7 +10,7 @@ A file existing is not treated as a working feature. The stored counts below are
 - Opening an employer site records a start, not a submission. Known closed roles cannot be started; already submitted applications can still be tracked.
 - Reminders use the saved timezone and existing times are kept when the list is full. Pasted recruitment email is review-only unless requested otherwise.
 - No live account writes or new catalog imports took place. A read-only audit of 29 official Greenhouse boards returned 5,974 provider-listed roles worldwide, including 318 with explicit India location text. These are candidate listings, not verified-open jobs or a count of what appears in Explore.
-- Production OAuth, email delivery, Gmail inbox connection, the default-branch ingestion switch, and the 1,000 confirmed-open target are not verified release outcomes.
+- The hosted database has 9,448 confirmed-open vacancies as of 2026-12-27. Production OAuth for this branch, email delivery, stored Gmail recruitment events, and the default-branch ingestion switch are not release outcomes.
 
 - Verification on this update: production build, type check, lint, 58 JavaScript tests, and 34 Python rule tests passed. The new Chromium suite exercises sign-in, career setup and PDF/ATS, application confirmation and account isolation, reminders and mobile navigation, and email paste against a local fixture. It does not verify live providers.
 
@@ -19,8 +19,8 @@ A file existing is not treated as a working feature. The stored counts below are
 There are 40 acceptance criteria in the table below. A criterion counts as completed only when it is `pass`. `partial`, `blocked`, and `unstarted` do not count.
 
 - Previous score, at commit `64be24a` before this milestone: 19 pass / 40 = 47.5%.
-- Current score: 32 pass / 40 = 80%.
-- Partial: 2. Blocked: 2. Unstarted: 4.
+- Current score: 34 pass / 40 = 85%.
+- Partial: 2. Blocked: 2. Unstarted: 2.
 
 Beta-launch readiness uses a separate list of 10 launch gates at the end of this file. That score is 6 / 10 = 60%. It is not the same number as the product-completion score.
 
@@ -87,7 +87,7 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 | 32 | Home shows updates from followed organizations | unstarted | pass |
 | 33 | At least 100 real opportunities have a stored health check | unstarted | pass |
 | 34 | At least 1,000 vacancies are confirmed open | unstarted | pass |
-| 35 | At least 100 verified hiring organizations | unstarted | unstarted |
+| 35 | At least 100 verified hiring organizations | unstarted | pass |
 | 36 | At least 50 verified startup sources and 30 research sources | unstarted | unstarted |
 | 37 | New ingestion, research, and verification schedules run from the default branch | blocked | blocked |
 | 38 | Gmail connection and email reminder delivery | blocked | blocked |
@@ -96,7 +96,7 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 
 Before: 19 pass, 0 partial, 2 blocked, 19 unstarted. 19 / 40 = 47.5%.
 
-Now: 33 pass, 2 partial, 2 blocked, 3 unstarted. 33 / 40 = 82.5%. Criterion 34 passes because a hosted count on 2026-12-23 found 7,720 rows with `verification_status = verified_source`, availability `open` or `closing_soon`, a listing that is not closed, expired, or removed, and `health_checked_at` within 7 days. The older 54 was the 2026-12-21 pilot, which had checked 116 rows. Criterion 39 passes because the Chromium suite in `e2e/grow-track.spec.ts` covers sign-in, career setup, save, confirmation, reminders, and mobile navigation, and GitHub run https://github.com/jeffybrailin/job-tracker-app/actions/runs/50853241057 succeeded. The suite uses a local fixture, not the hosted account. Criteria 29 and 30 stay partial for that reason. Criteria 35 and 36 stay unstarted: 82 hiring organizations, 4 startup sources, and 10 research sources.
+Now: 34 pass, 2 partial, 2 blocked, 2 unstarted. 34 / 40 = 85%. Criterion 34 passes because a hosted count on 2026-12-27 found 9,448 rows with `verification_status = verified_source`, availability `open` or `closing_soon`, a listing that is not closed, expired, or removed, and `health_checked_at` within 7 days. The 2026-12-23 count was 7,720. The older 54 was the 2026-12-21 pilot. Criterion 35 passes because `verified_active_openings > 0` on 113 organizations after provider verification and `refresh_hiring.py`. Criterion 36 stays unstarted: 4 enabled startup sources and 13 enabled university or research-institute sources. Criterion 39 passes because the Chromium suite in `e2e/grow-track.spec.ts` covers sign-in, career setup, save, confirmation, reminders, and mobile navigation. The suite uses a local fixture, not the hosted account. Criteria 29 and 30 stay partial for that reason.
 
 ## Opportunity catalog
 
@@ -159,6 +159,29 @@ The 54 confirmed-open figure above is the pilot. It is not the current database.
 | Email events | 0 |
 
 Confirmed open means a verified source, availability open or closing soon, listing not closed, expired, or removed, and a health check newer than 7 days. HTTP 200 was not used as that count. Organizations with unchecked jobs and no verified openings: 4. Checking that remainder cannot reach 100 hiring organizations. Startup and research source targets remain short. No new jobs were inserted for this recount.
+
+### Hosted recount on 2026-12-27
+
+Provider verification of jobs discovered in the previous 7 days, then `refresh_hiring.py`, returned:
+
+| Fact | Count |
+| --- | --- |
+| Stored jobs | 15105 |
+| Active, not stale, listing not closed, expired, or removed | 12581 |
+| Confirmed open within 7 days | 9448 |
+| Confirmed open, India | 736 |
+| Confirmed open, remote arrangement | 1522 |
+| Confirmed open internships | 86 |
+| Confirmed open research internships | 6 |
+| Confirmed open internship or research internship with a named country other than India | 52 |
+| Unchecked | 4280 |
+| Organizations | 134 |
+| Hiring organizations (`verified_active_openings` > 0) | 113 |
+| Enabled startup sources | 4 |
+| Enabled university or research-institute sources | 13 |
+| Email events | 0 |
+
+Whatfix stored 1 India opening and is included in the 113. DESY Summer Student Programme and NIST SURF were registered only after the live pages still contained their required phrases. Those programme rows are not counted as confirmed open. Empty boards were not counted as hiring organizations: Digit, Nubank, Remote, and ServiceNow. Porter Works was not registered. Startup sources stay at 4 because no new organization was relabeled without a cited startup page.
 
 A later local `python scripts/fetch_jobs.py --kind boards` finished with exit 0. The log showed no failed sources. PostgREST counts after that sync: stored jobs 7,465; active 5,730; confirmed open 54; confirmed closed 1; requires review 61; health timestamp 116; unchecked 7,349; India 382; remote 1,736; internships 158; research internships 10; organizations 47; enabled sources 41. The sync added and refreshed board rows. It did not raise the confirmed-open count. Link-health totals were not recounted.
 
@@ -229,6 +252,6 @@ Remaining release action, not done: merge the reviewed feature branch into the d
 | 9 | At least 1,000 vacancies are confirmed open | pass |
 | 10 | This branch is verified on a production host | fail |
 
-Beta-launch readiness: 6 / 10 = 60%. Gate 9 changed because the 2026-12-23 hosted count is 7,720 confirmed open. Gates 6, 7, 8, and 10 stay failed.
+Beta-launch readiness: 6 / 10 = 60%. Gate 9 stays pass. The 2026-12-27 hosted count is 9,448 confirmed open. Gates 6, 7, 8, and 10 stay failed.
 
-The product is usable for a signed-in person reviewing stored jobs and their own applications. It is not ready to treat the catalog as verified, and it is not ready for unattended updates until the default branch runs these workflows.
+The product is usable for a signed-in person reviewing stored jobs and their own applications. Unattended updates wait until the default branch runs these workflows. Email delivery and a production deployment of this branch are not done.
