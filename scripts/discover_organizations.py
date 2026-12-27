@@ -26,6 +26,7 @@ from ingest.discover import (
     careers_url_for,
     host_allowed,
     names_match,
+    normalize_org_name,
     should_disable_source,
 )
 from ingest.it_boards import IT_BOARD_CANDIDATES
@@ -353,21 +354,44 @@ def research_only() -> int:
     return 0
 
 
+def board_identity_ok(token: str, name: str) -> bool:
+    """The public board name must be the token, not a longer name that merely contains it."""
+
+    def compact(value: str) -> str:
+        return "".join(ch for ch in value.lower() if ch.isalnum())
+
+    left = compact(token)
+    if len(left) < 3:
+        return False
+    if left == compact(name):
+        return True
+    # A trailing legal suffix may remain on the public name ("Block, Inc.").
+    stripped = compact(normalize_org_name(name))
+    return len(stripped) >= 3 and left == stripped
+
+
+def greenhouse_list_ok(token: str) -> bool:
+    list_status, body = fetch_status(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=false")
+    if list_status != 200:
+        return False
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return False
+    return isinstance(data, dict) and isinstance(data.get("jobs"), list)
+
+
 def validate_it_candidate(provider: str, token: str, status: int | str, name: str | None) -> bool:
+    if status != 200 or not isinstance(name, str) or not name.strip():
+        return False
     expected = IT_BOARD_CANDIDATES.get((provider, token))
-    if not expected:
-        return status == 200 and bool(name and name.strip())
-    if status != 200 or not isinstance(name, str) or not names_match(expected, name):
+    if expected:
+        if not names_match(expected, name):
+            return False
+    elif not board_identity_ok(token, name):
         return False
     if provider == "greenhouse":
-        list_status, body = fetch_status(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=false")
-        if list_status != 200:
-            return False
-        try:
-            data = json.loads(body)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return False
-        return isinstance(data, dict) and isinstance(data.get("jobs"), list)
+        return greenhouse_list_ok(token)
     # The SmartRecruiters probe has already read the public list and checked the company name.
     return provider == "smartrecruiters"
 

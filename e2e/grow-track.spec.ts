@@ -160,6 +160,50 @@ test("pasted recruitment email saves for review without changing an application 
 });
 
 
+test("internships, startups, copilot, resume versions, and match explanations", async ({ page }) => {
+  await signIn(page);
+  const widths = [1440, 768, 390];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const theme of ["light", "dark"] as const) {
+      await page.goto("/dashboard/internships");
+      await page.getByRole("combobox", { name: "Appearance" }).selectOption(theme);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect(page.getByRole("heading", { name: "International internships" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByLabel("Search titles").fill("zzzz-none");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByText("No stored rows match this page.")).toBeVisible();
+  await page.getByLabel("Search titles").fill("Summer");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByRole("link", { name: "Summer Research Intern" })).toBeVisible();
+  await page.getByLabel("Status").selectOption("open");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByRole("link", { name: "Summer Research Intern" })).toBeVisible();
+  await page.goto("/dashboard/startups");
+  await expect(page.getByRole("heading", { name: "Example Labs" })).toBeVisible();
+  await expect(page.getByText("No verified open vacancy", { exact: false })).toHaveCount(0);
+  await page.goto("/dashboard/copilot");
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await page.getByRole("button", { name: "Ask" }).click();
+  await expect(page.getByRole("heading", { name: "Job description" })).toBeVisible();
+  await expect(page.getByText("Source: local.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Model wording" })).toHaveCount(0);
+  await page.goto("/dashboard/live-jobs/c0ffee00-0000-4000-8000-000000000036");
+  await expect(page.getByRole("heading", { name: "Match calculation" })).toBeVisible();
+  await expect(page.getByText("A stated eligibility rule conflicts, so no percentage is shown.")).toBeVisible();
+  await page.goto("/dashboard/ats-studio");
+  await expect(page.getByRole("heading", { name: "Saved versions" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Job description", exact: true }).fill("Build reliable platform services using Python and SQL. Implement tests and monitor performance.");
+  await page.getByRole("button", { name: "Analyze resume" }).click();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download text resume" }).click();
+  expect((await downloadPromise).suggestedFilename()).toBe("grow-track-resume.txt");
+});
+
 test("IT-first Explore exposes source health and filters across the stored catalog", async ({ page }) => {
   await signIn(page);
   await page.goto("/dashboard/live-jobs");

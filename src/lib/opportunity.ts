@@ -228,6 +228,13 @@ export function emptyStudentProfile(): StudentProfile {
   };
 }
 
+export function withPreservedProfileFields(existing: unknown, next: StudentProfile): StudentProfile {
+  const base = existing && typeof existing === "object" && !Array.isArray(existing)
+    ? { ...(existing as Record<string, unknown>) }
+    : {};
+  return { ...base, ...next };
+}
+
 export function parseStudentProfile(value: unknown): StudentProfile {
   const empty = emptyStudentProfile();
   if (!value || typeof value !== "object") {

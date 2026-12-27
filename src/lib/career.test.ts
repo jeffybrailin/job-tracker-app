@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { emptyStudentProfile, parseStudentProfile, scoreOpportunity, type OpportunityFacts } from "./opportunity.ts";
+import { emptyStudentProfile, parseStudentProfile, scoreOpportunity, withPreservedProfileFields, type OpportunityFacts } from "./opportunity.ts";
 import { addReminder } from "./reminders.ts";
 
 function role(patch: Partial<OpportunityFacts> = {}): OpportunityFacts {
@@ -73,6 +73,14 @@ describe("personalized scoring", () => {
     assert.equal(parsed.onboardingStatus, "completed");
     assert.deepEqual(parsed.lookingFor, ["internships"]);
     assert.equal(parsed.reminders.length, 1);
+    const stored = withPreservedProfileFields(
+      { skills: ["SQL"], catalogNote: "keep-me", resumeVersions: parsed.resumeVersions },
+      { ...parsed, skills: ["Python"] },
+    );
+    assert.deepEqual(stored.skills, ["Python"]);
+    assert.equal(stored.catalogNote, "keep-me");
+    assert.equal(stored.onboardingStatus, "completed");
+    assert.equal(stored.reminders.length, 1);
   });
 });
 

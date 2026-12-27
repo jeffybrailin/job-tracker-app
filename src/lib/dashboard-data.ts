@@ -335,6 +335,26 @@ export async function loadTrackedStatuses(userId: string) {
   return tracked;
 }
 
+export async function loadVerifiedArrivals() {
+  try {
+    const supabase = await createClient();
+    const since = await freshSinceIso();
+    const confirmed = () => supabase
+      .from("jobs")
+      .select("id", { count: "exact", head: true })
+      .eq("verification_status", "verified_source")
+      .in("availability_state", ["open", "closing_soon"])
+      .not("listing_status", "in", "(closed,expired,removed)")
+      .gte("discovered_at", since)
+      .neq("source_ats", "mail");
+    const [all, india] = await Promise.all([confirmed(), confirmed().eq("country", "India")]);
+    if (all.error || india.error || all.count == null || india.count == null) return null;
+    return { all: all.count, india: india.count };
+  } catch {
+    return null;
+  }
+}
+
 export async function loadMetrics(userId: string) {
   const supabase = await createClient();
   const since = await freshSinceIso();

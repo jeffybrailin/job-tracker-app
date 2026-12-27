@@ -4,7 +4,7 @@ import { ApplicationReview } from "@/components/application-review";
 import { AvailabilityNote } from "@/components/availability-note";
 import { StatusBadge } from "@/components/ui/badge";
 import { interviewConversion, outcomeCounts, skillOverlap, weeklyActivity } from "@/lib/career-platform";
-import { loadCareerActivity, loadDesk, loadHomeQueues, loadJobs, loadProfile, requestTime, requireUser, searchJobs } from "@/lib/dashboard-data";
+import { loadCareerActivity, loadDesk, loadHomeQueues, loadJobs, loadProfile, loadVerifiedArrivals, requestTime, requireUser, searchJobs } from "@/lib/dashboard-data";
 import { openRemindersDue } from "@/lib/home-queues";
 import { postedLabel } from "@/lib/jobs";
 import { jobToFacts, profileHasPreferences, scoreOpportunity } from "@/lib/opportunity";
@@ -20,12 +20,13 @@ export default function DashboardPage() {
 async function Overview() {
   const { user } = await requireUser();
   const now = await requestTime();
-  const [desk, jobs, profile, queues, activity] = await Promise.all([
+  const [desk, jobs, profile, queues, activity, arrivals] = await Promise.all([
     loadDesk(user.id),
     loadJobs(),
     loadProfile(user.id),
     loadHomeQueues(user.id, now),
     loadCareerActivity(user.id),
+    loadVerifiedArrivals(),
   ]);
   const student = profile?.student_profile_json ?? null;
   const guided = student ? profileHasPreferences(student) : false;
@@ -63,6 +64,7 @@ async function Overview() {
         <h1 className="text-[1.75rem] font-semibold leading-9 tracking-tight text-ink">Overview</h1>
         {desk.active > 0 ? <p className="text-sm text-muted">{desk.active} applications in your tracker.</p> : null}
         <section>
+          {arrivals ? <p className="mb-3 text-sm text-muted">Verified-open roles first stored in the last 24 hours: {arrivals.all}. Of those, {arrivals.india} have country India. This count is not the catalog total.</p> : null}
           <h2 className="mb-3 text-lg font-semibold text-ink">This week</h2>
           <ul className="grid grid-cols-7 gap-2" aria-label="Application updates over seven days">
             {week.map((bucket) => (

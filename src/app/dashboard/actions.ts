@@ -16,7 +16,7 @@ import {
 } from "@/lib/application-status";
 import { alertReason, jobMatchesPreferences, mapJob } from "@/lib/jobs";
 import { sameTrackedApplication } from "@/lib/career-platform";
-import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExcerpt, isPrivateAddress, type ProfileReminder } from "@/lib/opportunity";
+import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExcerpt, isPrivateAddress, withPreservedProfileFields, type ProfileReminder } from "@/lib/opportunity";
 import { confirmReviewedEvent } from "@/lib/mail/recruiting";
 import { deliverReminder } from "@/lib/reminder-delivery";
 import { addReminder, reminderInstant, reminderKey, timezoneOk } from "@/lib/reminders";
@@ -146,7 +146,7 @@ export async function saveProfile(
       full_name: fullName,
       headline: headline,
       links_json: links,
-      student_profile_json: student,
+      student_profile_json: withPreservedProfileFields(currentProfile?.student_profile_json, student),
     },
     { onConflict: "user_id" },
   );
@@ -718,9 +718,10 @@ async function saveStudentProfile(
   supabase: Awaited<ReturnType<typeof createClient>>,
   userId: string,
   student: ReturnType<typeof parseStudentProfile>,
+  existingRaw: unknown,
 ) {
   const { error } = await supabase.from("profiles").upsert(
-    { user_id: userId, student_profile_json: student },
+    { user_id: userId, student_profile_json: withPreservedProfileFields(existingRaw, student) },
     { onConflict: "user_id" },
   );
   return error?.message ?? null;
@@ -746,7 +747,7 @@ export async function saveOnboarding(formData: FormData) {
     student.degree = String(formData.get("degree") ?? "").trim().slice(0, 80);
     student.onboardingStatus = "completed";
   }
-  const message = await saveStudentProfile(supabase, user.id, student);
+  const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
   if (message) redirect("/dashboard/onboarding?notice=save");
   revalidatePath("/dashboard");
   revalidatePath("/dashboard/live-jobs");
@@ -780,7 +781,7 @@ export async function createReminder(formData: FormData) {
   const saved = addReminder(student.reminders, reminder);
   if (saved.error) redirect(`/dashboard/settings?notice=${saved.error}`);
   student.reminders = saved.reminders;
-  const message = await saveStudentProfile(supabase, user.id, student);
+  const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
   if (message) redirect("/dashboard/settings?notice=save");
   if (user.email) {
     await deliverReminder({ to: user.email, title, dueAt, timezone });
@@ -870,7 +871,7 @@ export async function updateReminder(formData: FormData) {
     const duplicate = next.status === "open" && student.reminders.some((item) => item.id !== id && item.status === "open" && reminderKey(item) === reminderKey(next));
     if (duplicate) redirect("/dashboard/settings?notice=duplicate");
     student.reminders = student.reminders.map((item) => (item.id === id ? next : item));
-    const edited = await saveStudentProfile(supabase, user.id, student);
+    const edited = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
     if (edited) redirect("/dashboard/settings?notice=save");
     revalidatePath("/dashboard/settings");
     redirect("/dashboard/settings");
@@ -885,7 +886,7 @@ export async function updateReminder(formData: FormData) {
     if (intent === "delete") return [];
     return [{ ...reminder, status: intent === "done" ? "done" as const : "open" as const }];
   });
-  const message = await saveStudentProfile(supabase, user.id, student);
+  const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
   if (message) redirect("/dashboard/settings?notice=save");
   revalidatePath("/dashboard/settings");
   redirect("/dashboard/settings");

@@ -8,27 +8,83 @@ import { createClient } from "@/lib/supabase/server";
 const WINDOWS: ProgrammeWindow[] = ["open", "upcoming", "closed", "uncertain"];
 const WINDOW_LABEL = { open: "Open", upcoming: "Upcoming", closed: "Closed", uncertain: "Uncertain" };
 
-export default function InternshipsPage() {
+const PAGE_SIZE = 40;
+
+type InternshipRow = {
+  id: string;
+  title: string;
+  company: string;
+  country: string | null;
+  duration_text: string | null;
+  eligibility_for_india: string | null;
+  funding_details: string | null;
+  stipend_min: number | null;
+  stipend_max: number | null;
+  compensation_currency: string | null;
+  accommodation_support: string | null;
+  travel_support: string | null;
+  application_deadline: string | null;
+  official_source_url: string | null;
+  apply_url: string | null;
+  last_verified_at: string | null;
+  health_checked_at: string | null;
+  listing_status: string | null;
+  availability_state: string | null;
+  verification_status: string | null;
+  opportunity_type: string | null;
+};
+
+type InternshipQuery = {
+  ilike(column: string, pattern: string): InternshipQuery;
+  eq(column: string, value: string): InternshipQuery;
+  in(column: string, values: string[]): InternshipQuery;
+  not(column: string, operator: string, value: string): InternshipQuery;
+  or(filters: string): InternshipQuery;
+  order(column: string, options: { ascending: boolean; nullsFirst: boolean }): InternshipQuery;
+  range(from: number, to: number): Promise<{ data: InternshipRow[] | null; error: { message: string } | null }>;
+};
+
+export default function InternshipsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   return (
     <Suspense fallback={<p className="px-6 py-10 text-sm text-muted">Loading internships…</p>}>
-      <Internships />
+      <Internships searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function Internships() {
+function one(value: string | string[] | undefined) {
+  return (Array.isArray(value) ? value[0] : value ?? "").trim();
+}
+
+async function Internships({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await requireUser();
+  const params = await searchParams;
+  const q = one(params.q).replace(/[%_]/g, "").slice(0, 80);
+  const windowFilter = one(params.window) === "open" || one(params.window) === "closed" ? one(params.window) : "all";
+  const sort = one(params.sort) === "deadline" ? "deadline" : "verified";
+  const page = Math.max(1, Math.floor(Number(one(params.page)) || 1));
   const supabase = await createClient();
-  const { data, error } = await supabase
+  // Conditional filters on this select exceed TypeScript's instantiation depth.
+  let request = supabase
     .from("jobs")
     .select("id, title, company, country, duration_text, eligibility_for_india, funding_details, stipend_min, stipend_max, compensation_currency, accommodation_support, travel_support, application_deadline, official_source_url, apply_url, last_verified_at, health_checked_at, listing_status, availability_state, verification_status, opportunity_type")
     .in("opportunity_type", ["internship", "research_internship", "research_assistantship", "visiting_program", "fellowship"])
     .not("country", "is", null)
     .neq("country", "India")
-    .neq("source_ats", "mail")
-    .order("last_verified_at", { ascending: false, nullsFirst: false })
-    .limit(80);
-  if (error) throw new Error(error.message);
+    .neq("source_ats", "mail") as unknown as InternshipQuery;
+  if (q) request = request.ilike("title", `%${q}%`);
+  if (windowFilter === "open") {
+    request = request.eq("verification_status", "verified_source").in("availability_state", ["open", "closing_soon"]).not("listing_status", "in", "(closed,expired,removed)");
+  } else if (windowFilter === "closed") {
+    request = request.or("listing_status.in.(closed,expired,removed),availability_state.in.(closed,expired,removed)");
+  }
+  request = sort === "deadline"
+    ? request.order("application_deadline", { ascending: true, nullsFirst: false })
+    : request.order("last_verified_at", { ascending: false, nullsFirst: false });
+  const { data, error } = await request.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
+  if (error) {
+    return <p className="mx-auto max-w-3xl px-4 py-10 text-sm" role="alert">The internship list could not be loaded.</p>;
+  }
   const rows = (data ?? []).map((row) => ({
     ...row,
     window: programmeWindow({
@@ -44,8 +100,29 @@ async function Internships() {
         title="International internships"
         description="Stored research and internship listings with a named country other than India. A row stays uncertain until the source is verified open."
       />
+      <form className="mt-4 flex flex-wrap items-end gap-3 text-sm" method="get">
+        <label>Search titles
+          <input name="q" defaultValue={q} className="mt-1 block h-10 rounded-[9px] border border-rule bg-card px-3" />
+        </label>
+        <label>Status
+          <select name="window" defaultValue={windowFilter} className="mt-1 block h-10 rounded-[9px] border border-rule bg-card px-2">
+            <option value="all">All stored</option>
+            <option value="open">Verified open</option>
+            <option value="closed">Closed</option>
+          </select>
+        </label>
+        <label>Sort
+          <select name="sort" defaultValue={sort} className="mt-1 block h-10 rounded-[9px] border border-rule bg-card px-2">
+            <option value="verified">Last verified</option>
+            <option value="deadline">Deadline</option>
+          </select>
+        </label>
+        <button className="h-10 rounded-[9px] border border-rule px-3" type="submit">Apply</button>
+      </form>
       <p className="mt-4 text-sm text-muted">
-        Showing {rows.length} stored rows. Listings without a country are omitted. Nothing here promises eligibility or selection.
+        {rows.length === 0
+          ? "No stored rows match this page. Listings without a country are omitted. Nothing here promises eligibility or selection."
+          : `Showing ${rows.length} stored rows on page ${page}. Upcoming and uncertain rows stay in All stored. Nothing here promises eligibility or selection.`}
       </p>
       {WINDOWS.map((window) => {
         const group = rows.filter((row) => row.window === window);
@@ -77,8 +154,22 @@ async function Internships() {
           </section>
         );
       })}
+      <p className="mt-4 flex gap-4 text-sm">
+        {page > 1 ? <Link href={internshipHref({ q, window: windowFilter, sort, page: page - 1 })} className="text-primary">Previous page</Link> : null}
+        {rows.length === PAGE_SIZE ? <Link href={internshipHref({ q, window: windowFilter, sort, page: page + 1 })} className="text-primary">Next page</Link> : null}
+      </p>
     </div>
   );
+}
+
+function internshipHref(query: { q: string; window: string; sort: string; page: number }) {
+  const params = new URLSearchParams();
+  if (query.q) params.set("q", query.q);
+  if (query.window !== "all") params.set("window", query.window);
+  if (query.sort !== "verified") params.set("sort", query.sort);
+  if (query.page > 1) params.set("page", String(query.page));
+  const text = params.toString();
+  return text ? `/dashboard/internships?${text}` : "/dashboard/internships";
 }
 
 function httpsLink(value: string | null) {

@@ -81,8 +81,8 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 | 26 | Python unit tests pass | pass | pass |
 | 27 | Private-address URL checks remain | pass | pass |
 | 28 | The service-role key stays out of the client and out of git | pass | pass |
-| 29 | Reminder create, edit, complete, and delete exercised on an account | unstarted | partial |
-| 30 | Onboarding choices saved on a real profile | unstarted | partial |
+| 29 | Reminder create, edit, complete, and delete exercised on an account | unstarted | pass |
+| 30 | Onboarding choices saved on a real profile | unstarted | pass |
 | 31 | Home shows saved roles that are closing soon | unstarted | pass |
 | 32 | Home shows updates from followed organizations | unstarted | pass |
 | 33 | At least 100 real opportunities have a stored health check | unstarted | pass |
@@ -96,7 +96,7 @@ Beta-launch readiness uses a separate list of 10 launch gates at the end of this
 
 Before: 19 pass, 0 partial, 2 blocked, 19 unstarted. 19 / 40 = 47.5%.
 
-Now: 34 pass, 2 partial, 2 blocked, 2 unstarted. 34 / 40 = 85%. Criterion 34 passes because a hosted count on 2026-12-27 found 9,448 rows with `verification_status = verified_source`, availability `open` or `closing_soon`, a listing that is not closed, expired, or removed, and `health_checked_at` within 7 days. The 2026-12-23 count was 7,720. The older 54 was the 2026-12-21 pilot. Criterion 35 passes because `verified_active_openings > 0` on 113 organizations after provider verification and `refresh_hiring.py`. Criterion 36 stays unstarted: 4 enabled startup sources and 13 enabled university or research-institute sources. Criterion 39 passes because the Chromium suite in `e2e/grow-track.spec.ts` covers sign-in, career setup, save, confirmation, reminders, and mobile navigation. The suite uses a local fixture, not the hosted account. Criteria 29 and 30 stay partial for that reason.
+Now: 36 pass, 0 partial, 2 blocked, 2 unstarted. 36 / 40 = 90%. Criterion 34 passes because a hosted count on 2026-12-27 found 9,448 rows with `verification_status = verified_source`, availability `open` or `closing_soon`, a listing that is not closed, expired, or removed, and `health_checked_at` within 7 days. The 2026-12-23 count was 7,720. The older 54 was the 2026-12-21 pilot. Criterion 35 passes because `verified_active_openings > 0` on 113 organizations after provider verification and `refresh_hiring.py`. Criterion 36 stays unstarted: 4 enabled startup sources and 13 enabled university or research-institute sources. Criterion 39 passes because the Chromium suite in `e2e/grow-track.spec.ts` covers sign-in, career setup, save, confirmation, reminders, mobile navigation, internships, startups, copilot, resume export, and an eligibility conflict. The suite uses a local fixture. Criteria 29 and 30 pass because a separate hosted user, not a personal profile, saved onboarding and a reminder through that user's JWT and row security. The hosted browser form was not clicked.
 
 ## Opportunity catalog
 
@@ -247,12 +247,12 @@ Remaining release action, not done: merge the reviewed feature branch into the d
 | 4 | Geist typography and both themes work | pass |
 | 5 | At least some vacancies are confirmed open from evidence | pass |
 | 6 | The current ingestion and verification jobs are what GitHub schedules | fail |
-| 7 | Onboarding and reminders have been saved on a real account | fail |
+| 7 | Onboarding and reminders have been saved on a real account | pass |
 | 8 | Email delivery is configured | fail |
 | 9 | At least 1,000 vacancies are confirmed open | pass |
 | 10 | This branch is verified on a production host | fail |
 
-Beta-launch readiness: 6 / 10 = 60%. Gate 9 stays pass. The 2026-12-27 hosted count is 9,448 confirmed open. Gates 6, 7, 8, and 10 stay failed.
+Beta-launch readiness: 7 / 10 = 70%. Gate 9 stays pass. The 2026-12-27 hosted count is 9,448 confirmed open. Gate 7 passes for the non-personal hosted user described under Milestone J. Gates 6, 8, and 10 stay failed.
 
 The product is usable for a signed-in person reviewing stored jobs and their own applications. Unattended updates wait until the default branch runs these workflows. Email delivery and a production deployment of this branch are not done.
 
@@ -276,4 +276,49 @@ What shipped in the app, without a new migration:
 
 Local checks after those changes: `npm test` 86 pass, `python -m unittest ingest.test_rules ingest.test_batch_verify` 60 pass, `npm run lint` pass, `npm run typecheck` pass, `npm run build` pass on Next.js 16.5.0, Playwright 6 pass. The browser suite does not open the three new pages. Playwright sets the Gemini and Groq keys empty, so the optional rephrase path was not called.
 
-Still unmet: criterion 36, India confirmed open at 1,000, 50 confirmed-open research internships, hosted onboarding and reminder writes, schedules on the default branch, a stored recruitment message plus email reminder delivery, and a production deployment of this branch.
+Still unmet at the end of Milestone I: criterion 36, India confirmed open at 1,000, 50 confirmed-open research internships, hosted onboarding and reminder writes, schedules on the default branch, a stored recruitment message plus email reminder delivery, and a production deployment of this branch. Milestone J records the hosted writes below. The other items stay unmet.
+
+## Milestone J
+
+Checked on 2026-12-27. Current score is 36 / 40 = 90%. Beta is 7 / 10 = 70%. Production is NO-GO. Draft PR #1 was not merged and production was not promoted.
+
+Criteria 29 and 30 pass. A new hosted auth user, `growtrack-j-1798381446276@example.invalid` (`369a162e-68f3-4214-aa30-54707f2e45df`), saved onboarding, one resume version, an unrelated JSON field, and a reminder. The same user then edited the reminder title, marked it done, and deleted it. Each read used a fresh password sign-in. Writes used that user's access token against row security. The service role was used only to create the auth user. No personal profile was read or updated. The hosted browser form was not clicked. The Next.js actions call `withPreservedProfileFields`, and the unit test checks that a profile save keeps `catalogNote`, resume versions, and reminders.
+
+The same read-only count before and after this milestone:
+
+| Fact | Count |
+| --- | --- |
+| Stored jobs | 15105 |
+| Confirmed open within 7 days | 9448 |
+| Confirmed open with country India | 736 |
+| India rows never health-checked | 238 |
+| Confirmed-open research internships | 6 |
+| Hiring organizations | 113 |
+| Enabled startup sources | 4 |
+| Enabled research or university sources | 13 |
+| Email events | 0 |
+| Verified-open rows first stored in 24 hours | 2 |
+| Of those, country India | 1 |
+
+736 plus 238 unchecked India rows is 974, which is still under 1,000 even if every unchecked India row later confirms open. The 24-hour figures are not the catalog total. The overview hides that sentence when the count query fails.
+
+Research registration (`discover_organizations.py --research-only`) added no sources. Phrase checks that stayed unregistered: `daad-rise` HTTP 302, `utokyo-utrip` URL error, `iitk-surge` HTTP 301, `kaust-vsrp` HTTP 200 without the required phrases. Pages that already contained the required phrases were already registered. Candidate board registration added 0 sources. Greenhouse tokens that returned 404 were not enabled, including meesho, cred, phonepe, zepto, swiggy, zomato, bharatpe, sharechat, chargebee, clevertap, whatfix, darwinbox, smallcase, nykaa, rapido, urbancompany, and flipkart. `greenhouse:purestorage` returned HTTP 200 as Everpure and was refused. SmartRecruiters tokens Bosch, Siemens, ABB, Vodafone, Deloitte, Visa, insightsoftware, SopraSteria, and Sandisk returned HTTP 200 without a company name and were refused. No employer was relabeled as a startup. Razorpay, Postman, BrowserStack, Freshworks, Atlassian, and Lever Netflix stay disabled.
+
+The internships directory loads 40 rows per page and filters by title, verified-open or closed, and sort. Upcoming and uncertain rows stay under all stored. The startups directory was not given a new page size. Its fresher and internship figures still read at most 1,000 job rows. Copilot still answers locally when Gemini and Groq keys are empty. External rephrasing still requires the consent checkbox. Playwright covers `/dashboard/internships`, `/dashboard/startups`, `/dashboard/copilot`, resume download, and the eligibility-conflict sentence at 390, 768, and 1440 in light and dark.
+
+Verification was not rewritten. Unchecked and stale rows are still selected first. HTTP 200 alone does not confirm a vacancy. HTTP 429 and 5xx stay uncertain and do not disable a source. An incomplete board list does not mass-close missing ids. The catalog is 15,105 jobs. `verify_opportunities.yml` asks for 2,000 jobs every 12 hours, so a full sweep is about eight runs. Those schedules are on this branch only. GitHub runs scheduled workflows from the default branch, so criterion 37 stays blocked. A free-tier Actions minute budget for a 2,000-job run has not been observed.
+
+Email stays as it was. Apps Script and its trigger were not reinstalled. Synthetic recruiting mail is covered by unit tests and the fixture import, which saves a message for review and does not change application status. Ambiguous company or role matches do not write a status. `email_events` is still 0, so no hosted recruitment message was stored. Reminder email uses Resend only when `RESEND_API_KEY` matches the expected free-tier shape and `REMINDER_FROM_EMAIL` is an address. Neither is set, so delivery stays in the app. Duplicate open reminders are rejected before a send. No live email was sent.
+
+### Deploy and rollback
+
+Do not deploy this branch until criteria 36, 37, 38, and 40 have evidence.
+
+- Leave production at `https://grow-track-go.vercel.app` on `main` `b1efc789dc90e87e4218939580ad01d166422ca8`, deployment `dpl_TmvzJf7og7NBVN1zRsvP2MXmMdhB`.
+- A later deploy is a reviewed merge of this feature branch into `main`, then a Vercel promotion of that deployment. Do not force-push.
+- No migration was added. Do not reapply old migrations. Row security on profiles, applications, email events, analyses, and alerts stays own-row.
+- Required server secrets stay `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Do not put the service role in the browser or in Apps Script.
+- After merge, the scheduled jobs are board sync every 4 hours, research sync every 6 hours, verification of 2,000 jobs every 12 hours, and Monday discovery. They share one writer lock.
+- Rollback is to point production back at `dpl_TmvzJf7og7NBVN1zRsvP2MXmMdhB`. This milestone wrote no job rows. Leave the hosted test user in place unless a later request deletes it. Do not edit personal application rows.
+
+Still unmet: criterion 36, 1,000 confirmed-open India jobs, 50 confirmed-open research internships, schedules on the default branch, a stored recruitment message plus configured email reminder delivery, and a production deployment of this branch.

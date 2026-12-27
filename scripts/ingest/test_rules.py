@@ -36,6 +36,13 @@ class NormalizeTests(unittest.TestCase):
             self.assertTrue(validate_it_candidate("greenhouse", "purestorage", 200, "Pure Storage"))
         with patch("discover_organizations.fetch_status", return_value=(200, b'{"error":"not a list"}')):
             self.assertFalse(validate_it_candidate("greenhouse", "purestorage", 200, "Pure Storage"))
+        with patch("discover_organizations.fetch_status", return_value=(200, b'{"jobs":[]}')):
+            self.assertFalse(validate_it_candidate("greenhouse", "porter", 200, "Porter Works"))
+            self.assertFalse(validate_it_candidate("greenhouse", "remote", 200, "General Assembly Remote Jobs"))
+            self.assertTrue(validate_it_candidate("greenhouse", "zepto", 200, "Zepto"))
+            self.assertTrue(validate_it_candidate("greenhouse", "urbancompany", 200, "Urban Company"))
+            self.assertTrue(validate_it_candidate("greenhouse", "block", 200, "Block, Inc."))
+            self.assertFalse(validate_it_candidate("greenhouse", "scale", 200, "Scale AI"))
 
     def test_bare_remote_is_not_india(self):
         facts = classify_location("Remote")

@@ -10,6 +10,7 @@ const beta = "c0ffee00-0000-4000-8000-000000000002";
 const known = [alpha, beta];
 const jobId = "c0ffee00-0000-4000-8000-000000000031";
 const closedId = "c0ffee00-0000-4000-8000-000000000032";
+const startupId = "c0ffee00-0000-4000-8000-0000000000aa";
 const baseJob = {
   id: jobId, external_id: "fixture:one", title: "Platform Engineer", company: "Example Labs", city: "Bengaluru",
   location: "Bengaluru, India", country: "India", opportunity_type: "job", apply_url: "https://careers.example.org/jobs/platform",
@@ -24,11 +25,13 @@ const tables = {
     { ...baseJob, id: closedId, external_id: "fixture:closed", title: "Closed Research Role", description_snippet: "Study ecology and land use.", availability_state: "closed", listing_status: "closed" },
     { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000033", external_id: "fixture:security", title: "Cybersecurity Engineer", company: "Secure Fixture", source_ats: "lever" },
     { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000034", external_id: "fixture:sales", title: "Software Sales Executive", company: "Sales Fixture" },
+    { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000035", external_id: "fixture:intern", title: "Summer Research Intern", company: "Example Institute", country: "Switzerland", location: "Geneva, Switzerland", city: null, opportunity_type: "research_internship", eligibility_for_india: "stated_open", official_source_url: "https://careers.example.org/interns/summer", duration_text: "8 weeks", funding_details: "Stipend stated by the institute", accommodation_support: "not stated", travel_support: "not stated", application_deadline: "2027-03-01T00:00:00.000Z", organization_id: startupId },
+    { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000036", external_id: "fixture:restricted", title: "Restricted Fellowship", company: "Example Institute", country: "Switzerland", location: "Zurich, Switzerland", city: null, opportunity_type: "fellowship", eligibility_for_india: "stated_restricted", official_source_url: "https://careers.example.org/fellowships/restricted", duration_text: "10 weeks", funding_details: null, application_deadline: "2027-02-01T00:00:00.000Z" },
   ],
   profiles: known.map((user_id) => ({ user_id, full_name: user_id === alpha ? "Alex Fixture" : "Taylor Fixture", headline: "", student_profile_json: {}, parsed_resume_json: {}, created_at: timestamp, updated_at: timestamp })),
   applications: [], ats_analyses: [], email_events: [], application_status_events: [],
   opportunity_dismissals: [], organization_follows: [], opportunity_notices: [],
-  job_alerts: [], organizations: [], sources: [{ id: "fixture-greenhouse", provider: "greenhouse", enabled: true, terms_review_status: "permitted", health: "ok", last_successful_at: timestamp }], source_runs: [],
+  job_alerts: [], organizations: [{ id: startupId, name: "Example Labs", organization_type: "startup", industry: "Software", headquarters: "Bengaluru", country: "India", careers_url: "https://careers.example.org", verified_active_openings: 1, last_hiring_verified_at: timestamp }], sources: [{ id: "fixture-greenhouse", provider: "greenhouse", enabled: true, terms_review_status: "permitted", health: "ok", last_successful_at: timestamp }], source_runs: [],
 };
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const sig = (value) => createHmac("sha256", key).update(value).digest("base64url");

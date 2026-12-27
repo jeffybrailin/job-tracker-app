@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { isSameOrigin } from "@/lib/request-policy";
 import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import { rememberResume, resumeHasContent } from "@/lib/career-platform";
-import { parseStudentProfile } from "@/lib/opportunity";
+import { parseStudentProfile, withPreservedProfileFields } from "@/lib/opportunity";
 import { parseResume } from "@/lib/records";
 import { createClient } from "@/lib/supabase/server";
 import { docxToText } from "@/lib/resume/docx";
@@ -119,7 +119,7 @@ export async function POST(request: Request) {
   const { error } = await supabase.from("profiles").upsert({
     user_id: user.id,
     parsed_resume_json: resume,
-    student_profile_json: { ...student, resumeVersions: versions },
+    student_profile_json: withPreservedProfileFields(existing?.student_profile_json, { ...student, resumeVersions: versions }),
   }, { onConflict: "user_id" });
   if (error) return reply({ error: "The resume could not be saved. Please try again." }, 503);
 
