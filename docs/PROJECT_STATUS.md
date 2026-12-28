@@ -417,7 +417,13 @@ HKUST Summer UG Research Program 2027 is live. Nomination runs through 5 Feb 202
 
 Criteria 36, 37, 38, and 40 stay unmet. Score stays 36 / 40. Beta stays 7 / 10. Production stays NO-GO. Resend is not configured. The mocked reminder test does not send mail.
 
-No new source was enabled by this board read. Startup sources stay 4 of 50. Research sources stay 14 of 30. Research internships stay 7 of 50. Hiring organizations stay 113 of 150. Score stays 36 / 40. Beta stays 7 / 10. Production stays NO-GO.
+A later check the same day registered one more official programme. JNCASR Summer Research Fellowship Programme 2027 is open on https://srfp.aitchnu.tech/landing, the portal linked from the JNCASR announcement. Deadline 15 January 2027. The page states a fellowship of Rs. 12,500 per month, travel support, a 2-month placement, and undergraduate or postgraduate study. It does not state accommodation or an India-nationality rule. Country is India because the address names Bengaluru, Karnataka, India. Row `official:jncasr-srfp:2027` is a confirmed-open research internship. `eligibility_for_india` stays unknown.
+
+These calls were not registered. IAS, INSA, and NASI SRFP 2027 and FAST-SF 2027 closed on 30 November 2026. NCRA-TIFR VSRP 2027 is not open yet; the page says applications open in mid-January. TIFR Graduate School 2027 closed on 25 October 2026. Max Planck Biological Physics closed on 29 November 2026. MPIIB-ISI closed on 27 November 2026. The MPIWG summer academy closed on 1 November 2026. ISTA's ISTernship is paused for 2026 and 2027, and its year-round internships say to contact a group leader. NTU Global Connect opens 15 January 2027. A*STAR attachment pages had no dated open student deadline. Career pages for CleverTap, Darwinbox, Innovaccer, Zeta, ACKO, NoBroker, Delhivery, MoEngage, Cashfree, Shiprocket, Practo, PharmEasy, LeadSquared, Yellow.ai, and Gupshup had no public Greenhouse, Lever, Ashby, SmartRecruiters, or Workable link. Observe.AI linked a Greenhouse embed that returned HTTP 404. No token was guessed.
+
+Recount after that registration, with no board refresh: stored 15246, discovered in 24 hours 145, published in 24 hours 10, confirmed open within 7 days 9363, India 721, India-eligible remote 18, closed 4, expired 1779, removed 923, enabled 134, startup sources 4, research sources 16, confirmed-open research internships 9, hiring organizations 113, email_events 0. Confirmed-open is lower than the earlier same-day count because some health checks are now older than seven days. No listing was closed in this pass. Score stays 36 / 40. Beta stays 7 / 10. Production stays NO-GO.
+
+Startup sources stay 4 of 50. Research sources are 16 of 30. Confirmed-open research internships are 9 of 50. India confirmed-open roles are 721 of 1,000. Hiring organizations stay 113 of 150. Score stays 36 / 40. Beta stays 7 / 10. Production stays NO-GO.
 
 ### Deploy and rollback
 

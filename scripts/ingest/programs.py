@@ -142,6 +142,14 @@ PROGRAMS = [
         "must_contain": ["HKUST Summer UG Research Program 2027", "5 Feb 2027", "Deadline"],
     },
     {
+        "key": "jncasr-srfp",
+        "url": "https://srfp.aitchnu.tech/landing",
+        "organization": "JNCASR",
+        "organization_type": "research_institute",
+        "title": "JNCASR Summer Research Fellowship Programme 2027",
+        "must_contain": ["SRFP 2027 open", "Deadline: 15 Jan 2027"],
+    },
+    {
         "key": "nist-surf",
         "url": "https://www.nist.gov/surf",
         "organization": "NIST",
@@ -173,7 +181,11 @@ def _country_in_sentence(sentence: str) -> str | None:
 
 
 def _duration(text: str) -> str | None:
-    match = re.search(r"\b\d+\s*(?:-|to)\s*\d+\s*months\b|\b\d+-week\b|\b\d+\s*weeks\b", text, re.I)
+    match = re.search(
+        r"\b\d+\s*(?:-|to)\s*\d+\s*months\b|\b\d+[-\s]?months?\b|\b\d+-week\b|\b\d+\s*weeks\b",
+        text,
+        re.I,
+    )
     if not match:
         return None
     return " ".join(match.group(0).split())[:80]
@@ -207,7 +219,7 @@ def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | Non
         provenance["deadline_state"] = "rolling"
     city = "Not stated"
     country = None
-    for place in ("Geneva", "Thuwal", "Pasadena", "Okinawa", "Tokyo", "Wako", "Lausanne", "Zurich", "Singapore", "Hong Kong"):
+    for place in ("Geneva", "Thuwal", "Pasadena", "Okinawa", "Tokyo", "Wako", "Lausanne", "Zurich", "Singapore", "Hong Kong", "Bengaluru"):
         match = re.search(rf"\b{place}\b", text, re.I)
         if not match:
             continue

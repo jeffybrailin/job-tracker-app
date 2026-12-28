@@ -420,6 +420,31 @@ class ProviderTests(unittest.TestCase):
         self.assertIsNone(row.get("compensation_type"))
         self.assertIsNone(row.get("eligibility_for_india"))
 
+    def test_jncasr_summer_fellowship_is_open_for_undergraduates(self):
+        spec = program_by_key("jncasr-srfp")
+        html = (
+            "Application for SRFP 2027 open. Deadline: 15 Jan 2027. "
+            "Applications for the SRFP 2027 are now open. "
+            "Students currently pursuing Undergraduate or Postgraduate programmes are eligible to apply. "
+            "Selected students receive a fellowship of Rs. 12,500 per month and travel support. "
+            "The programme is a 2-month placement. "
+            "JNCASR, Jakkur, Bengaluru 560064, Karnataka, India."
+        )
+        row = extract_program(spec, html, NOW)
+        self.assertIsNotNone(row)
+        self.assertEqual(row["opportunity_type"], "research_internship")
+        self.assertEqual(row["education_level"], "undergraduate, postgraduate")
+        self.assertEqual(row["availability_state"], "open")
+        self.assertEqual(row["country"], "India")
+        self.assertEqual(row["compensation_type"], "stipend_provided")
+        self.assertEqual(row["stipend_min"], 12500)
+        self.assertEqual(row["compensation_currency"], "INR")
+        self.assertEqual(row["travel_support"], "stated")
+        self.assertIsNone(row.get("accommodation_support"))
+        self.assertIsNone(row.get("eligibility_for_india"))
+        self.assertEqual(row["application_deadline"][:10], "2027-01-15")
+        self.assertIn("2-month", row["duration_text"])
+
     def test_abbreviated_deadline_and_enrolled_undergraduates(self):
         parsed = parse_deadline("Deadline 15 Feb 2027.")
         self.assertIsNotNone(parsed)

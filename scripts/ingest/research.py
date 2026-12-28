@@ -45,7 +45,7 @@ FUNDING_ORDER = (
     ("fully_funded", re.compile(r"\bfully[\s-]?funded\b", re.I)),
     ("partially_funded", re.compile(r"\bpartially funded\b", re.I)),
     ("unpaid", re.compile(r"\bunpaid\b", re.I)),
-    ("stipend_provided", re.compile(r"\bstipend\b|\bscholarship of\s+(?:USD|CHF|EUR|GBP|CAD|JPY|SAR|SGD|INR)\s*\d", re.I)),
+    ("stipend_provided", re.compile(r"\bstipend\b|\bscholarship of\s+(?:USD|CHF|EUR|GBP|CAD|JPY|SAR|SGD|INR)\s*\d|\bfellowship of\s+Rs\.?\s*[\d,]+", re.I)),
     ("travel_funded", re.compile(r"\b(return flights|travel (support|grant|reimbursement|costs))\b", re.I)),
     (
         "accommodation_provided",
@@ -161,7 +161,11 @@ def stipend_amount(text: str) -> tuple[int, str] | None:
             re.I,
         )
         if not match:
-            return None
+            rupee = re.search(r"\bfellowship of\s+Rs\.?\s*([\d,]+)", text or "", re.I)
+            if not rupee:
+                return None
+            digits = rupee.group(1).replace(",", "")
+            return (int(digits), "INR") if digits.isdigit() else None
         amount = int(float(match.group(1)))
         return amount, match.group(2).upper()
     currency = match.group(1).upper()
@@ -224,6 +228,8 @@ def academic_levels(text: str) -> list[str]:
         lower = sentence.lower()
         if re.search(r"bachelor|undergraduate", lower) and "undergraduate" not in levels:
             levels.append("undergraduate")
+        if re.search(r"post-?graduate", lower) and "postgraduate" not in levels:
+            levels.append("postgraduate")
         if re.search(r"\bmaster", lower) and "master's" not in levels:
             levels.append("master's")
         if re.search(r"\bphd\b|\bdoctoral\b", lower) and "PhD" not in levels:
