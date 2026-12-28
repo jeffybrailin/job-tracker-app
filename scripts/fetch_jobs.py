@@ -38,6 +38,7 @@ from ingest.registry import (
     slug_ok,
     source_group,
 )
+from ingest.source_policy import aggregator_block, removal_blocked
 
 USER_AGENT = "GrowTrack/1.0 (+local ingest)"
 
@@ -107,23 +108,48 @@ def running_overlap(url: str, key: str, source_id: str, now: datetime) -> bool:
     return overlap_active(parsed, now)
 
 
-def last_etag(url: str, key: str, source_id: str, discovered_count: int | None = None) -> str | None:
-    # A board that stored nothing must be read again. An earlier ETag would
-    # hide rows the parser previously dropped, including HTTP apply links.
-    if not discovered_count:
-        return None
+def last_succeeded_checkpoint(url: str, key: str, source_id: str) -> dict:
     path = (
         "/rest/v1/source_runs?select=checkpoint&source_id=eq."
         f"{source_id}&status=eq.succeeded&order=started_at.desc&limit=1"
     )
     _status, payload = rest_json(url, key, "GET", path)
     if not isinstance(payload, list) or not payload:
-        return None
+        return {}
     checkpoint = payload[0].get("checkpoint") or {}
-    if not isinstance(checkpoint, dict):
+    return checkpoint if isinstance(checkpoint, dict) else {}
+
+
+def last_etag(url: str, key: str, source_id: str, discovered_count: int | None = None, checkpoint: dict | None = None) -> str | None:
+    # A board that stored nothing must be read again. An earlier ETag would
+    # hide rows the parser previously dropped, including HTTP apply links.
+    if not discovered_count:
         return None
+    if checkpoint is None:
+        checkpoint = last_succeeded_checkpoint(url, key, source_id)
     etag = checkpoint.get("etag")
     return etag if isinstance(etag, str) and etag else None
+
+
+def close_interrupted_runs(url: str, key: str, source_id: str, now: datetime) -> None:
+    """A process that died left status running. Close it so the next sync can proceed."""
+    cutoff = (now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rest_json(
+        url,
+        key,
+        "PATCH",
+        (
+            "/rest/v1/source_runs?source_id=eq."
+            f"{source_id}&status=eq.running&started_at=lt.{urllib.parse.quote(cutoff)}"
+        ),
+        {
+            "status": "failed",
+            "finished_at": now.isoformat(),
+            "error": "interrupted",
+            "checkpoint": {"interrupted": True},
+        },
+        prefer="return=minimal",
+    )
 
 
 def insert_run(url: str, key: str, source_id: str, status: str, checkpoint: dict | None = None) -> str | None:
@@ -241,7 +267,7 @@ def failure_name(error: Exception) -> str:
     return error.__class__.__name__
 
 
-PAGED_PROVIDERS = {"lever", "smartrecruiters"}
+PAGED_PROVIDERS = {"lever", "smartrecruiters", "jsonld"}
 
 
 def fetch_url(target: str, etag: str | None) -> tuple[str | None, str | None]:
@@ -406,7 +432,20 @@ def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) 
     run_id = None
     if source.get("id") and not dry_run:
         run_id = insert_run(url, key, source["id"], "running")
-    etag = last_etag(url, key, source["id"], source.get("discovered_count")) if source.get("id") and not dry_run else None
+    previous: dict = {}
+    resumed_feed = False
+    if source.get("id") and not dry_run:
+        try:
+            close_interrupted_runs(url, key, source["id"], now)
+            previous = last_succeeded_checkpoint(url, key, source["id"])
+        except (urllib.error.URLError, TimeoutError, RuntimeError):
+            previous = {}
+        if previous.get("complete") is False and isinstance(previous.get("resume_offset"), int):
+            source["resume_offset"] = previous["resume_offset"]
+        if previous.get("complete") is False and isinstance(previous.get("resume_url"), str):
+            source["source_url"] = previous["resume_url"]
+            resumed_feed = True
+    etag = last_etag(url, key, source["id"], source.get("discovered_count"), previous) if source.get("id") and not dry_run else None
     paged = source["provider"] in PAGED_PROVIDERS
     new_etag = None
     try:
@@ -425,6 +464,8 @@ def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) 
                 return page or ""
 
             rows, listed_ids, complete = ADAPTERS[source["provider"]](live, source, now)
+            if resumed_feed:
+                complete = False
         else:
             body, new_etag = fetch_board(source, etag)
             rows, listed_ids, complete = ADAPTERS[source["provider"]](lambda _url: body or "", source, now)
@@ -465,7 +506,11 @@ def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) 
         try:
             existing = stored_external_ids(url, key, source["id"])
             removed = missing_listing_ids(existing, listed_ids, True)
-            if removed:
+            blocked = removal_blocked(len(listed_ids), previous.get("listed"))
+            if blocked:
+                print(f"{label} removal skipped ({blocked}); listed={len(listed_ids)} previous={previous.get('listed')}")
+                removed = []
+            elif removed:
                 mark_removed(url, key, source["id"], removed)
                 print(f"{label} removed={len(removed)}")
             elif not listed_ids and existing:
@@ -481,6 +526,12 @@ def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) 
                 checkpoint["etag"] = new_etag
             if removal_error:
                 checkpoint["removal_error"] = removal_error
+            if isinstance(source.get("resume_offset"), int):
+                checkpoint["resume_offset"] = source["resume_offset"]
+            if isinstance(source.get("resume_url"), str):
+                checkpoint["resume_url"] = source["resume_url"]
+            if not complete:
+                checkpoint["incomplete"] = True
             finish_run(url, key, run_id, "succeeded", now, len(rows), removal_error, checkpoint)
     return rows, True
 
@@ -495,6 +546,8 @@ def rss_portal(url: str) -> str:
 
 
 def rss_rows(url: str, now: datetime) -> list[dict]:
+    if aggregator_block(url):
+        return []
     parsed = urllib.parse.urlparse(url)
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or parsed.username or host in {"localhost", "metadata.google.internal"} or host.endswith(".local") or host.endswith(".internal"):
@@ -610,6 +663,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     for feed in filter(None, os.environ.get("JOB_RSS_URLS", "").split(",")):
         feed = feed.strip()
+        refused = aggregator_block(feed)
+        if refused:
+            print("rss refused: aggregator terms do not allow an employer copy")
+            continue
         try:
             found = dedupe_rows(rss_rows(feed, now))
             print(f"rss {rss_portal(feed)} {len(found)}")

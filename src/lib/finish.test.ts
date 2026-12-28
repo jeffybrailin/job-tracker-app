@@ -37,6 +37,21 @@ test("reminder email stays in the app unless a sender is configured, and the sen
     fetchImpl: async () => new Response("no", { status: 403 }),
   });
   assert.equal(failed, "failed");
+  let sentBody = "";
+  const sent = await deliverReminder({
+    to: "person@example.com",
+    title: "Portfolio review",
+    dueAt: "2026-12-24T09:00",
+    timezone: "Asia/Kolkata",
+    env: { RESEND_API_KEY: "re_testkey123", REMINDER_FROM_EMAIL: "reminders@example.com" },
+    fetchImpl: async (_url, init) => {
+      sentBody = String(init?.body ?? "");
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(sent, "sent");
+  assert.match(sentBody, /person@example.com/);
+  assert.doesNotMatch(sentBody, /re_testkey123/);
 });
 
 test("local PDF extraction uses input, leaves unrecognized sections out and does not invent skills", () => {

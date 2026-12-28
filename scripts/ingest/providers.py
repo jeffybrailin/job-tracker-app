@@ -285,11 +285,19 @@ def lever_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tupl
     items: list[dict] = []
     seen: set[str] = set()
     complete = True
-    skip = 0
+    start = source.get("resume_offset")
+    skip = start if isinstance(start, int) and start > 0 else 0
+    failed_at = None
     for _ in range(40):
         url = f"https://api.lever.co/v0/postings/{token}?mode=json&limit={LEVER_PAGE}&skip={skip}"
-        payload = json.loads(fetch(url))
+        try:
+            payload = json.loads(fetch(url))
+        except (json.JSONDecodeError, OSError, ValueError, TimeoutError, RuntimeError):
+            failed_at = skip
+            complete = False
+            break
         if not isinstance(payload, list):
+            failed_at = skip
             complete = False
             break
         fresh = [item for item in payload if isinstance(item, dict) and str(item.get("id") or "") not in seen]
@@ -301,6 +309,14 @@ def lever_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tupl
         skip += LEVER_PAGE
     else:
         complete = False
+    if failed_at is not None:
+        source["resume_offset"] = failed_at
+    elif skip > 0 and start:
+        # The tail was read. The next sync starts over so removals need a full list.
+        complete = False
+        source.pop("resume_offset", None)
+    else:
+        source.pop("resume_offset", None)
     rows = []
     ids = []
     for item in items:
@@ -356,6 +372,10 @@ def ashby_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tupl
     ids = []
     for item in jobs:
         if not isinstance(item, dict) or not item.get("id"):
+            continue
+        # Unlisted postings are not public. Leaving them out of the id list
+        # lets a later complete read mark a previously stored copy removed.
+        if item.get("isListed") is False:
             continue
         external_id = f"ashby:{token}:{item.get('id')}"
         ids.append(external_id)
@@ -420,15 +440,23 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
     collected: list[dict] = []
     seen: set[str] = set()
     total = None
-    offset = 0
+    start = source.get("resume_offset")
+    offset = start if isinstance(start, int) and start > 0 else 0
     complete = True
+    failed_at = None
     for _ in range(30):
         url = (
             "https://api.smartrecruiters.com/v1/companies/"
             f"{token}/postings?limit={SMART_PAGE}&offset={offset}&destination=PUBLIC"
         )
-        payload = json.loads(fetch(url))
+        try:
+            payload = json.loads(fetch(url))
+        except (json.JSONDecodeError, OSError, ValueError, TimeoutError, RuntimeError):
+            failed_at = offset
+            complete = False
+            break
         if not isinstance(payload, dict):
+            failed_at = offset
             complete = False
             break
         if total is None:
@@ -451,7 +479,11 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
             break
     else:
         complete = False
-    if not isinstance(total, int) or len(collected) < total:
+    if failed_at is not None:
+        source["resume_offset"] = failed_at
+    else:
+        source.pop("resume_offset", None)
+    if not isinstance(total, int) or len(collected) < total or start:
         complete = False
     rows = []
     ids = []
@@ -595,10 +627,17 @@ def list_url(source: dict) -> str:
     raise KeyError(provider)
 
 
+def jsonld_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tuple[list[dict], list[str], bool]:
+    from ingest.jsonld import job_posting_pages
+
+    return job_posting_pages(fetch, source, now)
+
+
 ADAPTERS = {
     "greenhouse": greenhouse_rows,
     "lever": lever_rows,
     "ashby": ashby_rows,
     "smartrecruiters": smartrecruiters_rows,
     "workable": workable_rows,
+    "jsonld": jsonld_rows,
 }

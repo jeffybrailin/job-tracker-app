@@ -18,7 +18,7 @@ SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$")
 USER_AGENT = "GrowTrack/1.0 (+local ingest)"
 OVERLAP = timedelta(hours=2)
 
-BOARD_PROVIDERS = {"greenhouse", "lever", "ashby", "smartrecruiters", "workable", "official_page"}
+BOARD_PROVIDERS = {"greenhouse", "lever", "ashby", "smartrecruiters", "workable", "official_page", "jsonld"}
 
 # Used only when public.sources cannot be read. Tokens that returned HTTP 404
 # on 2026-12-15 are omitted so a registry outage does not call dead boards.

@@ -24,6 +24,9 @@ from ingest.normalize import classify_location, india_eligibility, infer_experie
 from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, secure_apply_url, smartrecruiters_rows, workable_rows
 from ingest.programs import extract_program, program_by_key
 from ingest.registry import canonical_job_url, can_enable, company_type_for, dedupe_rows, missing_listing_ids, next_health, overlap_active, parse_source_rows, source_due, source_group
+from ingest.source_policy import aggregator_block, removal_blocked
+from ingest.jsonld import job_postings
+from fetch_jobs import rss_rows
 from ingest.research import academic_levels, accept_extracted, classify_funding, focused_page, parse_deadline, plain_page, research_fields, stipend_amount
 from manage_sources import source_url_ok
 from discover_organizations import validate_it_candidate
@@ -353,6 +356,78 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(missing_listing_ids(["a", "b"], ["a"], True), ["b"])
         self.assertEqual(missing_listing_ids(["a"], [], True), [])
         self.assertEqual(missing_listing_ids(["a"], ["b"], False), [])
+        self.assertEqual(removal_blocked(30, 400), "suspicious_shrink")
+        self.assertIsNone(removal_blocked(170, 200))
+        self.assertIsNone(removal_blocked(1, 40))
+        self.assertIsNone(removal_blocked(10, None))
+
+    def test_aggregator_copies_are_refused(self):
+        self.assertIn("remotive.com", aggregator_block("https://remotive.com/api/remote-jobs") or "")
+        self.assertIn("jobicy.com", aggregator_block("https://jobicy.com/api/jobs") or "")
+        self.assertIn("arbeitnow.com", aggregator_block("https://www.arbeitnow.com/api/job-board-api") or "")
+        self.assertIsNone(aggregator_block("https://boards-api.greenhouse.io/v1/boards/stripe/jobs"))
+        self.assertEqual(rss_rows("https://remotive.com/remote-jobs.rss", NOW), [])
+
+    def test_employer_jobposting_keeps_one_employer(self):
+        html = """
+            <script type="application/ld+json">
+            {"@type":"JobPosting","title":"Backend Engineer","datePosted":"2026-12-20",
+             "hiringOrganization":{"@type":"Organization","name":"Acme"},
+             "url":"https://jobs.example.com/backend",
+             "jobLocation":{"address":{"addressLocality":"Bengaluru","addressCountry":"India"}}}
+            </script>
+            <script type="application/ld+json">
+            {"@type":"JobPosting","title":"Other role","datePosted":"2026-12-20",
+             "hiringOrganization":{"name":"Other Co"},
+             "url":"https://other.example/role"}
+            </script>
+        """
+        rows, ids, complete = job_postings(html, "https://jobs.example.com/careers", "Acme", NOW, {"external_key": "acme"})
+        self.assertTrue(complete)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["company"], "Acme")
+        self.assertEqual(rows[0]["apply_url"], "https://jobs.example.com/backend")
+        self.assertEqual(rows[0]["country"], "India")
+        self.assertEqual(len(ids), 1)
+        blocked, blocked_ids, blocked_complete = job_postings(html, "https://remotive.com/jobs/1", "Acme", NOW, {})
+        self.assertEqual(blocked, [])
+        self.assertEqual(blocked_ids, [])
+        self.assertFalse(blocked_complete)
+
+    def test_lever_page_failure_keeps_a_resume_offset(self):
+        source = {"external_key": "acme", "company": "Acme", "resume_offset": 100}
+
+        def fetch(url):
+            raise TimeoutError(url)
+
+        rows, ids, complete = lever_rows(fetch, source, NOW)
+        self.assertFalse(complete)
+        self.assertEqual(rows, [])
+        self.assertEqual(ids, [])
+        self.assertEqual(source["resume_offset"], 100)
+
+    def test_hkust_summer_research_is_an_undergraduate_internship(self):
+        spec = program_by_key("hkust-ug-research")
+        html = (
+            "HKUST Summer UG Research Program 2027. The nomination period is 15 Nov 2026 - 5 Feb 2027. "
+            "Deadline 15 Feb 2027. Full-time undergraduate students enrolled in overseas and non-Chinese institutions."
+        )
+        row = extract_program(spec, html, NOW)
+        self.assertIsNotNone(row)
+        self.assertEqual(row["opportunity_type"], "research_internship")
+        self.assertEqual(row["education_level"], "undergraduate")
+        self.assertEqual(row["availability_state"], "open")
+        self.assertIsNone(row.get("compensation_type"))
+        self.assertIsNone(row.get("eligibility_for_india"))
+
+    def test_abbreviated_deadline_and_enrolled_undergraduates(self):
+        parsed = parse_deadline("Deadline 15 Feb 2027.")
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["deadline"].date().isoformat(), "2027-02-15")
+        self.assertEqual(
+            academic_levels("Full-time undergraduate students enrolled in overseas institutions."),
+            ["undergraduate"],
+        )
 
     def test_board_link_and_name_checks(self):
         self.assertEqual(ats_from_url("https://boards.greenhouse.io/stripe/jobs/1"), ("greenhouse", "stripe"))

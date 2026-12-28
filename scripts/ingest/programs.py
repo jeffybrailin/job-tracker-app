@@ -134,6 +134,14 @@ PROGRAMS = [
         "must_contain": ["SoC Summer Research Internship", "now open", "15th January 2027"],
     },
     {
+        "key": "hkust-ug-research",
+        "url": "https://summercampus.hkust.edu.hk/summer-school-ug-application",
+        "organization": "HKUST",
+        "organization_type": "university",
+        "title": "HKUST Summer UG Research Program 2027",
+        "must_contain": ["HKUST Summer UG Research Program 2027", "5 Feb 2027", "Deadline"],
+    },
+    {
         "key": "nist-surf",
         "url": "https://www.nist.gov/surf",
         "organization": "NIST",
@@ -181,6 +189,8 @@ def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | Non
         opportunity_type = "research_internship"
     elif re.search(r"undergraduate research", text, re.I):
         opportunity_type = "research_internship"
+    elif re.search(r"\bresearch\b", title, re.I) and re.search(r"\bundergraduate\b", text, re.I):
+        opportunity_type = "research_internship"
     deadline = parse_deadline(text)
     listing = "unverified"
     verification = "verified_source"
@@ -197,7 +207,7 @@ def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | Non
         provenance["deadline_state"] = "rolling"
     city = "Not stated"
     country = None
-    for place in ("Geneva", "Thuwal", "Pasadena", "Okinawa", "Tokyo", "Wako", "Lausanne", "Zurich", "Singapore"):
+    for place in ("Geneva", "Thuwal", "Pasadena", "Okinawa", "Tokyo", "Wako", "Lausanne", "Zurich", "Singapore", "Hong Kong"):
         match = re.search(rf"\b{place}\b", text, re.I)
         if not match:
             continue
@@ -252,7 +262,7 @@ def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | Non
     focus = focused_page(text, spec["must_contain"])
     annotated["description_snippet"] = " ".join(focus.split())[:700]
     annotated["research_fields"] = research_fields(focus)
-    levels = academic_levels(focus)
+    levels = academic_levels(text) or academic_levels(focus)
     annotated["education_level"] = ", ".join(levels)[:80] if levels else None
     if listing == "closed":
         annotated["listing_status"] = "closed"

@@ -388,6 +388,35 @@ Ten of the newly stored rows have a source publication time in the last 24 hours
 | Enabled research or university sources | 14 | 14 |
 | Confirmed-open research internships | 7 | 7 |
 
+## Milestone L
+
+Checked on 2026-12-28. No new database migration. The twelve-board removals were not restored. Each of those source runs finished `complete=true`: Databricks listed 715 removed 34, Zenoti 56/5, Stripe 722/26, Okta 312/34, Fivetran 170/5, Payoneer 106/7, Celonis 254/3, Rubrik 234/18, Zscaler 315/31, SmartRecruiters Freshworks 116/0, Swiggy 120/19, Sutherland 480/0. Those 182 absences came from complete public lists. A later complete list that shrinks by more than half and by more than 50 ids, against a previous listed count of at least 80, is recorded and does not remove listings.
+
+Remotive, Jobicy, and Arbeitnow were checked again and not stored. Remotive forbids submitting its jobs to third-party sites and returns a remotive.com URL. Jobicy's public `url` is a Jobicy listing; a direct ATS URL needs a paid key. Arbeitnow returns arbeitnow.com URLs and no terms page permitting employer copies. Adzuna was not called: no API key is configured. startup.jobs, LinkedIn, Naukri, and yc-oss stay refused. Ashby, Lever, Greenhouse, SmartRecruiters, and the Workable widget remain the permitted board adapters. Ashby rows with `isListed: false` are not stored. An employer Schema.org JobPosting is parsed only from that employer's page or a same-host feed, and a second hiring organization on the same page is not registered.
+
+Career HTML for PromptQL (Hasura's careers redirect), Juspay, Anthropic, and OpenAI contained no Greenhouse, Lever, Ashby, SmartRecruiters, or Workable URL. No token was guessed. EMBL's 2027 winter PhD round is closed. EMBL undergraduate internships are a contact-the-group instruction, not a dated opening. IISER Pune's openings list shows closed staff advertisements.
+
+HKUST Summer UG Research Program 2027 is live. Nomination runs through 5 Feb 2027 and the stated deadline is 15 Feb 2027. The page names undergraduate students and does not state a stipend, full funding, travel, accommodation, duration, or India-specific eligibility. Those fields stay unknown. Country on the page is Hong Kong. Row `official:hkust-ug-research:2027` is a confirmed-open research internship.
+
+| Fact | After Milestone K | After this pass |
+| --- | --- | --- |
+| Stored jobs | 15244 | 15245 |
+| First stored in 24 hours | 143 | 144 |
+| Published in 24 hours | 10 | 10 |
+| Confirmed open within 7 days | 9408 | 9409 |
+| Confirmed open with country India | 724 | 724 |
+| India-eligible remote, confirmed open | not separately counted | 18 |
+| Closed listings | not in that table | 4 |
+| Expired listings | not in that table | 1779 |
+| Removed listings | 182 from that read | 923 stored as removed |
+| Hiring organizations | 113 | 113 |
+| Enabled sources | 132 | 133 |
+| Enabled startup sources | 4 | 4 |
+| Enabled research or university sources | 14 | 15 |
+| Confirmed-open research internships | 7 | 8 |
+
+Criteria 36, 37, 38, and 40 stay unmet. Score stays 36 / 40. Beta stays 7 / 10. Production stays NO-GO. Resend is not configured. The mocked reminder test does not send mail.
+
 No new source was enabled by this board read. Startup sources stay 4 of 50. Research sources stay 14 of 30. Research internships stay 7 of 50. Hiring organizations stay 113 of 150. Score stays 36 / 40. Beta stays 7 / 10. Production stays NO-GO.
 
 ### Deploy and rollback

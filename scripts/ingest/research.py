@@ -22,6 +22,18 @@ MONTHS = {
     "october": 10,
     "november": 11,
     "december": 12,
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "sept": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
 }
 
 INJECTION = re.compile(
@@ -207,7 +219,7 @@ def academic_levels(text: str) -> list[str]:
         return []
     levels: list[str] = []
     for sentence in re.split(r"[.\n]", text or ""):
-        if not re.search(r"\b(eligible|eligibility|open to|pursuing|applicant|applicants|must be|must have completed)\b", sentence, re.I):
+        if not re.search(r"\b(eligible|eligibility|open to|pursuing|applicant|applicants|must be|must have completed|enrolled)\b", sentence, re.I):
             continue
         lower = sentence.lower()
         if re.search(r"bachelor|undergraduate", lower) and "undergraduate" not in levels:
@@ -265,6 +277,14 @@ def parse_deadline(text: str) -> dict | None:
         if injected(window) or re.search(r"\bend of\s+(January|February|March|April|May|June|July|August|September|October|November|December)\b", window, re.I):
             continue
         found = pattern.search(window)
+        if not found:
+            # Abbreviated months are accepted only after the deadline cue,
+            # so a start date earlier in the sentence is not the deadline.
+            found = re.search(
+                r"\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(20\d{2})\b",
+                text[cue.end() : cue.end() + 80],
+                re.I,
+            )
         if not found:
             continue
         parsed = _date_from_match(found)
