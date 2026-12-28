@@ -709,6 +709,10 @@ def career_only() -> int:
 
 
 def main() -> int:
+    mode = os.environ.get("GROW_TRACK_PIPELINE_MODE", "").strip().lower()
+    if mode in {"plan", "dry-run"}:
+        print(json.dumps({"status": "planned" if mode == "plan" else "dry-run", "writes": 0, "executed": False}))
+        return 0
     if "--career-url" in sys.argv:
         return register_named_careers()
     if "--career-only" in sys.argv:

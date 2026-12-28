@@ -28,4 +28,9 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: python scripts/fetch_jobs.py --kind boards --due
+          GROW_TRACK_WRITERS_ENABLED: ${{ vars.GROW_TRACK_WRITERS_ENABLED }}
+          GROW_TRACK_DISCOVERY_ENABLED: ${{ vars.GROW_TRACK_DISCOVERY_ENABLED }}
+          GROW_TRACK_VERIFICATION_ENABLED: ${{ vars.GROW_TRACK_VERIFICATION_ENABLED }}
+        run: |
+          python scripts/writer_gate.py --stage ingestion
+          python scripts/fetch_jobs.py --kind boards --due

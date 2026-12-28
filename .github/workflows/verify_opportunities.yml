@@ -26,7 +26,12 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check a bounded set of opportunity links
-        run: python scripts/verify_opportunities.py --limit 2000
+        run: |
+          python scripts/writer_gate.py --stage verification
+          python scripts/verify_opportunities.py --limit 2000
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GROW_TRACK_WRITERS_ENABLED: ${{ vars.GROW_TRACK_WRITERS_ENABLED }}
+          GROW_TRACK_DISCOVERY_ENABLED: ${{ vars.GROW_TRACK_DISCOVERY_ENABLED }}
+          GROW_TRACK_VERIFICATION_ENABLED: ${{ vars.GROW_TRACK_VERIFICATION_ENABLED }}

@@ -43,6 +43,7 @@ yarn-error.log*
 scripts/.verify-checkpoint.json
 scripts/.ingest.lock
 scripts/.orchestrate-checkpoint.json
+scripts/.orchestrate-checkpoint.json.tmp
 next-env.d.ts
 
 .vercel

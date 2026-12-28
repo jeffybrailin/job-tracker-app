@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +22,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--probe", action="store_true", help="Reserved. Refused while no due official URL is eligible.")
     parser.add_argument("--registry", default="", help="Registry JSON path. Defaults to scripts/data/source_candidates.json.")
     args = parser.parse_args(argv)
+    mode = os.environ.get("GROW_TRACK_PIPELINE_MODE", "").strip().lower()
+    if args.probe and mode in {"plan", "dry-run"}:
+        print("probe refused: pipeline mode does not permit probing")
+        return 2
     path = Path(args.registry) if args.registry else None
     payload = load_registry(path)
     now = datetime.now(timezone.utc)

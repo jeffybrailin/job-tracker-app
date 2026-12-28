@@ -20,7 +20,8 @@ import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExce
 import { confirmReviewedEvent } from "@/lib/mail/recruiting";
 import { deliverReminder } from "@/lib/reminder-delivery";
 import { addReminder, reminderInstant, reminderKey, timezoneOk } from "@/lib/reminders";
-import { attemptDelivery, enqueueDelivery, replaceDelivery, unsubscribe } from "@/lib/reminder-queue";
+import { attemptDelivery, enqueueDelivery, replaceDelivery, unsubscribe, type DeliveryRecord, type NotificationPreferences } from "@/lib/reminder-queue";
+import { processReminderQueue } from "@/lib/reminder-worker";
 import { isValidProfileUrl, readLink } from "@/lib/profile";
 import {
   alertPayload,
@@ -758,6 +759,33 @@ export async function saveOnboarding(formData: FormData) {
   redirect(student.onboardingStatus === "skipped" ? "/dashboard" : "/dashboard/live-jobs?category=for-you");
 }
 
+async function flushDueReminders(student: {
+  reminders: ProfileReminder[];
+  reminderQueue: DeliveryRecord[];
+  notificationPreferences: NotificationPreferences;
+}, email: string | null) {
+  const outcome = await processReminderQueue({
+    queue: student.reminderQueue,
+    preferences: student.notificationPreferences,
+    reminders: student.reminders,
+    nowMs: Date.now(),
+    persist: () => true,
+    deliver: (record, signal) => {
+      const linked = student.reminders.find((item) => reminderKey(item) === record.reminderKey);
+      if (!email) return Promise.resolve("in_app");
+      return deliverReminder({
+        to: email,
+        title: linked?.title ?? "Reminder",
+        dueAt: linked?.dueAt ?? record.updatedAt,
+        timezone: linked?.timezone ?? "UTC",
+        idempotencyKey: record.idempotencyKey,
+        signal,
+      });
+    },
+  });
+  student.reminderQueue = outcome.queue;
+}
+
 export async function createReminder(formData: FormData) {
   const { supabase, user } = await requireActionUser();
   const title = String(formData.get("title") ?? "").trim().slice(0, 140);
@@ -791,6 +819,7 @@ export async function createReminder(formData: FormData) {
       user.email ? deliverReminder({ to: user.email, title, dueAt, timezone }) : Promise.resolve("in_app")
     ));
   student.reminderQueue = replaceDelivery(queued.queue, record);
+  await flushDueReminders(student, user.email ?? null);
   const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
   if (message) redirect("/dashboard/settings?notice=save");
   revalidatePath("/dashboard/settings");
@@ -846,6 +875,7 @@ export async function requestProgrammeReminder(formData: FormData) {
       user.email ? deliverReminder({ to: user.email, title, dueAt, timezone }) : Promise.resolve("in_app")
     ));
   student.reminderQueue = replaceDelivery(queued.queue, record);
+  await flushDueReminders(student, user.email ?? null);
   const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
   if (message) redirect(withNotice(back, "save"));
   revalidatePath("/dashboard/internships");

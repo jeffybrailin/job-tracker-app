@@ -744,7 +744,11 @@ def run_freshness(url: str, key: str, limit: int, dry_run: bool, checkpoint_path
     return totals
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    mode = os.environ.get("GROW_TRACK_PIPELINE_MODE", "").strip().lower()
+    if mode == "plan":
+        print(json.dumps({"status": "planned", "writes": 0, "executed": False}))
+        return 0
     parser = argparse.ArgumentParser(description="Check stored opportunities against official provider listings.")
     parser.add_argument("--limit", type=int, default=100, help="Maximum opportunities to persist this run (1-5000).")
     parser.add_argument("--spread", action="store_true", help="Legacy per-job sample across providers.")
@@ -754,7 +758,9 @@ def main() -> int:
     parser.add_argument("--newer-than-hours", type=int, default=0, help="Only rows discovered within this many hours.")
     parser.add_argument("--country", default="", help="Stored country for a per-job check, for example India.")
     parser.add_argument("--priority", choices=["unchecked", "freshness"], default="unchecked", help="freshness rechecks expired verifications first.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if mode == "dry-run":
+        args.dry_run = True
     try:
         country = normalize_country(args.country)
     except ValueError:

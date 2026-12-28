@@ -7,6 +7,7 @@ closing soon. Industry, funding, and headcount are not filled in here.
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -61,6 +62,10 @@ def opening_counts(rows: list[dict]) -> dict[str, int]:
 
 
 def main() -> int:
+    mode = os.environ.get("GROW_TRACK_PIPELINE_MODE", "").strip().lower()
+    if mode in {"plan", "dry-run"}:
+        print(json.dumps({"status": "planned" if mode == "plan" else "dry-run", "writes": 0, "executed": False}))
+        return 0
     root = Path(__file__).resolve().parents[1]
     load_dotenv(root / ".env.local")
     url, key = credentials()

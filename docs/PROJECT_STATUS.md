@@ -470,3 +470,15 @@ One freshness batch checked 80 stored rows across 11 boards in 118 seconds: 78 s
 Criteria 36, 37, 38, and 40 stay unmet. Score stays 36 / 40. Beta stays 7 / 10. Production stays NO-GO. Resend is not configured. The mocked reminder test does not send mail.
 
 Merging PR #1 would put the four writer workflows on the default branch, so their crons would start and write the shared Supabase project. If Vercel production tracks `main`, that merge would also replace https://grow-track-go.vercel.app. Rollback remains deployment `dpl_TmvzJf7og7NBVN1zRsvP2MXmMdhB`. Do not merge to turn schedules on.
+
+## Milestone N
+
+Checked on 2026-12-28. No migration. No production deploy. Repository variables were not set and no writer workflow was dispatched.
+
+`scripts/orchestrate.py` defaults to `--plan` and does not run commands. `--dry-run` is the only non-apply mode that executes, and writer commands keep `--dry-run`. `--apply` is required before a command omits that flag. Dedup without row bodies is `skipped`. Metrics fail when the stored count is missing. A failed stage is not stored as complete. A live lock exits 2. A dead lock is replaced.
+
+The four writer workflows call `scripts/writer_gate.py` first. A missing switch, a non-default branch, or any event other than `schedule` or `workflow_dispatch` exits 3 before the writer starts. CI still runs `grow-track-checks.yml` only. Merging can start the crons, and those crons still refuse to write until `GROW_TRACK_WRITERS_ENABLED` and the matching stage switch are set on the default branch. Production stays NO-GO because a merge to `main` can still replace the Vercel production deployment.
+
+Reminder rows in `queued`, `claimed`, and retryable `failed` are no longer cut at 40. Delivery is claimed in the profile snapshot before a mocked send. Resend stays off. There is no separate clock; due retries run on the next reminder save. `scripts/release_preflight.py` reports presence and `production_go: false` without printing secret values.
+
+Score stays 36/40. Beta stays 7/10. Criteria 36, 37, 38, and 40 stay unmet.

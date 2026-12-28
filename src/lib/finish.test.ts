@@ -5,7 +5,8 @@ import { canStartFromListing, safeApplyUrl } from "./application-status.ts";
 import { localAtsDraft } from "./ats/score.ts";
 import { openRemindersDue } from "./home-queues.ts";
 import { deliverReminder } from "./reminder-delivery.ts";
-import { attemptDelivery, enqueueDelivery, emptyNotificationPreferences, unsubscribe } from "./reminder-queue.ts";
+import { attemptDelivery, cancelDelivery, claimDue, compactQueue, enqueueDelivery, emptyNotificationPreferences, unsubscribe, type DeliveryRecord } from "./reminder-queue.ts";
+import { processReminderQueue, reminderReady } from "./reminder-worker.ts";
 import { addReminder, reminderDeliveryMode, reminderInstant, reminderKey } from "./reminders.ts";
 import { extractResumeLocally } from "./resume/local.ts";
 import { RESUME_MAX_BYTES, resumeFileProblem } from "./resume/upload-policy.ts";
@@ -81,6 +82,131 @@ test("reminder delivery is idempotent, retries a mocked failure, and does not se
   assert.equal(again.status, "in_app");
   const blocked = await attemptDelivery(first.record, unsubscribe(now), Date.parse(now), async () => "sent");
   assert.equal(blocked.status, "unsubscribed");
+});
+
+test("pending reminders survive the queue cap, and a claim is exclusive", () => {
+  const now = "2026-12-28T12:00:00.000Z";
+  let queue: DeliveryRecord[] = [];
+  for (let index = 0; index < 41; index += 1) {
+    queue = enqueueDelivery(queue, { reminderKey: `item-${index}`, now }).queue;
+  }
+  assert.equal(queue.length, 41);
+  assert.equal(compactQueue(queue).length, 41);
+  const first = claimDue(queue, Date.parse(now));
+  const second = claimDue(first.queue, Date.parse(now));
+  assert.equal(first.record?.status, "claimed");
+  assert.notEqual(second.record?.idempotencyKey, first.record?.idempotencyKey);
+  const only = claimDue([first.record as DeliveryRecord], Date.parse(now));
+  assert.equal(only.record, null);
+  const single = enqueueDelivery([], { reminderKey: "one-role", now });
+  const cancelled = cancelDelivery(single.queue, single.record.idempotencyKey, now);
+  assert.equal(cancelled[0]?.status, "cancelled");
+  assert.equal(claimDue(cancelled, Date.parse(now)).record, null);
+});
+
+test("reminder worker claims before delivery, honors timezone, timeout, cancel, and unsubscribe", async () => {
+  const now = "2026-12-21T03:00:00.000Z";
+  const reminder = { id: "r", kind: "research" as const, title: "Check programme", status: "open" as const, timezone: "Asia/Kolkata", dueAt: "2026-12-21T09:00" };
+  assert.equal(reminderReady(reminder, Date.parse(now)), false);
+  assert.equal(reminderReady(reminder, Date.parse("2026-12-21T04:00:00.000Z")), true);
+  const queued = enqueueDelivery([], { reminderKey: reminderKey(reminder), now: "2026-12-21T00:00:00.000Z" });
+  let calls = 0;
+  const early = await processReminderQueue({
+    queue: queued.queue,
+    preferences: emptyNotificationPreferences(),
+    reminders: [reminder],
+    nowMs: Date.parse(now),
+    persist: () => true,
+    deliver: async () => {
+      calls += 1;
+      return "sent";
+    },
+  });
+  assert.equal(calls, 0);
+  assert.equal(early.queue[0].status, "queued");
+  const missed = await processReminderQueue({
+    queue: queued.queue,
+    preferences: emptyNotificationPreferences(),
+    reminders: [reminder],
+    nowMs: Date.parse("2026-12-21T04:00:00.000Z"),
+    persist: () => false,
+    deliver: async () => {
+      calls += 1;
+      return "sent";
+    },
+  });
+  assert.equal(calls, 0);
+  assert.equal(missed.delivered, 0);
+  let seenKey = "";
+  const due = await processReminderQueue({
+    queue: queued.queue,
+    preferences: emptyNotificationPreferences(),
+    reminders: [reminder],
+    nowMs: Date.parse("2026-12-21T04:00:00.000Z"),
+    persist: () => true,
+    deliver: async (record) => {
+      calls += 1;
+      seenKey = record.idempotencyKey;
+      return "in_app";
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(seenKey, queued.record.idempotencyKey);
+  assert.equal(due.queue[0].status, "in_app");
+  const blocked = await processReminderQueue({
+    queue: queued.queue,
+    preferences: unsubscribe(now),
+    reminders: [reminder],
+    nowMs: Date.parse("2026-12-21T04:00:00.000Z"),
+    persist: () => true,
+    deliver: async () => {
+      calls += 1;
+      return "sent";
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(blocked.queue[0].status, "unsubscribed");
+  const cancelled = cancelDelivery(queued.queue, queued.record.idempotencyKey, now);
+  const skipped = await processReminderQueue({
+    queue: cancelled,
+    preferences: emptyNotificationPreferences(),
+    reminders: [reminder],
+    nowMs: Date.parse("2026-12-21T04:00:00.000Z"),
+    persist: () => true,
+    deliver: async () => {
+      calls += 1;
+      return "sent";
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(skipped.queue[0].status, "cancelled");
+  const timed = await processReminderQueue({
+    queue: queued.queue,
+    preferences: emptyNotificationPreferences(),
+    reminders: [reminder],
+    nowMs: Date.parse("2026-12-21T04:00:00.000Z"),
+    timeoutMs: 20,
+    persist: () => true,
+    deliver: (_record, signal) => new Promise((resolve) => {
+      signal.addEventListener("abort", () => resolve("failed"));
+    }),
+  });
+  assert.equal(timed.queue[0].status, "failed");
+  let header = "";
+  const sent = await deliverReminder({
+    to: "person@example.com",
+    title: "Portfolio review",
+    dueAt: "2026-12-24T09:00",
+    timezone: "Asia/Kolkata",
+    idempotencyKey: "delivery:research|check|1",
+    env: { RESEND_API_KEY: "re_testkey123", REMINDER_FROM_EMAIL: "reminders@example.com" },
+    fetchImpl: async (_url, init) => {
+      header = new Headers(init?.headers).get("Idempotency-Key") ?? "";
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(sent, "sent");
+  assert.equal(header, "delivery:research|check|1");
 });
 
 test("local PDF extraction uses input, leaves unrecognized sections out and does not invent skills", () => {

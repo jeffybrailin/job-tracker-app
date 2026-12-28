@@ -8,6 +8,8 @@ export async function deliverReminder(input: {
   title: string;
   dueAt: string;
   timezone: string;
+  idempotencyKey?: string;
+  signal?: AbortSignal;
   env?: DeliveryEnv;
   fetchImpl?: typeof fetch;
 }): Promise<"in_app" | "sent" | "failed"> {
@@ -23,7 +25,9 @@ export async function deliverReminder(input: {
       headers: {
         Authorization: `Bearer ${env.RESEND_API_KEY}`,
         "Content-Type": "application/json",
+        ...(input.idempotencyKey ? { "Idempotency-Key": input.idempotencyKey } : {}),
       },
+      signal: input.signal,
       body: JSON.stringify(reminderMailPayload({
         to: input.to,
         from: (env.REMINDER_FROM_EMAIL ?? "").trim(),

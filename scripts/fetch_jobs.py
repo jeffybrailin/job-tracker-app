@@ -607,7 +607,13 @@ def rss_rows(url: str, now: datetime) -> list[dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = argv if argv is not None else sys.argv[1:]
+    args = list(argv if argv is not None else sys.argv[1:])
+    mode = os.environ.get("GROW_TRACK_PIPELINE_MODE", "").strip().lower()
+    if mode == "plan":
+        print(json.dumps({"status": "planned", "writes": 0, "executed": False}))
+        return 0
+    if mode == "dry-run" and "--dry-run" not in args:
+        args.append("--dry-run")
     dry_run = "--dry-run" in args
     kind = None
     if "--kind" in args:
