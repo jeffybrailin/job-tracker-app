@@ -173,7 +173,12 @@ def decide_job(job: dict, index: BoardIndex | None, now_ms: int) -> dict | None:
     None is used for a failed or incomplete board when the posting was not
     positively listed. Those rows are retried on a later run.
     """
-    parsed = parse_external_id(job.get("external_id") or "")
+    external_id = job.get("external_id") or ""
+    if external_id.startswith("official:"):
+        # A programme id is not an ATS requisition. Leaving it unchecked avoids
+        # marking the row closed or open from a missing board list.
+        return None
+    parsed = parse_external_id(external_id)
     if not parsed:
         return _manual(
             "This row has no provider requisition id, so it was not marked open or closed.",

@@ -3,14 +3,28 @@ import json
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from ingest.discover import BLOCKED_BOARDS, ats_from_url, board_candidates, extract_ats_references, hiring_label, linked_board_acceptable, names_match, should_disable_source
+from ingest.discover import (
+    BLOCKED_BOARDS,
+    ats_from_url,
+    board_candidates,
+    career_page_locs,
+    choose_child_sitemap,
+    extract_ats_references,
+    hiring_label,
+    linked_board_acceptable,
+    names_match,
+    robots_allows,
+    should_disable_source,
+    sitemap_directives,
+    sitemap_locs,
+)
 from ingest.health import classify_health, provider_api_url, provider_target
 from verify_opportunities import address_is_blocked, country_clause, normalize_country
 from ingest.normalize import classify_location, india_eligibility, infer_experience, infer_role, infer_type
 from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, secure_apply_url, smartrecruiters_rows, workable_rows
-from ingest.programs import extract_program
+from ingest.programs import extract_program, program_by_key
 from ingest.registry import canonical_job_url, can_enable, company_type_for, dedupe_rows, missing_listing_ids, next_health, overlap_active, parse_source_rows, source_due, source_group
-from ingest.research import accept_extracted, classify_funding, focused_page, parse_deadline, research_fields
+from ingest.research import academic_levels, accept_extracted, classify_funding, focused_page, parse_deadline, plain_page, research_fields, stipend_amount
 from manage_sources import source_url_ok
 from discover_organizations import validate_it_candidate
 from fetch_jobs import load_sources
@@ -376,6 +390,59 @@ class ProviderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_country("India;drop")
 
+    def test_robots_and_sitemap_stay_bounded(self):
+        robots = """
+            User-agent: BadBot
+            Disallow: /
+
+            User-agent: *
+            Disallow:
+            Disallow: /private
+            Sitemap: https://www.example.com/sitemaps/jobs.xml
+            Sitemap: https://www.example.com/ignored.xml
+        """
+        self.assertTrue(robots_allows(robots, "/sitemap.xml"))
+        self.assertFalse(robots_allows(robots, "/private/jobs"))
+        self.assertFalse(robots_allows("User-agent: *\nDisallow: /\n", "/sitemap.xml"))
+        self.assertEqual(sitemap_directives(robots), ["https://www.example.com/sitemaps/jobs.xml"])
+        xml = """
+            <urlset>
+              <url><loc>https://boards.greenhouse.io/stripe</loc></url>
+              <url><loc>https://www.example.com/careers/engineer</loc></url>
+              <url><loc>https://other.example/careers</loc></url>
+              <url><loc>https://www.example.com/careers.xml</loc></url>
+            </urlset>
+        """
+        self.assertEqual(extract_ats_references(xml), [("greenhouse", "stripe")])
+        self.assertEqual(sitemap_locs(xml, limit=1), ["https://boards.greenhouse.io/stripe"])
+        self.assertEqual(
+            career_page_locs(sitemap_locs(xml), "www.example.com"),
+            ["https://www.example.com/careers/engineer"],
+        )
+        index = """
+            <sitemapindex>
+              <sitemap><loc>https://www.example.com/pages.xml</loc></sitemap>
+              <sitemap><loc>https://www.example.com/careers.xml</loc></sitemap>
+            </sitemapindex>
+        """
+        self.assertEqual(
+            choose_child_sitemap(sitemap_locs(index)),
+            "https://www.example.com/careers.xml",
+        )
+
+    def test_named_career_url_requires_https_and_a_name(self):
+        from discover_organizations import named_career_pages
+
+        argv = [
+            "--career-url",
+            "https://www.example.com|Example",
+            "--career-url",
+            "http://www.example.com|Example",
+            "--career-url",
+            "https://www.example.com",
+        ]
+        self.assertEqual(named_career_pages(argv), [("https://www.example.com", "Example")])
+
     def test_workable_widget_keeps_the_published_date(self):
         source = {"provider": "workable", "external_key": "acme", "company": "Acme", "company_type": "Product Company"}
         payload = json.dumps({
@@ -447,6 +514,14 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(kept["compensation_type"], "fully_funded")
         self.assertNotIn("application_deadline", kept)
         self.assertIsNone(parse_deadline("Applications close at the end of January."))
+        ordinal = parse_deadline("Application Deadline: 15th January 2027.")
+        self.assertIsNotNone(ordinal)
+        assert ordinal is not None
+        self.assertEqual(ordinal["deadline"].isoformat()[:10], "2027-01-15")
+        self.assertEqual(classify_funding("Students are responsible for arranging their own accommodation."), "not_specified")
+        self.assertEqual(classify_funding("Accommodation is provided."), "accommodation_provided")
+        self.assertEqual(classify_funding("Selected students receive a scholarship of SGD 500 per week."), "stipend_provided")
+        self.assertEqual(stipend_amount("Selected students receive a scholarship of SGD 500 per week."), (500, "SGD"))
         past = parse_deadline("The deadline is July 9, 2026.")
         self.assertIsNotNone(past)
         assert past is not None
@@ -536,6 +611,33 @@ class ResearchTests(unittest.TestCase):
         assert still_open is not None
         self.assertEqual(still_open["listing_status"], "open")
         self.assertEqual(still_open["availability_state"], "open")
+
+    def test_nus_soc_page_keeps_the_published_deadline(self):
+        spec = program_by_key("nus-soc-sri")
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        html = """
+            <h1>SoC Summer Research Internship 2027</h1>
+            <p>Application for 2027 Summer Internship is now open.</p>
+            <p>Application Deadline: 15th January 2027.</p>
+            <p>The programme runs for 10 weeks in Singapore. Selected students receive a scholarship of SGD 500 per week.</p>
+            <p>Students are responsible for arranging their own accommodation in Singapore.</p>
+        """
+        row = extract_program(spec, html, NOW)
+        self.assertIsNotNone(row)
+        assert row is not None
+        self.assertEqual(row["listing_status"], "open")
+        self.assertEqual(row["availability_state"], "open")
+        self.assertEqual(row["country"], "Singapore")
+        self.assertEqual(row["compensation_type"], "stipend_provided")
+        self.assertEqual(row.get("stipend_min"), 500)
+        self.assertEqual(row.get("compensation_currency"), "SGD")
+        self.assertNotEqual(row.get("accommodation_support"), "stated")
+        self.assertTrue(str(row.get("application_deadline", "")).startswith("2027-01-15"))
+        self.assertNotIn("health_checked_at", row)
+        self.assertIn("15th january 2027", plain_page("<p>Deadline: <strong>15<sup>th</sup> January 2027</strong></p>").lower())
+        self.assertEqual(academic_levels("Research presentations by PhD students and faculty members."), [])
+        self.assertEqual(academic_levels("The programme is open to undergraduate and master's applicants."), ["undergraduate", "master's"])
 
     def test_fields_come_from_the_program_text(self):
         menu = "Menu cybersecurity quantum computing computer science. " + ("navigation " * 40)

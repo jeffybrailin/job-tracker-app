@@ -353,6 +353,16 @@ def sync_official(url: str, key: str, source: dict, now: datetime, dry_run: bool
                 finish_run(url, key, run_id, "failed", now, None, failure_name(error), {})
         return [], False
     row = extract_program(spec, html, now, source)
+    if row is not None and row.get("availability_state") == "open" and row.get("verification_status") == "verified_source":
+        provenance = row.get("field_provenance") if isinstance(row.get("field_provenance"), dict) else {}
+        evidence = provenance.get("deadline") if isinstance(provenance.get("deadline"), str) else ""
+        row["health_checked_at"] = now.isoformat()
+        row["health_method"] = "official_page"
+        row["health_confidence"] = "high"
+        row["health_evidence"] = (evidence or "The official page still contains the required phrases and an open application window.")[:500]
+        row["link_health"] = "working"
+        row["health_http_status"] = 200
+        row["health_final_url"] = page_url
     if row is None:
         print(f"{label} phrases missing; previous rows left in place")
         if source.get("id") and not dry_run:

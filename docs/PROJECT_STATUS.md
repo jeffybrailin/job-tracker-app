@@ -350,6 +350,46 @@ Read-only recount while `fetch_jobs.py --kind boards --due` was still running:
 
 The 29 additional stored rows were already published before the last 24 hours. Boards finished in that partial sync included Greenhouse Lattice, GitLab (11 listings removed after a complete read), Calendly (not modified), and Airtable. The sync had not finished. Official career HTML for Zoho, PhonePe, Meesho, and Flipkart contained no Greenhouse, Lever, Ashby, SmartRecruiters, or Workable link. No startup was relabeled. Adzuna, Remotive, Arbeitnow, Jobicy, JobsInternshipsWale, LinkedIn, and yc-oss were not connected.
 
+Checked again on 2026-12-28. The interrupted board sync had stopped after Greenhouse CircleCI. A later recount before this pass was stored 15,135, first stored in 24 hours 34, published in 24 hours 0, confirmed open 9,450, India 736, startup sources 4, research sources 13, research internships 6, and hiring organizations 113. The only organizations without an enabled source are the blocked boards Atlassian, BrowserStack, Netflix, Postman, and Razorpay.
+
+Career discovery now reads one robots.txt and one sitemap after the career HTML has no ATS link, then at most four same-host career pages. It does not guess a token. Sitemap checks of Zoho, PhonePe, Meesho, Flipkart, Swiggy, Zomato, Groww, Nykaa, Zepto, CRED, Chargebee, and Whatfix found no permitted ATS URL. `--career-url https://host|Name` can register a named official page, at most eight, and still refuses a name mismatch or a blocked board.
+
+The NUS School of Computing Summer Research Internship 2027 page was live on 2026-12-28. It says applications are open and the deadline is 15 January 2027. The page does not state a timezone. The stated scholarship is SGD 500 per week for 10 weeks. Students arrange their own accommodation. Superscript ordinals such as `15<sup>th</sup>` are read as 15th. A mention of PhD students as presenters is not stored as the applicant degree. The official-page fetch records a high-confidence health check only when that page still shows an open window. An `official:` id is not treated as an ATS requisition, so the board verifier does not mark it closed or manually reviewed for a missing board id.
+
+| Fact | Before this pass | After the NUS fetch |
+| --- | --- | --- |
+| Stored jobs | 15135 | 15136 |
+| First stored in 24 hours | 34 | 35 |
+| Published in 24 hours | 0 | 0 |
+| Confirmed open within 7 days | 9450 | 9451 |
+| Confirmed open with country India | 736 | 736 |
+| Hiring organizations | 113 | 113 |
+| Enabled sources | 131 | 132 |
+| Enabled startup sources | 4 | 4 |
+| Enabled research or university sources | 13 | 14 |
+| Confirmed-open research internships | 6 | 7 |
+
+The new row is `official:nus-soc-sri:2027`. `published_at` is null, so it is newly stored and not newly published. Source: https://www.comp.nus.edu.sg/programmes/pg/events/res-internship/. KAUST, DAAD RISE, University of Tokyo UTRIP, and IIT Kanpur SURGE were checked again and not registered. Score stays 36 / 40. Beta stays 7 / 10. Production stays NO-GO.
+
+On 2026-12-28 a complete read of twelve already-enabled India-producing boards (Greenhouse Databricks, Zenoti, Stripe, Okta, Fivetran, Payoneer, Celonis, Rubrik, and Zscaler; SmartRecruiters Freshworks, Swiggy, and Sutherland) stored 108 new rows and marked 182 listings removed because they were absent from those complete lists. Nothing was deleted. A follow-up verification of rows first stored in the last three hours checked 108 jobs on the same 12 boards in 144 seconds. All 108 were open. That is about 45 checked jobs a minute when each board list is fetched once. The scheduled 2,000-job run every 12 hours is still about 4,000 jobs a day, and it still does not run until this branch is the default branch.
+
+Ten of the newly stored rows have a source publication time in the last 24 hours: Swiggy Deputy City Head and Cluster Manager, both country India and published on 2026-12-28, plus eight Celonis rows in Germany across four repeated titles. The other new rows were published earlier and were only first stored today. Eighteen of the new rows are confirmed-open country India. Confirmed-open India fell from 736 to 724 because the complete reads removed more previously confirmed India listings than the 18 new ones replaced. Hiring organizations were not refreshed.
+
+| Fact | After the NUS fetch | After this board read and verification |
+| --- | --- | --- |
+| Stored jobs | 15136 | 15244 |
+| First stored in 24 hours | 35 | 143 |
+| Published in 24 hours | 0 | 10 |
+| Confirmed open within 7 days | 9451 | 9408 |
+| Confirmed open with country India | 736 | 724 |
+| Hiring organizations | 113 | 113 |
+| Enabled sources | 132 | 132 |
+| Enabled startup sources | 4 | 4 |
+| Enabled research or university sources | 14 | 14 |
+| Confirmed-open research internships | 7 | 7 |
+
+No new source was enabled by this board read. Startup sources stay 4 of 50. Research sources stay 14 of 30. Research internships stay 7 of 50. Hiring organizations stay 113 of 150. Score stays 36 / 40. Beta stays 7 / 10. Production stays NO-GO.
+
 ### Deploy and rollback
 
 The Milestone J checklist still applies.

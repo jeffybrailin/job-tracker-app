@@ -33,9 +33,16 @@ FUNDING_ORDER = (
     ("fully_funded", re.compile(r"\bfully[\s-]?funded\b", re.I)),
     ("partially_funded", re.compile(r"\bpartially funded\b", re.I)),
     ("unpaid", re.compile(r"\bunpaid\b", re.I)),
-    ("stipend_provided", re.compile(r"\bstipend\b", re.I)),
+    ("stipend_provided", re.compile(r"\bstipend\b|\bscholarship of\s+(?:USD|CHF|EUR|GBP|CAD|JPY|SAR|SGD|INR)\s*\d", re.I)),
     ("travel_funded", re.compile(r"\b(return flights|travel (support|grant|reimbursement|costs))\b", re.I)),
-    ("accommodation_provided", re.compile(r"\b(housing|accommodation)\b", re.I)),
+    (
+        "accommodation_provided",
+        re.compile(
+            r"\b(?:housing|accommodation)\b[^.\n]{0,40}\b(?:provided|covered|includes|included)\b"
+            r"|\b(?:provided|covered|includes|included)\b[^.\n]{0,40}\b(?:housing|accommodation)\b",
+            re.I,
+        ),
+    ),
     ("tuition_waived", re.compile(r"\btuition\b", re.I)),
 )
 
@@ -85,6 +92,7 @@ DOCUMENTS = (
 def plain_page(value: str) -> str:
     text = re.sub(r"(?is)<script[\s\S]*?</script>", " ", value)
     text = re.sub(r"(?is)<style[\s\S]*?</style>", " ", text)
+    text = re.sub(r"(?i)</?(sup|sub)>", "", text)
     text = re.sub(r"(?i)<br\s*/?>", "\n", text)
     text = re.sub(r"(?i)</(p|div|li|h1|h2|h3|tr)>", "\n", text)
     text = re.sub(r"<[^>]+>", " ", text)
@@ -130,13 +138,13 @@ def stipend_amount(text: str) -> tuple[int, str] | None:
             currency = "GBP"
         return int(float(match.group(3))), currency
     match = re.search(
-        r"\b(?:stipend|salary)\b[^.\n]{0,80}?([A-Z]{3}|[$€£])\s*(\d{3,7}(?:\.\d{1,2})?)",
+        r"\b(?:stipend|salary|scholarship)\b[^.\n]{0,80}?([A-Z]{3}|[$€£])\s*(\d{3,7}(?:\.\d{1,2})?)",
         text or "",
         re.I,
     )
     if not match:
         match = re.search(
-            r"\b(?:stipend|salary)\b[^.\n]{0,40}?(\d{3,7}(?:\.\d{1,2})?)\s*(CHF|EUR|USD|INR|GBP|CAD|JPY|SAR|SGD)\b",
+            r"\b(?:stipend|salary|scholarship)\b[^.\n]{0,40}?(\d{3,7}(?:\.\d{1,2})?)\s*(CHF|EUR|USD|INR|GBP|CAD|JPY|SAR|SGD)\b",
             text or "",
             re.I,
         )
@@ -199,7 +207,7 @@ def academic_levels(text: str) -> list[str]:
         return []
     levels: list[str] = []
     for sentence in re.split(r"[.\n]", text or ""):
-        if not re.search(r"\b(student|students|eligible|open to|pursuing|applicant|applicants)\b", sentence, re.I):
+        if not re.search(r"\b(eligible|eligibility|open to|pursuing|applicant|applicants|must be|must have completed)\b", sentence, re.I):
             continue
         lower = sentence.lower()
         if re.search(r"bachelor|undergraduate", lower) and "undergraduate" not in levels:
@@ -247,8 +255,8 @@ def parse_deadline(text: str) -> dict | None:
     if re.search(r"\blast year\b", text, re.I):
         text = re.sub(r"[^.]*\blast year\b[^.]*\.?", " ", text, flags=re.I)
     pattern = re.compile(
-        r"\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\b"
-        r"|\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(20\d{2})\b"
+        r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\b"
+        r"|\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})\b"
         r"|\b(20\d{2})-(\d{2})-(\d{2})\b",
         re.I,
     )

@@ -155,6 +155,7 @@ class BatchVerifyTests(unittest.TestCase):
         self.assertEqual(decision["result"]["failure"], "missing_external_id")
         self.assertEqual(decision["result"]["availability"], "requires_manual")
         self.assertFalse(decision["result"]["hideFromActiveFeed"])
+        self.assertIsNone(decide_job({"id": "programme", "external_id": "official:nus-soc-sri:2027"}, None, 0))
 
     def test_absent_id_on_a_complete_board_is_review_not_closed(self):
         index = BoardIndex("greenhouse", "acme", True, {})

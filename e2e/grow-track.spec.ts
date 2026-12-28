@@ -167,6 +167,9 @@ test("internships, startups, copilot, resume versions, and match explanations", 
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     for (const theme of ["light", "dark"] as const) {
       await page.goto("/dashboard/internships");
+      const stored = await page.evaluate(() => localStorage.getItem("grow-track-theme"));
+      const shown = stored === "dark" || stored === "system" ? stored : "light";
+      await expect(page.getByRole("combobox", { name: "Appearance" })).toHaveValue(shown);
       await page.getByRole("combobox", { name: "Appearance" }).selectOption(theme);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await expect(page.getByRole("heading", { name: "International internships" })).toBeVisible();

@@ -4,7 +4,8 @@ A portfolio page is not a job. Accelerator and investor sites are recorded as
 candidates and are not crawled. A board is registered only after a documented public list endpoint returns HTTP 200.
 A guessed token still has to match the stated organization name. Lever and Ashby
 lists do not include a name, so those boards are accepted only from the employer's
-own career page.
+own career page. A sitemap is read only after the career page itself has no ATS
+link, and only for one robots file and one sitemap.
 """
 
 from __future__ import annotations
@@ -328,3 +329,120 @@ def host_allowed(hostname: str | None) -> bool:
     if host in {"metadata.google.internal", "metadata.google.com"}:
         return False
     return True
+
+
+def _robots_star_disallows(robots_text: str) -> list[str]:
+    """Disallow prefixes for User-agent: *. Other agents are ignored."""
+    agents: list[str] = []
+    disallows: list[str] = []
+    in_rules = False
+    groups: list[tuple[list[str], list[str]]] = []
+
+    def flush() -> None:
+        nonlocal agents, disallows, in_rules
+        if agents:
+            groups.append((agents, disallows))
+        agents = []
+        disallows = []
+        in_rules = False
+
+    for raw in (robots_text or "").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        key = key.strip().lower()
+        value = value.strip()
+        if key == "user-agent":
+            if in_rules:
+                flush()
+            agents.append(value.lower())
+            continue
+        if key == "disallow":
+            in_rules = True
+            rule = value[:-1] if value.endswith("*") else value
+            disallows.append(rule)
+            continue
+        if key in {"allow", "sitemap", "crawl-delay"}:
+            in_rules = True
+    flush()
+    prefixes: list[str] = []
+    for group_agents, group_disallows in groups:
+        if "*" not in group_agents:
+            continue
+        for rule in group_disallows:
+            if rule.startswith("/"):
+                prefixes.append(rule)
+    return prefixes
+
+
+def robots_allows(robots_text: str, path: str) -> bool:
+    """True when User-agent: * does not Disallow this path.
+
+    An empty Disallow allows that path. Disallow: / blocks every path.
+    A missing or empty robots file allows the path.
+    """
+    target = path if path.startswith("/") else f"/{path}"
+    for prefix in _robots_star_disallows(robots_text):
+        if target.startswith(prefix):
+            return False
+    return True
+
+
+_SITEMAP_LINE = re.compile(r"(?im)^\s*sitemap:\s*(https://\S+)")
+_LOC = re.compile(r"(?i)<loc>\s*(https://[^<\s]+)\s*</loc>")
+_CAREER_LOC_WORDS = ("career", "job", "jobs", "join", "opening", "vacancy", "internship")
+
+
+def sitemap_directives(robots_text: str, limit: int = 1) -> list[str]:
+    """Return at most `limit` Sitemap URLs. The caller fetches only the first."""
+    found: list[str] = []
+    for match in _SITEMAP_LINE.findall(robots_text or ""):
+        url = match.strip()
+        if url not in found:
+            found.append(url)
+        if len(found) >= limit:
+            break
+    return found
+
+
+def sitemap_locs(xml: str, limit: int = 40) -> list[str]:
+    found: list[str] = []
+    for match in _LOC.findall(xml or ""):
+        url = match.strip()
+        if url not in found:
+            found.append(url)
+        if len(found) >= limit:
+            break
+    return found
+
+
+def sitemap_is_index(xml: str) -> bool:
+    return "<sitemapindex" in (xml or "").lower()
+
+
+def choose_child_sitemap(locs: list[str]) -> str | None:
+    """One child sitemap. Prefer a career or job sitemap and ignore the rest."""
+    https = [loc for loc in locs if loc.lower().startswith("https://")]
+    for loc in https:
+        lowered = loc.lower()
+        if any(word in lowered for word in ("career", "/job", "jobs")):
+            return loc
+    return https[0] if https else None
+
+
+def career_page_locs(locs: list[str], hostname: str, limit: int = 4) -> list[str]:
+    """Same-host career or job pages. XML sitemap files are not pages."""
+    host = (hostname or "").lower()
+    pages: list[str] = []
+    for loc in locs:
+        parsed = urllib.parse.urlparse(loc)
+        if parsed.scheme != "https" or (parsed.hostname or "").lower() != host:
+            continue
+        if parsed.path.lower().endswith(".xml"):
+            continue
+        if any(word in parsed.path.lower() for word in _CAREER_LOC_WORDS):
+            pages.append(loc)
+        if len(pages) >= limit:
+            break
+    return pages

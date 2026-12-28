@@ -126,6 +126,14 @@ PROGRAMS = [
         "must_contain": ["Summer Student Programme", "DESY"],
     },
     {
+        "key": "nus-soc-sri",
+        "url": "https://www.comp.nus.edu.sg/programmes/pg/events/res-internship/",
+        "organization": "NUS",
+        "organization_type": "university",
+        "title": "NUS School of Computing Summer Research Internship",
+        "must_contain": ["SoC Summer Research Internship", "now open", "15th January 2027"],
+    },
+    {
         "key": "nist-surf",
         "url": "https://www.nist.gov/surf",
         "organization": "NIST",
@@ -189,7 +197,7 @@ def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | Non
         provenance["deadline_state"] = "rolling"
     city = "Not stated"
     country = None
-    for place in ("Geneva", "Thuwal", "Pasadena", "Okinawa", "Tokyo", "Wako", "Lausanne", "Zurich"):
+    for place in ("Geneva", "Thuwal", "Pasadena", "Okinawa", "Tokyo", "Wako", "Lausanne", "Zurich", "Singapore"):
         match = re.search(rf"\b{place}\b", text, re.I)
         if not match:
             continue
