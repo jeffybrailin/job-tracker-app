@@ -5,6 +5,7 @@ import { canStartFromListing, safeApplyUrl } from "./application-status.ts";
 import { localAtsDraft } from "./ats/score.ts";
 import { openRemindersDue } from "./home-queues.ts";
 import { deliverReminder } from "./reminder-delivery.ts";
+import { attemptDelivery, enqueueDelivery, emptyNotificationPreferences, unsubscribe } from "./reminder-queue.ts";
 import { addReminder, reminderDeliveryMode, reminderInstant, reminderKey } from "./reminders.ts";
 import { extractResumeLocally } from "./resume/local.ts";
 import { RESUME_MAX_BYTES, resumeFileProblem } from "./resume/upload-policy.ts";
@@ -52,6 +53,34 @@ test("reminder email stays in the app unless a sender is configured, and the sen
   assert.equal(sent, "sent");
   assert.match(sentBody, /person@example.com/);
   assert.doesNotMatch(sentBody, /re_testkey123/);
+});
+
+test("reminder delivery is idempotent, retries a mocked failure, and does not send after unsubscribe", async () => {
+  const now = "2026-12-28T12:00:00.000Z";
+  const first = enqueueDelivery([], { reminderKey: "research|check|1", now });
+  const second = enqueueDelivery(first.queue, { reminderKey: "research|check|1", now });
+  assert.equal(second.duplicate, true);
+  assert.equal(second.queue.length, 1);
+  let calls = 0;
+  const failed = await attemptDelivery(first.record, emptyNotificationPreferences(), Date.parse(now), async () => {
+    calls += 1;
+    return "failed";
+  });
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.attempts, 1);
+  assert.ok(failed.nextAttemptAt);
+  const held = await attemptDelivery(failed, emptyNotificationPreferences(), Date.parse(now), async () => {
+    calls += 1;
+    return "sent";
+  });
+  assert.equal(held.status, "failed");
+  assert.equal(calls, 1);
+  const inApp = await attemptDelivery(first.record, emptyNotificationPreferences(), Date.parse(now), async () => "in_app");
+  assert.equal(inApp.status, "in_app");
+  const again = await attemptDelivery(inApp, emptyNotificationPreferences(), Date.parse(now) + 60_000, async () => "sent");
+  assert.equal(again.status, "in_app");
+  const blocked = await attemptDelivery(first.record, unsubscribe(now), Date.parse(now), async () => "sent");
+  assert.equal(blocked.status, "unsubscribed");
 });
 
 test("local PDF extraction uses input, leaves unrecognized sections out and does not invent skills", () => {

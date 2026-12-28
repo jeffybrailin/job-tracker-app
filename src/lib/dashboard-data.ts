@@ -114,6 +114,7 @@ export type JobSearch = {
   itFamily?: string;
   itLevel?: string;
   provider?: string;
+  verified?: string;
 };
 
 function searchToken(value: string | undefined) {
@@ -211,6 +212,9 @@ export async function searchJobs(query: JobSearch = {}) {
     request = request.eq("company_type", "High-Growth Startup").eq("is_stale", false);
   }
   const now = await requestTime();
+  if (query.verified === "7d") {
+    request = request.eq("verification_status", "verified_source").gte("health_checked_at", new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString());
+  }
   const window = freshnessWindow(query.freshness || "active", now);
   const publishedSince = publicationSince(query.freshness || "active", now);
   if (publishedSince) {

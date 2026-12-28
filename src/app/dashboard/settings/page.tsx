@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { Suspense } from "react";
-import { createReminder, signOut, updateReminder } from "@/app/dashboard/actions";
+import { createReminder, setReminderEmailPreference, signOut, updateReminder } from "@/app/dashboard/actions";
 import { AppsScriptSettings } from "@/components/apps-script-settings";
 import { ThemeChoiceControl } from "@/components/theme-choice";
 import { loadProfile, requireUser } from "@/lib/dashboard-data";
@@ -80,6 +80,20 @@ async function Settings({
             : "Outgoing reminder email is not configured. Reminders stay in the app. Mailbox synchronization and incoming recruitment tracking are separate."}
         </p>
         <Link href="/dashboard/alerts" className="mt-2 inline-block text-sm text-primary">Job alerts</Link>
+        <p className="mt-3 text-sm text-muted">
+          {student?.notificationPreferences.unsubscribedAt
+            ? `Reminder email unsubscribed ${student.notificationPreferences.unsubscribedAt.slice(0, 10)}. Delivery stays in the app.`
+            : "Reminder email is off. Saving a reminder records an in-app delivery and does not send mail."}
+        </p>
+        {student?.reminderQueue.some((item) => item.status === "failed") ? (
+          <p className="mt-2 text-sm text-warn" role="status">
+            {student.reminderQueue.filter((item) => item.status === "failed").length} reminder delivery attempt failed. Nothing was sent.
+          </p>
+        ) : null}
+        <form action={setReminderEmailPreference} className="mt-3 flex flex-wrap gap-2">
+          <button type="submit" name="intent" value="unsubscribe" className="h-9 border border-rule px-3 text-sm">Unsubscribe reminder email</button>
+          <button type="submit" name="intent" value="in-app" className="h-9 border border-rule px-3 text-sm">Keep reminders in the app</button>
+        </form>
       </section>
       <section>
         <h2 className="text-lg font-semibold">Connected accounts</h2>

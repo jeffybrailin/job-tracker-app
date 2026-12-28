@@ -379,9 +379,11 @@ def sync_official(url: str, key: str, source: dict, now: datetime, dry_run: bool
                 finish_run(url, key, run_id, "failed", now, None, failure_name(error), {})
         return [], False
     row = extract_program(spec, html, now, source)
-    if row is not None and row.get("availability_state") == "open" and row.get("verification_status") == "verified_source":
+    if row is not None and row.get("verification_status") == "verified_source" and row.get("availability_state") in {"open", "upcoming"}:
         provenance = row.get("field_provenance") if isinstance(row.get("field_provenance"), dict) else {}
         evidence = provenance.get("deadline") if isinstance(provenance.get("deadline"), str) else ""
+        if row.get("availability_state") == "upcoming":
+            evidence = "The official page still contains the required phrases. The application window is not open, so this row is not a confirmed vacancy."
         row["health_checked_at"] = now.isoformat()
         row["health_method"] = "official_page"
         row["health_confidence"] = "high"

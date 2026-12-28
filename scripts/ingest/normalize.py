@@ -276,7 +276,9 @@ def infer_type(title: str, employment: str | None = None) -> str:
         return "internship"
     if re.search(r"\bintern\b", text) or re.search(r"\bintern\b", kind):
         return "internship"
-    if re.search(r"\bfellow\b", text):
+    if re.search(r"\bvisiting\b", text) and re.search(r"\b(students?|programmes?|programs?)\b", text):
+        return "visiting_program"
+    if re.search(r"\bfellow(ship)?\b", text):
         return "fellowship"
     if re.search(r"\bscholarship\b", text):
         return "scholarship"

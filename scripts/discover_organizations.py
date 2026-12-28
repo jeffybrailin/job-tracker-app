@@ -470,7 +470,14 @@ def research_only() -> int:
             print(f"smartrecruiters:CERN {result}")
     else:
         print("smartrecruiters:CERN not registered; the public company name was not CERN")
+    only = None
+    if "--only" in sys.argv:
+        index = sys.argv.index("--only")
+        raw = sys.argv[index + 1] if index + 1 < len(sys.argv) else ""
+        only = {item.strip() for item in raw.split(",") if item.strip()}
     for spec in PROGRAMS:
+        if only is not None and spec["key"] not in only:
+            continue
         page_status, html = fetch_exact(spec["url"])
         present = page_status == 200 and phrases_present(html, spec["must_contain"])
         print(f"candidate official_page:{spec['key']} {page_status} phrases={present}")

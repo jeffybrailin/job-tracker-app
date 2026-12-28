@@ -435,3 +435,38 @@ The Milestone J checklist still applies.
 - Apps Script was not reinstalled and personal mail was not read. Paste `Code.gs` only if the bypass read order is wanted, and do not run `install()`.
 - Resend stays off. `email_events` was 0. No reminder email was sent.
 - Rollback remains the production deployment above. Do not delete the hosted test user from Milestone J.
+
+## Milestone M
+
+Checked on 2026-12-28. No new database migration. No production merge.
+
+Source discovery now keeps a local candidate registry. Workday, Zoho Recruit, and BambooHR stay rejected. Recruitee, Personio, and Teamtailor have parsers only, with no employer token and no live fetch. Known failures are not probed again before the stored retry date. `python scripts/orchestrate.py --dry-run` runs discovery and skips ingestion and verification. A real orchestrate run is not the feature-branch path, because its research ingestion writes the shared database. GitHub `workflow_dispatch` on this branch can also write that database. Leave those workflows undispatched until a merge is approved.
+
+NTU Global Connect Fellowship 2027 is stored as upcoming, not open. The page states an application period of 15 Jan–15 Feb 2027, Singapore, bachelor's or master's students, and accommodation. It does not say fully funded, and no stipend amount is stored. Row `official:ntu-global-connect:2027`. NCRA-TIFR Visiting Students' Research Programme is stored as upcoming. The page says applications open in mid-January and does not give the day. City Pune and country India come from the address line. The next check date 2027-01-15 is a schedule, not an opening date. Row `official:ncra-vsrp:undated`. Neither row is a confirmed-open research internship.
+
+One freshness batch checked 80 stored rows across 11 boards in 118 seconds: 78 still open, 2 requires_manual, 0 closed. Timeouts and incomplete lists were not treated as closures. Expired verification went from 47 rows to 0. Expired and removed listings did not change.
+
+| Fact | Before this pass | After this pass |
+| --- | --- | --- |
+| Stored jobs | 15246 | 15248 |
+| First stored in 24 hours | 145 | 147 |
+| Published in 24 hours | 10 | 10 |
+| Confirmed open within 7 days | 9363 | 9413 |
+| Confirmed open with country India | 721 | 725 |
+| India-eligible remote, confirmed open | 18 | 18 |
+| Upcoming programmes | 0 | 2 |
+| Verified rows with a check older than 7 days | 47 | 0 |
+| Closed listings | 4 | 4 |
+| Expired listings | 1779 | 1779 |
+| Removed listings | 923 | 923 |
+| Hiring organizations | 113 | 113 |
+| Enabled sources | 134 | 136 |
+| Enabled startup sources | 4 | 4 |
+| Enabled official pages | 15 | 17 |
+| Research sources, official pages plus CERN | 16 | 18 |
+| Confirmed-open research internships | 9 | 9 |
+| email_events | 0 | 0 |
+
+Criteria 36, 37, 38, and 40 stay unmet. Score stays 36 / 40. Beta stays 7 / 10. Production stays NO-GO. Resend is not configured. The mocked reminder test does not send mail.
+
+Merging PR #1 would put the four writer workflows on the default branch, so their crons would start and write the shared Supabase project. If Vercel production tracks `main`, that merge would also replace https://grow-track-go.vercel.app. Rollback remains deployment `dpl_TmvzJf7og7NBVN1zRsvP2MXmMdhB`. Do not merge to turn schedules on.

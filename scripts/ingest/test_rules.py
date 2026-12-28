@@ -22,7 +22,11 @@ from ingest.health import classify_health, provider_api_url, provider_target
 from verify_opportunities import address_is_blocked, country_clause, normalize_country
 from ingest.normalize import classify_location, india_eligibility, infer_experience, infer_role, infer_type
 from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, secure_apply_url, smartrecruiters_rows, workable_rows
+from ingest.candidates import discovery_plan, is_due, load_registry, upsert_candidate
+from ingest.public_feeds import personio_titles, public_feed_kind, recruitee_titles, teamtailor_titles
 from ingest.programs import extract_program, program_by_key
+from orchestrate import stage_plan
+from verify_opportunities import freshness_filter
 from ingest.registry import canonical_job_url, can_enable, company_type_for, dedupe_rows, missing_listing_ids, next_health, overlap_active, parse_source_rows, source_due, source_group
 from ingest.source_policy import aggregator_block, removal_blocked
 from ingest.jsonld import job_postings
@@ -98,6 +102,8 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(infer_experience("Internal systems", "Audit the ledger"), "Not stated")
         self.assertEqual(infer_type("Apprentice electrician"), "apprenticeship")
         self.assertEqual(infer_type("Security", "Intern"), "internship")
+        self.assertEqual(infer_type("NTU Global Connect Fellowship 2027"), "fellowship")
+        self.assertEqual(infer_type("Visiting Students' Research Programme"), "visiting_program")
 
 
 class RegistryTests(unittest.TestCase):
@@ -864,6 +870,77 @@ class HealthTests(unittest.TestCase):
         self.assertFalse(should_disable_source(429, None))
         self.assertFalse(should_disable_source("URLError", None))
         self.assertFalse(should_disable_source(200, None))
+
+
+class DiscoveryPipelineTests(unittest.TestCase):
+    def test_known_failures_are_not_due_and_a_new_evidence_token_is(self):
+        payload = load_registry()
+        plan = discovery_plan(payload, NOW)
+        self.assertEqual(plan["due_count"], 0)
+        self.assertGreater(plan["held_count"], 0)
+        held = next(row for row in payload["candidates"] if row["id"] == "platform.workday")
+        self.assertFalse(is_due(held, NOW))
+        self.assertTrue(is_due(held, NOW, "new-career-url"))
+        self.assertIsNone(public_feed_kind("https://boards.greenhouse.io/stripe"))
+        self.assertEqual(public_feed_kind("https://acme.recruitee.com/api/offers/")[0], "recruitee")
+        self.assertEqual(recruitee_titles({"offers": [{"title": "Analyst", "careers_url": "https://acme.recruitee.com/o/analyst"}]})[0]["title"], "Analyst")
+        self.assertEqual(personio_titles("<workzag-jobs><position><name>Intern</name><url>https://example.com/jobs/1</url></position></workzag-jobs>")[0]["provider"], "personio")
+        self.assertEqual(teamtailor_titles("<rss><channel><item><title>Engineer</title><link>https://example.com/jobs/2</link></item></channel></rss>")[0]["title"], "Engineer")
+        self.assertEqual(stage_plan("", ["discovery"], True), ["ingestion", "dedup", "verification", "metrics"])
+        self.assertIn("health_checked_at=lt.", freshness_filter("expired", "2026-12-21T00:00:00+00:00"))
+        self.assertNotIn("listing_status=eq.closed", freshness_filter("unchecked", "2026-12-21T00:00:00+00:00"))
+
+    def test_duplicate_official_url_is_not_a_second_candidate(self):
+        payload = {"version": 1, "candidates": []}
+        row = {
+            "id": "example.board",
+            "organization": "Example",
+            "official_url": "https://example.com/careers",
+            "source_type": "career_page",
+            "result": "rejected",
+            "failure_reason": "no ATS link",
+            "next_retry": "2027-03-28",
+            "evidence": "once",
+        }
+        self.assertEqual(upsert_candidate(payload, row, NOW), "added")
+        duplicate = dict(row)
+        duplicate["id"] = "example.other"
+        self.assertEqual(upsert_candidate(payload, duplicate, NOW), "duplicate")
+        self.assertEqual(len(payload["candidates"]), 1)
+
+    def test_future_programmes_stay_upcoming_until_the_page_says_open(self):
+        ntu = program_by_key("ntu-global-connect")
+        html = (
+            "Global Connect Fellowship. Application Period: 15 Jan - 15 Feb, 2027. "
+            "Final year Bachelor's or Master's students are eligible. "
+            "NTU Singapore. Accommodation Provided."
+        )
+        before = extract_program(ntu, html, NOW)
+        self.assertEqual(before["opportunity_type"], "fellowship")
+        self.assertEqual(before["availability_state"], "upcoming")
+        self.assertEqual(before["listing_status"], "upcoming")
+        self.assertEqual(before["program_start_date"], "2027-01-15")
+        self.assertEqual(before["application_deadline"][:10], "2027-02-15")
+        self.assertNotEqual(before["availability_state"], "open")
+        opened = extract_program(ntu, html + " Applications are now open.", datetime(2027, 1, 16, tzinfo=timezone.utc))
+        self.assertEqual(opened["availability_state"], "open")
+        still = extract_program(ntu, html, datetime(2027, 1, 16, tzinfo=timezone.utc))
+        self.assertEqual(still["availability_state"], "upcoming")
+        ncra = program_by_key("ncra-vsrp")
+        page = (
+            "The Visiting Students' Research Programme (VSRP) is conducted by NCRA-TIFR. "
+            "Applications for the VSRP are opened in mid-January every year, with a deadline around mid-February. "
+            "Pune University Campus, Post Bag 3, Ganeshkhind Pune 411007, INDIA."
+        )
+        row = extract_program(ncra, page, NOW)
+        self.assertEqual(row["opportunity_type"], "visiting_program")
+        self.assertIsNone(row.get("compensation_type"))
+        self.assertEqual(row["availability_state"], "upcoming")
+        self.assertIsNone(row.get("program_start_date"))
+        self.assertEqual(row["country"], "India")
+        self.assertEqual(row["city"], "Pune")
+        self.assertEqual(row["field_provenance"]["opening"], "not_a_day")
+        self.assertNotIn("application_deadline", row)
 
 
 if __name__ == "__main__":

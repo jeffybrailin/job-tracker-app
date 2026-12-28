@@ -534,21 +534,42 @@ def discovered_since(hours: int) -> str:
     return f"&discovered_at=gte.{urllib.parse.quote(stamp, safe='')}"
 
 
-def unchecked_page(url: str, key: str, cursor: str | None, page_size: int, since: str = "") -> list[dict]:
-    path = f"/rest/v1/jobs?select={JOB_COLUMNS}&health_checked_at=is.null&{BOARD_FILTER}&order=id.asc&limit={page_size}{since}"
+FRESHNESS_TIERS = ("india_remote", "india", "research", "expired", "unchecked")
+
+
+def freshness_filter(tier: str, cutoff: str) -> str:
+    """Expired verification is not an expired job. Timeouts never select a closure."""
+    quoted = urllib.parse.quote(cutoff, safe="")
+    verified = (
+        f"verification_status=eq.verified_source&availability_state=in.(open,closing_soon)"
+        f"&listing_status=not.in.(closed,expired,removed)&health_checked_at=lt.{quoted}"
+    )
+    if tier == "india_remote":
+        return verified + "&country=eq.India&remote_eligibility=eq.india"
+    if tier == "india":
+        return verified + "&country=eq.India"
+    if tier == "research":
+        return verified + "&opportunity_type=in.(research_internship,research_assistantship,fellowship,visiting_program)"
+    if tier == "expired":
+        return verified
+    return "health_checked_at=is.null"
+
+
+def unchecked_page(url: str, key: str, cursor: str | None, page_size: int, since: str = "", job_filter: str = "health_checked_at=is.null") -> list[dict]:
+    path = f"/rest/v1/jobs?select={JOB_COLUMNS}&{job_filter}&{BOARD_FILTER}&order=id.asc&limit={page_size}{since}"
     if cursor:
         path += f"&id=gt.{urllib.parse.quote(cursor, safe='')}"
     _status, payload = rest_json(url, key, "GET", path)
     return payload if isinstance(payload, list) else []
 
 
-def board_jobs(url: str, key: str, provider: str, token: str, limit: int, since: str = "") -> list[dict]:
+def board_jobs(url: str, key: str, provider: str, token: str, limit: int, since: str = "", job_filter: str = "health_checked_at=is.null") -> list[dict]:
     rows: list[dict] = []
     cursor = None
     pattern = urllib.parse.quote(f"{provider}:{token}:*", safe="*")
     while len(rows) < limit:
         size = min(1000, limit - len(rows))
-        path = f"/rest/v1/jobs?select={JOB_COLUMNS}&health_checked_at=is.null&external_id=like.{pattern}&order=id.asc&limit={size}{since}"
+        path = f"/rest/v1/jobs?select={JOB_COLUMNS}&{job_filter}&external_id=like.{pattern}&order=id.asc&limit={size}{since}"
         if cursor:
             path += f"&id=gt.{urllib.parse.quote(cursor, safe='')}"
         _status, payload = rest_json(url, key, "GET", path)
@@ -581,21 +602,21 @@ def run_per_job(url: str, key: str, limit: int, spread: bool, country: str = "",
     return counts
 
 
-def run_batch(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Path, workers: int, since: str = "") -> dict:
+def run_batch(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Path, workers: int, since: str = "", job_filter: str = "health_checked_at=is.null", tier: str | None = None) -> dict:
     checkpoint = load_checkpoint(checkpoint_path)
     now = datetime.now(timezone.utc)
-    cursor = resume_scan_cursor(checkpoint, now)
+    cursor = resume_scan_cursor(checkpoint, now) if checkpoint.get("tier") == tier else None
     deferred = dict(checkpoint.get("deferred") or {})
     counts = {"checked": 0, "skipped": 0, "boards": 0, "open": 0, "requires_manual": 0}
     saved, follows = ({}, {}) if dry_run else notice_maps(url, key)
     seen_boards: set[tuple[str, str]] = set()
     wraps = 0
     while counts["checked"] < limit and wraps < 2:
-        probe = unchecked_page(url, key, cursor, 400, since)
+        probe = unchecked_page(url, key, cursor, 400, since, job_filter)
         if not probe:
             cursor = None
             wraps += 1
-            checkpoint = {"cursor": None, "deferred": deferred}
+            checkpoint = {"cursor": None, "deferred": deferred, "tier": tier}
             save_checkpoint(checkpoint_path, checkpoint)
             continue
         pending: list[tuple[str, str]] = []
@@ -643,7 +664,7 @@ def run_batch(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Pa
                         continue
                     deferred.pop(board_key, None)
                     remaining = limit - counts["checked"]
-                    targets = board_jobs(url, key, provider, token, remaining, since)
+                    targets = board_jobs(url, key, provider, token, remaining, since, job_filter)
                     duplicates = duplicate_external_ids(targets)
                     opened = 0
                     review = 0
@@ -680,12 +701,47 @@ def run_batch(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Pa
                         f"open={opened} | review={review} | skipped={skipped}"
                     )
         cursor = str(probe[-1]["id"])
-        checkpoint = {"cursor": cursor, "deferred": deferred}
+        checkpoint = {"cursor": cursor, "deferred": deferred, "tier": tier}
         save_checkpoint(checkpoint_path, checkpoint)
         if not pending and len(probe) < 400:
             cursor = None
             wraps += 1
     return counts
+
+
+def run_freshness(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Path, workers: int) -> dict:
+    """Recheck expired verifications before untouched rows. A provider error does not close a job."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+    checkpoint = load_checkpoint(checkpoint_path)
+    start = checkpoint.get("tier") if checkpoint.get("tier") in FRESHNESS_TIERS else FRESHNESS_TIERS[0]
+    totals = {"checked": 0, "skipped": 0, "boards": 0, "open": 0, "requires_manual": 0}
+    started = False
+    for tier in FRESHNESS_TIERS:
+        if not started:
+            if tier != start:
+                continue
+            started = True
+        if totals["checked"] >= limit:
+            break
+        print(f"tier {tier}")
+        counts = run_batch(
+            url,
+            key,
+            limit - totals["checked"],
+            dry_run,
+            checkpoint_path,
+            workers,
+            "",
+            freshness_filter(tier, cutoff),
+            tier,
+        )
+        for name, value in counts.items():
+            totals[name] = totals.get(name, 0) + value
+        if totals["checked"] >= limit:
+            break
+        save_checkpoint(checkpoint_path, {"cursor": None, "deferred": {}, "tier": None})
+    totals["priority"] = "freshness"
+    return totals
 
 
 def main() -> int:
@@ -697,6 +753,7 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=3, help="Concurrent board fetches.")
     parser.add_argument("--newer-than-hours", type=int, default=0, help="Only rows discovered within this many hours.")
     parser.add_argument("--country", default="", help="Stored country for a per-job check, for example India.")
+    parser.add_argument("--priority", choices=["unchecked", "freshness"], default="unchecked", help="freshness rechecks expired verifications first.")
     args = parser.parse_args()
     try:
         country = normalize_country(args.country)
@@ -714,6 +771,9 @@ def main() -> int:
     if args.dry_run:
         if per_job:
             counts = run_per_job(url, key, limit, spread, country, dry_run=True)
+        elif args.priority == "freshness":
+            checkpoint_path = Path(tempfile.gettempdir()) / "grow-verify-dry-run.json"
+            counts = run_freshness(url, key, limit, True, checkpoint_path, max(1, min(args.workers, 4)))
         else:
             checkpoint_path = Path(tempfile.gettempdir()) / "grow-verify-dry-run.json"
             counts = run_batch(url, key, limit, True, checkpoint_path, max(1, min(args.workers, 4)), since)
@@ -726,6 +786,8 @@ def main() -> int:
     try:
         if per_job:
             counts = run_per_job(url, key, limit, spread, country, dry_run=False)
+        elif args.priority == "freshness":
+            counts = run_freshness(url, key, limit, False, checkpoint_path, max(1, min(args.workers, 4)))
         else:
             counts = run_batch(url, key, limit, False, checkpoint_path, max(1, min(args.workers, 4)), since)
         finish_run(url, key, run_id, counts["checked"], "finished")

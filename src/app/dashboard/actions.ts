@@ -20,6 +20,7 @@ import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExce
 import { confirmReviewedEvent } from "@/lib/mail/recruiting";
 import { deliverReminder } from "@/lib/reminder-delivery";
 import { addReminder, reminderInstant, reminderKey, timezoneOk } from "@/lib/reminders";
+import { attemptDelivery, enqueueDelivery, replaceDelivery, unsubscribe } from "@/lib/reminder-queue";
 import { isValidProfileUrl, readLink } from "@/lib/profile";
 import {
   alertPayload,
@@ -138,6 +139,8 @@ export async function saveProfile(
     onboardingStatus: existingStudent.onboardingStatus,
     reminders: existingStudent.reminders,
     resumeVersions: existingStudent.resumeVersions,
+    notificationPreferences: existingStudent.notificationPreferences,
+    reminderQueue: existingStudent.reminderQueue,
   });
 
   const { error: saveError } = await supabase.from("profiles").upsert(
@@ -781,13 +784,92 @@ export async function createReminder(formData: FormData) {
   const saved = addReminder(student.reminders, reminder);
   if (saved.error) redirect(`/dashboard/settings?notice=${saved.error}`);
   student.reminders = saved.reminders;
+  const queued = enqueueDelivery(student.reminderQueue, { reminderKey: reminderKey(reminder), now: new Date().toISOString() });
+  const record = queued.duplicate
+    ? queued.record
+    : await attemptDelivery(queued.record, student.notificationPreferences, Date.now(), () => (
+      user.email ? deliverReminder({ to: user.email, title, dueAt, timezone }) : Promise.resolve("in_app")
+    ));
+  student.reminderQueue = replaceDelivery(queued.queue, record);
   const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
   if (message) redirect("/dashboard/settings?notice=save");
-  if (user.email) {
-    await deliverReminder({ to: user.email, title, dueAt, timezone });
-  }
   revalidatePath("/dashboard/settings");
   redirect("/dashboard/settings");
+}
+
+function internshipBack(formData: FormData) {
+  const window = String(formData.get("window") ?? "");
+  if (window === "open" || window === "upcoming" || window === "closing_soon" || window === "closed") {
+    return `/dashboard/internships?window=${window}`;
+  }
+  return "/dashboard/internships";
+}
+
+function withNotice(path: string, notice: string) {
+  return `${path}${path.includes("?") ? "&" : "?"}notice=${notice}`;
+}
+
+export async function bookmarkUpcoming(formData: FormData) {
+  const result = await saveJob({}, formData);
+  redirect(withNotice(internshipBack(formData), result.error ? "save" : "saved"));
+}
+
+export async function requestProgrammeReminder(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const back = internshipBack(formData);
+  const jobId = String(formData.get("job_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(jobId)) redirect(withNotice(back, "no-date"));
+  const { data: job, error } = await supabase
+    .from("jobs")
+    .select("title, availability_state, program_start_date, application_deadline")
+    .eq("id", jobId)
+    .maybeSingle();
+  if (error || !job) redirect(withNotice(back, "save"));
+  const opening = job.availability_state === "upcoming" ? job.program_start_date : null;
+  const day = String(opening || job.application_deadline || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) redirect(withNotice(back, "no-date"));
+  const dueAt = `${day}T09:00`;
+  const timezone = "Asia/Kolkata";
+  const title = `Check ${String(job.title || "programme")}`.slice(0, 140);
+  const { data: current, error: readError } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  if (readError) redirect(withNotice(back, "save"));
+  const student = parseStudentProfile(current?.student_profile_json);
+  if (student.notificationPreferences.unsubscribedAt) redirect(withNotice(back, "unsubscribed"));
+  const reminder: ProfileReminder = { id: crypto.randomUUID(), title, dueAt, timezone, kind: "research", status: "open" };
+  const saved = addReminder(student.reminders, reminder);
+  if (saved.error) redirect(withNotice(back, saved.error));
+  student.reminders = saved.reminders;
+  const queued = enqueueDelivery(student.reminderQueue, { reminderKey: reminderKey(reminder), now: new Date().toISOString() });
+  const record = queued.duplicate
+    ? queued.record
+    : await attemptDelivery(queued.record, student.notificationPreferences, Date.now(), () => (
+      user.email ? deliverReminder({ to: user.email, title, dueAt, timezone }) : Promise.resolve("in_app")
+    ));
+  student.reminderQueue = replaceDelivery(queued.queue, record);
+  const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
+  if (message) redirect(withNotice(back, "save"));
+  revalidatePath("/dashboard/internships");
+  revalidatePath("/dashboard/settings");
+  redirect(withNotice(back, "reminder"));
+}
+
+export async function setReminderEmailPreference(formData: FormData) {
+  const { supabase, user } = await requireActionUser();
+  const intent = String(formData.get("intent") ?? "");
+  const { data: current, error: readError } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  if (readError) redirect("/dashboard/settings?notice=save");
+  const student = parseStudentProfile(current?.student_profile_json);
+  if (intent === "unsubscribe") {
+    student.notificationPreferences = unsubscribe(new Date().toISOString());
+  } else if (intent === "in-app") {
+    student.notificationPreferences = { emailEnabled: false, unsubscribedAt: null };
+  } else {
+    redirect("/dashboard/settings?notice=invalid");
+  }
+  const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
+  if (message) redirect("/dashboard/settings?notice=save");
+  revalidatePath("/dashboard/settings");
+  redirect("/dashboard/settings?notice=notifications");
 }
 
 export async function confirmMailReview(formData: FormData) {

@@ -36,19 +36,17 @@ type BoardFilters = {
   provider: string;
   paid: string;
   outside: string;
+  verified: string;
 };
 
 const QUICK_FILTERS: { label: string; patch: Partial<BoardFilters> }[] = [
-  { label: "Posted today", patch: { freshness: "today" } },
-  { label: "Last 24 hours", patch: { freshness: "24h" } },
-  { label: "Last 7 days", patch: { freshness: "7d" } },
-  { label: "Freshers", patch: { experience: "Fresher / 0-1 yr" } },
-  { label: "Hiring startups", patch: { category: "startups", availability: "confirmed" } },
-  { label: "Remote from India", patch: { category: "remote" } },
-  { label: "Paid internships", patch: { category: "internships", paid: "yes", city: "all" } },
-  { label: "International research", patch: { category: "research", city: "all", outside: "India" } },
-  { label: "Fully funded", patch: { category: "funded" } },
-  { label: "Closing soon", patch: { availability: "closing_soon", city: "all" } },
+  { label: "Fresh today", patch: { freshness: "today", verified: "" } },
+  { label: "Last 24 hours", patch: { freshness: "24h", verified: "" } },
+  { label: "Verified recently", patch: { verified: "7d", city: "all", freshness: "active" } },
+  { label: "India remote", patch: { category: "remote", city: "all", verified: "" } },
+  { label: "Startup hiring", patch: { category: "startups", availability: "confirmed", city: "all", verified: "" } },
+  { label: "Fresher-friendly", patch: { experience: "Fresher / 0-1 yr", verified: "" } },
+  { label: "Closing soon", patch: { availability: "closing_soon", city: "all", verified: "" } },
 ];
 
 const initial: ProfileActionState = {};
@@ -529,7 +527,7 @@ function pageHref(filters: BoardFilters, page: number) {
   if (filters.freshness && filters.freshness !== "active") params.set("freshness", filters.freshness);
   if (filters.category && filters.category !== "it") params.set("category", filters.category);
   if (filters.sort && filters.sort !== "published") params.set("sort", filters.sort);
-  for (const key of ["country", "field", "funding", "eligibility", "degree", "duration", "stipend", "starts", "availability", "arrangement", "deadline", "itFamily", "itLevel", "provider", "paid", "outside"] as const) {
+  for (const key of ["country", "field", "funding", "eligibility", "degree", "duration", "stipend", "starts", "availability", "arrangement", "deadline", "itFamily", "itLevel", "provider", "paid", "outside", "verified"] as const) {
     if (filters[key]) params.set(key, filters[key]);
   }
   if (page > 1) params.set("page", String(page));

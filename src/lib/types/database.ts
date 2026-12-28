@@ -1,3 +1,5 @@
+import type { DeliveryRecord, NotificationPreferences } from "../reminder-queue";
+
 export interface ProfileLinks {
   linkedin: string;
   github: string;
@@ -98,6 +100,8 @@ export interface StudentProfile {
   onboardingStatus: "" | "completed" | "skipped";
   reminders: ProfileReminder[];
   resumeVersions: ResumeVersion[];
+  notificationPreferences: NotificationPreferences;
+  reminderQueue: DeliveryRecord[];
 }
 
 export interface ProfileReminder {

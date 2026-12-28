@@ -464,7 +464,8 @@ def load_checkpoint(path: Path) -> dict:
         return {"cursor": None, "deferred": {}}
     deferred = payload.get("deferred") if isinstance(payload.get("deferred"), dict) else {}
     cursor = payload.get("cursor") if isinstance(payload.get("cursor"), str) else None
-    return {"cursor": cursor, "deferred": deferred}
+    tier = payload.get("tier") if isinstance(payload.get("tier"), str) else None
+    return {"cursor": cursor, "deferred": deferred, "tier": tier}
 
 
 def save_checkpoint(path: Path, payload: dict) -> None:

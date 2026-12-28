@@ -7,7 +7,7 @@ Missing deadlines stay unknown. A month without a day is not turned into a date.
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ingest.normalize import COUNTRY_NAMES, fingerprint, infer_type
 from ingest.research import academic_levels, annotate_listing, focused_page, parse_deadline, plain_page, research_fields
@@ -150,6 +150,29 @@ PROGRAMS = [
         "must_contain": ["SRFP 2027 open", "Deadline: 15 Jan 2027"],
     },
     {
+        "key": "ntu-global-connect",
+        "url": "https://www.ntu.edu.sg/about-us/global/global-connect-fellowship",
+        "organization": "NTU",
+        "organization_type": "university",
+        "title": "NTU Global Connect Fellowship 2027",
+        "must_contain": ["Global Connect Fellowship", "Application Period: 15 Jan - 15 Feb, 2027"],
+        "opens_on": "2027-01-15",
+        "closes_on": "2027-02-15",
+    },
+    {
+        "key": "ncra-vsrp",
+        "url": "https://www.ncra.tifr.res.in/students/external-students/vsrp",
+        "organization": "NCRA-TIFR",
+        "organization_type": "research_institute",
+        "title": "NCRA-TIFR Visiting Students' Research Programme",
+        "must_contain": [
+            "Visiting Students' Research Programme",
+            "Applications for the VSRP are opened in mid-January every year",
+        ],
+        "opens_note": "mid-January",
+        "located": {"phrase": "Pune 411007, INDIA", "city": "Pune", "country": "India"},
+    },
+    {
         "key": "nist-surf",
         "url": "https://www.nist.gov/surf",
         "organization": "NIST",
@@ -178,6 +201,78 @@ def _country_in_sentence(sentence: str) -> str | None:
     if len(found) == 1:
         return found[0]
     return None
+
+
+def _calendar_day(value: object) -> datetime | None:
+    if not isinstance(value, str) or not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", value):
+        return None
+    try:
+        return datetime.fromisoformat(value).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _page_has_day(text: str, day: datetime) -> bool:
+    month = day.strftime("%b")
+    long_month = day.strftime("%B")
+    patterns = (
+        rf"\b{day.day}\s+{month}\.?,?\s+{day.year}\b",
+        rf"\b{day.day}\s+{long_month}\s+{day.year}\b",
+        rf"\b{day.year}-{day.month:02d}-{day.day:02d}\b",
+        rf"\b{day.day}\s+{month}\.?\s*[-–]\s*\d{{1,2}}\s+[A-Za-z]+\.?,?\s+{day.year}\b",
+    )
+    return any(re.search(pattern, text, re.I) for pattern in patterns)
+
+
+def _announced_window(spec: dict, text: str, now: datetime, annotated: dict) -> dict:
+    """Keep a future call upcoming until a fresh page says applications are open."""
+    provenance = dict(annotated.get("field_provenance") or {})
+    located = spec.get("located")
+    if isinstance(located, dict):
+        phrase = str(located.get("phrase") or "")
+        if phrase and phrase.lower() in text.lower():
+            city = str(located.get("city") or "").strip()
+            country = str(located.get("country") or "").strip()
+            if city:
+                annotated["city"] = city
+                annotated["location"] = city
+            if country:
+                annotated["country"] = country
+            provenance["location"] = phrase
+    opening = _calendar_day(spec.get("opens_on"))
+    closing = _calendar_day(spec.get("closes_on"))
+    note = spec.get("opens_note") if isinstance(spec.get("opens_note"), str) else ""
+    if note and note.lower() not in text.lower():
+        note = ""
+    if opening and _page_has_day(text, opening):
+        annotated["program_start_date"] = opening.date().isoformat()
+        provenance["opening"] = opening.date().isoformat()
+    elif note:
+        provenance["opening"] = "not_a_day"
+        provenance["opening_note"] = note
+    if closing and _page_has_day(text, closing) and not annotated.get("application_deadline"):
+        annotated["application_deadline"] = closing.isoformat()
+        provenance["closing"] = closing.date().isoformat()
+    open_now = bool(re.search(r"\bapplications are (now )?open\b|\bapplication portal is open\b|\bapply now\b", text, re.I))
+    future = opening is not None and opening > now
+    arrived = opening is not None and opening <= now
+    awaiting = future or (opening is None and bool(note) and not open_now) or (arrived and not open_now)
+    if awaiting:
+        annotated["listing_status"] = "upcoming"
+        annotated["is_stale"] = False
+        provenance["window"] = "announced_not_open"
+        if opening:
+            provenance["next_verification"] = opening.date().isoformat()
+        elif note.lower() == "mid-january":
+            provenance["next_verification"] = "2027-01-15"
+            provenance["next_verification_note"] = "Recheck when mid-January starts. The page does not state the day, so this is not an opening date."
+    elif open_now and not future and annotated.get("listing_status") not in {"closed", "expired", "removed"}:
+        annotated["listing_status"] = "open"
+        annotated["is_stale"] = False
+        provenance["window"] = "opened_on_fresh_page"
+        provenance["next_verification"] = None
+    annotated["field_provenance"] = provenance
+    return annotated
 
 
 def _duration(text: str) -> str | None:
@@ -295,7 +390,10 @@ def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | Non
         provenance = dict(annotated.get("field_provenance") or {})
         provenance["window"] = "explicitly_closed"
         annotated["field_provenance"] = provenance
-    if annotated.get("listing_status") == "open":
+    annotated = _announced_window(spec, text, now, annotated)
+    if annotated.get("listing_status") == "upcoming":
+        annotated["availability_state"] = "upcoming"
+    elif annotated.get("listing_status") == "open":
         annotated["availability_state"] = "open"
     elif annotated.get("listing_status") == "closed":
         annotated["availability_state"] = "closed"

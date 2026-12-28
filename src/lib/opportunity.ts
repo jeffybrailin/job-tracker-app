@@ -1,4 +1,6 @@
 import { parseResumeVersions } from "./career-platform.ts";
+import type { DeliveryRecord, NotificationPreferences } from "./reminder-queue.ts";
+import { emptyNotificationPreferences, parseNotificationPreferences, parseReminderQueue } from "./reminder-queue.ts";
 import type { Job, ResumeVersion } from "@/lib/types/database";
 
 export const OPPORTUNITY_TYPES = [
@@ -144,6 +146,8 @@ export interface StudentProfile {
   onboardingStatus: "" | "completed" | "skipped";
   reminders: ProfileReminder[];
   resumeVersions: ResumeVersion[];
+  notificationPreferences: NotificationPreferences;
+  reminderQueue: DeliveryRecord[];
 }
 
 export interface ProfileReminder {
@@ -225,6 +229,8 @@ export function emptyStudentProfile(): StudentProfile {
     onboardingStatus: "",
     reminders: [],
     resumeVersions: [],
+    notificationPreferences: emptyNotificationPreferences(),
+    reminderQueue: [],
   };
 }
 
@@ -268,6 +274,8 @@ export function parseStudentProfile(value: unknown): StudentProfile {
     onboardingStatus: row.onboardingStatus === "completed" || row.onboardingStatus === "skipped" ? row.onboardingStatus : "",
     reminders: parseReminders(row.reminders),
     resumeVersions: parseResumeVersions(row.resumeVersions),
+    notificationPreferences: parseNotificationPreferences(row.notificationPreferences),
+    reminderQueue: parseReminderQueue(row.reminderQueue),
   };
 }
 

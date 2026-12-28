@@ -173,7 +173,14 @@ test("internships, startups, copilot, resume versions, and match explanations", 
       await page.getByRole("combobox", { name: "Appearance" }).selectOption(theme);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await expect(page.getByRole("heading", { name: "International internships" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Upcoming programmes" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Deadline calendar" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+      await page.goto("/dashboard/live-jobs");
+      await expect(page.getByRole("link", { name: "Verified recently" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Fresher-friendly" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+      await page.goto("/dashboard/internships");
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -223,7 +230,7 @@ test("IT-first Explore exposes source health and filters across the stored catal
   await expect(page.getByText("Cybersecurity Engineer", { exact: true })).toBeVisible();
   await expect(page.getByText("Platform Engineer", { exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Reset", exact: true }).click();
-  await page.getByRole("link", { name: "Posted today" }).click();
+  await page.getByRole("link", { name: "Fresh today" }).click();
   await expect(page).toHaveURL(/freshness=today/);
   await expect(page.getByText(/Published \d{4}-\d{2}-\d{2}/).first()).toBeVisible();
   await page.getByRole("link", { name: "Reset", exact: true }).click();
