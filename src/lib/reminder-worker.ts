@@ -52,10 +52,35 @@ function releaseForLater(queue: DeliveryRecord[], claimed: DeliveryRecord, nextA
   });
 }
 
+/** Repository variable only. Absent or any other value keeps the worker off. */
+export function reminderWorkerEnabled(env: Record<string, string | undefined> = process.env) {
+  return env.GROW_TRACK_REMINDER_WORKER_ENABLED === "true";
+}
+
+/** A crashed claim whose lease has ended can be retried. A live lease is left claimed. */
+function recoverExpiredClaims(queue: DeliveryRecord[], nowMs: number) {
+  const now = new Date(nowMs).toISOString();
+  return queue.map((item) => {
+    if (item.status !== "claimed") return item;
+    const expires = Date.parse(item.claimExpires ?? "");
+    if (Number.isFinite(expires) && expires > nowMs) return item;
+    return {
+      ...item,
+      status: "failed" as const,
+      nextAttemptAt: now,
+      claimedAt: null,
+      claimExpires: null,
+      lastError: item.lastError ?? "claim expired",
+      updatedAt: now,
+    };
+  });
+}
+
 /**
  * Drain due reminder deliveries from one profile snapshot.
- * There is no independent clock. Callers run this while saving a reminder.
+ * This function has no clock of its own. A disabled schedule may call the route later.
  * persist() must store the claim before deliver runs. A false persist skips delivery.
+ * Claiming is atomic only inside this snapshot. Profile JSON remains last-write-wins.
  */
 export async function processReminderQueue(input: {
   queue: DeliveryRecord[];
@@ -66,7 +91,7 @@ export async function processReminderQueue(input: {
   persist: (queue: DeliveryRecord[]) => boolean | Promise<boolean>;
   deliver: (record: DeliveryRecord, signal: AbortSignal) => Promise<"in_app" | "sent" | "failed">;
 }): Promise<{ queue: DeliveryRecord[]; delivered: number; skipped: number }> {
-  let queue = input.queue;
+  let queue = recoverExpiredClaims(input.queue, input.nowMs);
   let delivered = 0;
   let skipped = 0;
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;

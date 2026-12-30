@@ -72,7 +72,13 @@ def assess(environ: dict[str, str] | None = None, root: Path | None = None, conn
     sign_in = (base / "src" / "components" / "sign-in-panel.tsx").read_text(encoding="utf-8")
     worker = (base / "src" / "lib" / "reminder-worker.ts").read_text(encoding="utf-8")
     workflows = list((base / ".github" / "workflows").glob("*.yml"))
-    writer_workflows = [path.name for path in workflows if "writer_gate.py" in path.read_text(encoding="utf-8")]
+    workflow_text = {path.name: path.read_text(encoding="utf-8") for path in workflows}
+    writer_hints = ("fetch_jobs.py", "verify_opportunities.py", "discover_organizations.py", "refresh_hiring.py")
+    writer_workflows = [name for name, text in workflow_text.items() if "writer_gate.py" in text]
+    legacy_ungated = [
+        name for name, text in workflow_text.items()
+        if any(hint in text for hint in writer_hints) and "writer_gate.py" not in text
+    ]
     connectivity = "not_run"
     if connect is not None:
         connectivity = connect()
@@ -94,8 +100,23 @@ def assess(environ: dict[str, str] | None = None, root: Path | None = None, conn
         "auth_callback": callback and "/auth/callback" in sign_in,
         "reminder_worker": "processReminderQueue" in worker and "claimDue" in worker,
         "writer_workflows": sorted(writer_workflows),
+        "legacy_ungated_workflows": sorted(legacy_ungated),
         "switches": switches,
         "connectivity": connectivity,
+        "static_checks": {
+            "auth_callback_files": callback and "/auth/callback" in sign_in,
+            "rls_migration_gap": sorted(RLS_TABLES - rls),
+            "writer_workflows_gated": sorted(writer_workflows),
+            "legacy_ungated_workflows": sorted(legacy_ungated),
+            "switches_from_process_env": switches,
+        },
+        "hosted_unverified": [
+            "live_rls_enforcement",
+            "live_auth_callback",
+            "proof_user_rows",
+            "vercel_production_env_values",
+            "production_deployment_of_this_branch",
+        ],
         "production_go": False,
         "production_blockers": production_blockers or ["not_approved"],
     }

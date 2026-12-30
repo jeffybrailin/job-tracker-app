@@ -482,3 +482,13 @@ The four writer workflows call `scripts/writer_gate.py` first. A missing switch,
 Reminder rows in `queued`, `claimed`, and retryable `failed` are no longer cut at 40. Delivery is claimed in the profile snapshot before a mocked send. Resend stays off. There is no separate clock; due retries run on the next reminder save. `scripts/release_preflight.py` reports presence and `production_go: false` without printing secret values.
 
 Score stays 36/40. Beta stays 7/10. Criteria 36, 37, 38, and 40 stay unmet.
+
+## Milestone O
+
+Checked on 2026-12-30. No migration. No production deploy. Writer switches were not set and no writer workflow was dispatched.
+
+Dry-run `b7c8e6ce79de4660ab8333bf8be29acd` resumed after discovery. Discovery had considered 15 candidates, with 0 due and 15 held. Board ingestion attempted 118 sources and failed 0. Research ingestion attempted 18 and failed 0. Both commands printed `dry-run finished; no database writes`. The run normalized 14,134 rows (India 922, country unknown 4,934; greenhouse 11,838, SmartRecruiters 1,583, Ashby 381, Lever 315, official pages 17). Dedup kept 14,134 and rejected 0. Verification checked 80 links: 71 open, 9 requires_manual, 0 skipped. Metrics read stored 15,248, upcoming 2, writes 0. Failures 0. These rows were reads, not inserts.
+
+The reminder route and `scripts/reminder_schedule.py` stay off unless `GROW_TRACK_REMINDER_WORKER_ENABLED` is true. Even then this milestone does not read hosted profiles or send mail. Expired claims can be retried inside one profile snapshot. A live claim is not delivered again. Profile saves remain last-write-wins.
+
+Hosted `relrowsecurity` is true on the 18 public tables. That is not a live policy test. The auth callback, proof-user rows, decrypted Vercel values, and a production deploy of this branch were not verified. Production is still `dpl_TmvzJf7og7NBVN1zRsvP2MXmMdhB` on main. `production_go` stays false. Score stays 36/40. Beta stays 7/10.

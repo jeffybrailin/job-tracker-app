@@ -400,6 +400,7 @@ def sync_official(url: str, key: str, source: dict, now: datetime, dry_run: bool
         return [], True
     rows = [row]
     if dry_run:
+        emit_dedup_rows(rows)
         print(f"{label} stored=1 complete=False")
         return rows, True
     try:
@@ -418,6 +419,21 @@ def sync_official(url: str, key: str, source: dict, now: datetime, dry_run: bool
             finish_run(url, key, run_id, "succeeded", now, 1, None, {"complete": False, "listed": 1})
     print(f"{label} stored=1 complete=False")
     return rows, True
+
+
+def emit_dedup_rows(rows: list[dict]) -> None:
+    """Identifiers only. Dry-run uses these for duplicate counts and does not write them."""
+    for row in rows:
+        external_id = str(row.get("external_id") or "")
+        if not external_id:
+            continue
+        print("dedup-row " + json.dumps({
+            "external_id": external_id,
+            "apply_url": str(row.get("apply_url") or ""),
+            "country": row.get("country"),
+            "opportunity_type": row.get("opportunity_type"),
+            "provider": row.get("source_ats") or row.get("provider"),
+        }, separators=(",", ":")))
 
 
 def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) -> tuple[list[dict], bool]:
@@ -489,6 +505,7 @@ def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) 
     rows = dedupe_rows(rows)
     print(f"{label} stored={len(rows)} listed={len(listed_ids)} complete={complete}")
     if dry_run:
+        emit_dedup_rows(rows)
         return rows, True
     try:
         if "student_programs" in (source.get("categories") or []):

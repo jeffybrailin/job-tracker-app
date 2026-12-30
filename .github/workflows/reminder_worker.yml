@@ -1,0 +1,30 @@
+name: Reminder worker
+
+# Separate from grow-track-source-write. A missing switch exits 0.
+# This job does not send mail and does not read profiles.
+
+on:
+  schedule:
+    - cron: "45 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: grow-track-reminder
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Run the disabled reminder worker
+        run: python scripts/reminder_schedule.py
+        env:
+          GROW_TRACK_REMINDER_WORKER_ENABLED: ${{ vars.GROW_TRACK_REMINDER_WORKER_ENABLED }}

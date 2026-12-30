@@ -66,11 +66,34 @@ def stage_commands(stage: str, mode: str) -> list[list[str]]:
 
 
 def dedup_report(rows: list[dict]) -> dict:
+    from ingest.registry import canonical_job_url
+
+    seen_ids: set[str] = set()
+    seen_urls: set[str] = set()
+    empty = 0
+    duplicate_id = 0
+    duplicate_url = 0
+    for row in rows:
+        external_id = row.get("external_id") or ""
+        apply_url = canonical_job_url(row.get("apply_url") or "")
+        if not external_id or external_id in seen_ids or apply_url in seen_urls:
+            if not external_id:
+                empty += 1
+            elif external_id in seen_ids:
+                duplicate_id += 1
+            else:
+                duplicate_url += 1
+            continue
+        seen_ids.add(external_id)
+        seen_urls.add(apply_url)
     kept = dedupe_rows(rows)
     return {
         "input": len(rows),
         "kept": len(kept),
         "rejected_duplicates": len(rows) - len(kept),
+        "rejected_empty": empty,
+        "rejected_duplicate_id": duplicate_id,
+        "rejected_duplicate_url": duplicate_url,
         "executed": True,
     }
 

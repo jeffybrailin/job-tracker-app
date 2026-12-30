@@ -5,8 +5,8 @@ import { canStartFromListing, safeApplyUrl } from "./application-status.ts";
 import { localAtsDraft } from "./ats/score.ts";
 import { openRemindersDue } from "./home-queues.ts";
 import { deliverReminder } from "./reminder-delivery.ts";
-import { attemptDelivery, cancelDelivery, claimDue, compactQueue, enqueueDelivery, emptyNotificationPreferences, unsubscribe, type DeliveryRecord } from "./reminder-queue.ts";
-import { processReminderQueue, reminderReady } from "./reminder-worker.ts";
+import { attemptDelivery, cancelDelivery, claimDue, compactQueue, enqueueDelivery, emptyNotificationPreferences, parseReminderQueue, unsubscribe, type DeliveryRecord } from "./reminder-queue.ts";
+import { processReminderQueue, reminderReady, reminderWorkerEnabled } from "./reminder-worker.ts";
 import { addReminder, reminderDeliveryMode, reminderInstant, reminderKey } from "./reminders.ts";
 import { extractResumeLocally } from "./resume/local.ts";
 import { RESUME_MAX_BYTES, resumeFileProblem } from "./resume/upload-policy.ts";
@@ -192,6 +192,60 @@ test("reminder worker claims before delivery, honors timezone, timeout, cancel, 
     }),
   });
   assert.equal(timed.queue[0].status, "failed");
+  assert.equal(reminderWorkerEnabled({}), false);
+  assert.equal(reminderWorkerEnabled({ GROW_TRACK_REMINDER_WORKER_ENABLED: "true" }), true);
+  const edited = { ...reminder, title: "Check programme updated" };
+  assert.notEqual(reminderKey(reminder), reminderKey(edited));
+  const editedQueue = enqueueDelivery(due.queue, { reminderKey: reminderKey(edited), now: "2026-12-21T04:00:00.000Z" });
+  assert.equal(editedQueue.duplicate, false);
+  const both = await processReminderQueue({
+    queue: editedQueue.queue,
+    preferences: emptyNotificationPreferences(),
+    reminders: [reminder, edited],
+    nowMs: Date.parse("2026-12-21T04:00:00.000Z"),
+    persist: () => true,
+    deliver: async () => {
+      calls += 1;
+      return "in_app";
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(both.queue.filter((item) => item.status === "in_app").length, 2);
+  const duplicate = enqueueDelivery(both.queue, { reminderKey: reminderKey(edited), now: "2026-12-21T04:00:00.000Z" });
+  assert.equal(duplicate.duplicate, true);
+  const claimed = claimDue(queued.queue, Date.parse("2026-12-21T03:00:00.000Z"));
+  const expiredClaim = claimed.queue.map((item) => (
+    item.idempotencyKey === claimed.record?.idempotencyKey
+      ? { ...item, claimExpires: "2026-12-21T03:01:00.000Z" }
+      : item
+  ));
+  const recovered = await processReminderQueue({
+    queue: expiredClaim,
+    preferences: emptyNotificationPreferences(),
+    reminders: [reminder],
+    nowMs: Date.parse("2026-12-21T04:00:00.000Z"),
+    persist: () => true,
+    deliver: async () => {
+      calls += 1;
+      return "in_app";
+    },
+  });
+  assert.equal(calls, 3);
+  assert.equal(recovered.queue[0]?.status, "in_app");
+  const live = claimDue(queued.queue, Date.parse("2026-12-21T04:00:00.000Z"));
+  const restarted = await processReminderQueue({
+    queue: parseReminderQueue(JSON.parse(JSON.stringify(live.queue))),
+    preferences: emptyNotificationPreferences(),
+    reminders: [reminder],
+    nowMs: Date.parse("2026-12-21T04:00:00.000Z"),
+    persist: () => true,
+    deliver: async () => {
+      calls += 1;
+      return "in_app";
+    },
+  });
+  assert.equal(calls, 3);
+  assert.equal(restarted.queue.find((item) => item.idempotencyKey === live.record?.idempotencyKey)?.status, "claimed");
   let header = "";
   const sent = await deliverReminder({
     to: "person@example.com",

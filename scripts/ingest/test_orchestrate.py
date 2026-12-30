@@ -12,12 +12,15 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+import time
+
 import discover_candidates
 import fetch_jobs
+import reminder_schedule
 import verify_opportunities
 import writer_gate
 from ingest.pipeline import demonstrate_isolated, stage_commands
-from orchestrate import load_checkpoint, main, save_checkpoint
+from orchestrate import default_runner, load_checkpoint, main, save_checkpoint
 
 
 def _paths(directory: str) -> tuple[Path, Path]:
@@ -136,7 +139,86 @@ class OrchestrateTests(unittest.TestCase):
         summary = json.loads(output.getvalue().split("summary ", 1)[1])
         self.assertEqual(code, 0)
         self.assertEqual(summary["stages"][0]["dedup"]["rejected_duplicates"], 1)
+        self.assertEqual(summary["stages"][0]["dedup"]["rejected_duplicate_id"], 1)
         self.assertIn("dedup", summary["executed"])
+
+    def test_ingestion_rows_feed_dedup_and_an_empty_sample_stays_skipped(self):
+        sample = [
+            {"external_id": "greenhouse:acme:1", "apply_url": "https://boards.greenhouse.io/acme/jobs/1", "country": "India", "opportunity_type": "job", "provider": "greenhouse"},
+            {"external_id": "greenhouse:acme:1", "apply_url": "https://boards.greenhouse.io/acme/jobs/1", "country": "India", "opportunity_type": "job", "provider": "greenhouse"},
+        ]
+
+        def runner(command, env):
+            if "fetch_jobs.py" in command[0] and "boards" in command:
+                return 0, "", list(sample)
+            return 0, "", []
+
+        with tempfile.TemporaryDirectory() as directory:
+            lock, checkpoint = _paths(directory)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = main(
+                    ["--dry-run"],
+                    runner=runner,
+                    metrics=lambda: {"stored": 4, "writes": 0},
+                    lock_path=lock,
+                    checkpoint_path=checkpoint,
+                )
+        summary = json.loads(output.getvalue().split("summary ", 1)[1])
+        dedup = next(item for item in summary["stages"] if item["stage"] == "dedup")
+        self.assertEqual(code, 0)
+        self.assertEqual(dedup["status"], "ok")
+        self.assertEqual(dedup["dedup"]["rejected_duplicates"], 1)
+        self.assertEqual(dedup["dedup"]["kept"], 1)
+        self.assertIn("dedup", summary["executed"])
+        self.assertNotIn("external_id", output.getvalue().split("summary ", 1)[1])
+        self.assertEqual(dedup["coverage"]["countries"]["India"], 2)
+
+        def empty_runner(command, env):
+            return 0, "", []
+
+        with tempfile.TemporaryDirectory() as directory:
+            lock, checkpoint = _paths(directory)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = main(
+                    ["--dry-run", "--stage", "ingestion"],
+                    runner=empty_runner,
+                    lock_path=lock,
+                    checkpoint_path=checkpoint,
+                )
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = main(
+                    ["--dry-run"],
+                    runner=empty_runner,
+                    metrics=lambda: {"stored": 1, "writes": 0},
+                    lock_path=lock,
+                    checkpoint_path=checkpoint,
+                )
+        summary = json.loads(output.getvalue().split("summary ", 1)[1])
+        dedup = next(item for item in summary["stages"] if item["stage"] == "dedup")
+        self.assertEqual(dedup["status"], "skipped")
+        self.assertEqual(dedup["reason"], "ingestion emitted no dedup-row lines")
+        self.assertNotIn("dedup", summary["executed"])
+
+    def test_streaming_runner_times_out_without_a_retry(self):
+        env = os.environ.copy()
+        env["GROW_TRACK_PROGRESS_SECONDS"] = "0.4"
+        script = (
+            "import time\n"
+            "print('dedup-row {\"external_id\":\"a\",\"apply_url\":\"https://example.com/a\",\"country\":\"India\",\"opportunity_type\":\"job\",\"provider\":\"greenhouse\"}', flush=True)\n"
+            "time.sleep(30)\n"
+        )
+        started = time.monotonic()
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code, _tail, rows = default_runner(["-c", script], env, timeout=1.2, retries=3)
+        self.assertEqual(code, 124)
+        self.assertLess(time.monotonic() - started, 8)
+        self.assertIn("progress elapsed=", output.getvalue())
+        self.assertNotIn("retry attempt=", output.getvalue())
+        self.assertEqual(rows[0]["external_id"], "a")
 
     def test_hidden_subprocess_failure_is_not_checkpointed(self):
         def runner(command, env):
@@ -282,6 +364,23 @@ class OrchestrateTests(unittest.TestCase):
         self.assertIn("GROW_TRACK_DISCOVERY_ENABLED", writer_gate.blocked_reasons("discovery", missing_stage))
         self.assertEqual(writer_gate.blocked_reasons("hiring", missing_stage), [])
         self.assertEqual(writer_gate.main(["--stage", "discovery"]), 3 if writer_gate.blocked_reasons("discovery") else 0)
+
+    def test_reminder_schedule_stays_off_without_delivery(self):
+        self.assertEqual(reminder_schedule.decision({}), (False, "disabled"))
+        feature = {
+            "GROW_TRACK_REMINDER_WORKER_ENABLED": "true",
+            "GITHUB_REF": "refs/heads/feat/grow-track-ux-foundation-20261214",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+        }
+        self.assertEqual(reminder_schedule.decision(feature), (False, "ref"))
+        armed = {
+            "GROW_TRACK_REMINDER_WORKER_ENABLED": "true",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_EVENT_NAME": "schedule",
+        }
+        self.assertTrue(reminder_schedule.decision(armed)[0])
+        self.assertEqual(reminder_schedule.main([], env={}), 0)
+        self.assertEqual(reminder_schedule.main([], env=armed), 0)
 
     def test_mutually_exclusive_modes(self):
         with tempfile.TemporaryDirectory() as directory:

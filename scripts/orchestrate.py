@@ -14,8 +14,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import queue
+import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -25,6 +28,13 @@ from ingest.pipeline import STAGES, dedup_report, resolve_mode, stage_commands
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = Path(__file__).resolve().parent / ".ingest.lock"
 CHECKPOINT = Path(__file__).resolve().parent / ".orchestrate-checkpoint.json"
+TIMEOUT_CODE = 124
+DEFAULT_TIMEOUTS = {
+    "discover_candidates.py": 180,
+    "fetch_jobs.py": 9000,
+    "verify_opportunities.py": 1800,
+    "refresh_hiring.py": 900,
+}
 
 
 def stage_plan(selected: str, completed: list[str], resume: bool) -> list[str]:
@@ -111,21 +121,177 @@ def save_checkpoint(path: Path, payload: dict) -> None:
     os.replace(temporary, path)
 
 
-def default_runner(command: list[str], env: dict[str, str]) -> tuple[int, str]:
-    completed = subprocess.run(
+def kill_process_tree(pid: int) -> None:
+    """Stop one child and its children. The orchestrator process is not a target."""
+    if pid <= 0 or pid == os.getpid():
+        return
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(pid)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return
+
+
+def _timeout_seconds(command: list[str], env: dict[str, str], timeout: float | None) -> float:
+    if timeout is not None and float(timeout) > 0:
+        return float(timeout)
+    raw = (env.get("GROW_TRACK_STAGE_TIMEOUT") or "").strip()
+    try:
+        if raw and float(raw) > 0:
+            return float(raw)
+    except ValueError:
+        pass
+    for part in command:
+        name = Path(part).name
+        if name in DEFAULT_TIMEOUTS:
+            return float(DEFAULT_TIMEOUTS[name])
+    return 600.0
+
+
+def _retry_budget(env: dict[str, str], retries: int | None) -> int:
+    if retries is not None:
+        return max(0, int(retries))
+    raw = (env.get("GROW_TRACK_COMMAND_RETRIES") or "1").strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 1
+
+
+def _progress_seconds(env: dict[str, str]) -> float:
+    raw = (env.get("GROW_TRACK_PROGRESS_SECONDS") or "45").strip()
+    try:
+        return max(0.2, float(raw))
+    except ValueError:
+        return 45.0
+
+
+def _parse_dedup_row(line: str) -> dict | None:
+    if not line.startswith("dedup-row "):
+        return None
+    try:
+        payload = json.loads(line[len("dedup-row "):])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict) or not payload.get("external_id"):
+        return None
+    return payload
+
+
+def _stream_once(command: list[str], env: dict[str, str], timeout: float) -> tuple[int, str, list[dict]]:
+    child_env = dict(env)
+    child_env["PYTHONUNBUFFERED"] = "1"
+    process = subprocess.Popen(
         [sys.executable, *command],
         cwd=ROOT,
-        env=env,
-        check=False,
-        capture_output=True,
+        env=child_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
     )
-    if completed.stdout:
-        sys.stdout.write(completed.stdout)
-    if completed.stderr:
-        sys.stderr.write(completed.stderr)
-    tail = (completed.stdout or "")[-400:]
-    return completed.returncode, tail
+    lines: list[str] = []
+    rows: list[dict] = []
+    events: queue.Queue = queue.Queue()
+
+    def read_output() -> None:
+        stream = process.stdout
+        if stream is None:
+            events.put(None)
+            return
+        try:
+            for line in stream:
+                events.put(line)
+        finally:
+            events.put(None)
+
+    thread = threading.Thread(target=read_output, daemon=True)
+    thread.start()
+    started = time.monotonic()
+    last_progress = started
+    timed_out = False
+    finished = False
+    while not finished:
+        try:
+            item = events.get(timeout=0.5)
+        except queue.Empty:
+            elapsed = time.monotonic() - started
+            if elapsed > timeout:
+                timed_out = True
+                kill_process_tree(process.pid)
+                break
+            if time.monotonic() - last_progress >= _progress_seconds(env):
+                print(f"progress elapsed={int(elapsed)} lines={len(lines)} rows={len(rows)}", flush=True)
+                last_progress = time.monotonic()
+            continue
+        if item is None:
+            finished = True
+            break
+        text = str(item)
+        row = _parse_dedup_row(text.strip())
+        if row:
+            rows.append(row)
+            continue
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        lines.append(text)
+        if len(lines) > 40:
+            del lines[:-40]
+    if not timed_out and time.monotonic() - started > timeout and process.poll() is None:
+        timed_out = True
+        kill_process_tree(process.pid)
+    if process.poll() is None:
+        kill_process_tree(process.pid)
+    try:
+        process.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        kill_process_tree(process.pid)
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+    if process.stdout and not process.stdout.closed:
+        process.stdout.close()
+    code = TIMEOUT_CODE if timed_out else (process.returncode if process.returncode is not None else 1)
+    return code, "".join(lines)[-400:], rows
+
+
+def default_runner(command: list[str], env: dict[str, str], timeout: float | None = None, retries: int | None = None) -> tuple[int, str, list[dict]]:
+    """Stream one command. A timeout is not retried. Other failures retry with a short backoff."""
+    limit = _timeout_seconds(command, env, timeout)
+    budget = _retry_budget(env, retries)
+    code, tail, rows = 1, "", []
+    for attempt in range(budget + 1):
+        code, tail, rows = _stream_once(command, env, limit)
+        if code == 0 or code == TIMEOUT_CODE or attempt >= budget:
+            return code, tail, rows
+        delay = min(8, 2 ** attempt)
+        print(f"retry attempt={attempt + 1} exit={code} backoff={delay}", flush=True)
+        time.sleep(delay)
+    return code, tail, rows
+
+
+def coverage_tally(rows: list[dict]) -> dict:
+    countries: dict[str, int] = {}
+    kinds: dict[str, int] = {}
+    providers: dict[str, int] = {}
+    for row in rows:
+        country = str(row.get("country") or "unknown")
+        kind = str(row.get("opportunity_type") or "unknown")
+        provider = str(row.get("provider") or "unknown")
+        countries[country] = countries.get(country, 0) + 1
+        kinds[kind] = kinds.get(kind, 0) + 1
+        providers[provider] = providers.get(provider, 0) + 1
+    return {"rows": len(rows), "countries": countries, "opportunity_types": kinds, "providers": providers}
 
 
 def read_only_count(url: str, key: str, filters: str) -> int:
@@ -177,25 +343,54 @@ def _stage_record(stage: str, status: str, executed: bool, commands: list[list[s
     return record
 
 
-def run_stage(stage: str, mode: str, runner, metrics, dedup_rows) -> dict:
+def _runner_outcome(outcome) -> tuple[int, str, list[dict], bool]:
+    if not isinstance(outcome, tuple) or len(outcome) < 2:
+        raise RuntimeError("runner result")
+    code = int(outcome[0])
+    tail = str(outcome[1] or "")
+    collected = len(outcome) >= 3
+    rows = outcome[2] if collected else []
+    if not isinstance(rows, list):
+        rows = []
+    return code, tail, rows, collected
+
+
+def run_stage(stage: str, mode: str, runner, metrics, dedup_rows, prior_rows=None, stage_timeout: float = 0, retries: int | None = None) -> dict:
     started = time.monotonic()
     commands = stage_commands(stage, mode)
     if mode == "plan":
         return _stage_record(stage, "planned", False, commands, started)
     env = os.environ.copy()
     env["GROW_TRACK_PIPELINE_MODE"] = mode
+    if stage_timeout and stage_timeout > 0:
+        env["GROW_TRACK_STAGE_TIMEOUT"] = str(stage_timeout)
+    if retries is not None:
+        env["GROW_TRACK_COMMAND_RETRIES"] = str(retries)
     if stage in {"discovery", "ingestion", "verification"}:
         codes = []
         tails = []
+        gathered: list[dict] = []
+        collected = False
         for command in commands:
-            code, tail = runner(command, env)
+            code, tail, rows, saw_rows = _runner_outcome(runner(command, env))
             codes.append(code)
             tails.append(tail)
+            if saw_rows:
+                collected = True
+                gathered.extend(rows)
             if code != 0:
-                return _stage_record(stage, "failed", True, commands, started, exit_codes=codes, output_tail=tails)
-        return _stage_record(stage, "ok", True, commands, started, exit_codes=codes)
+                record = _stage_record(stage, "failed", True, commands, started, exit_codes=codes, output_tail=tails)
+                if stage == "ingestion" and collected:
+                    record["collected_rows"] = gathered
+                return record
+        record = _stage_record(stage, "ok", True, commands, started, exit_codes=codes)
+        if stage == "ingestion" and collected:
+            record["collected_rows"] = gathered
+            record["row_tally"] = coverage_tally(gathered)
+        return record
     if stage == "dedup":
-        if dedup_rows is None:
+        rows = dedup_rows if dedup_rows is not None else prior_rows
+        if rows is None:
             return _stage_record(
                 stage,
                 "skipped",
@@ -204,8 +399,17 @@ def run_stage(stage: str, mode: str, runner, metrics, dedup_rows) -> dict:
                 started,
                 reason="dry-run ingestion does not return row bodies; duplicate statistics need a supplied sample",
             )
-        report = dedup_report(dedup_rows)
-        return _stage_record(stage, "ok", True, [], started, dedup=report)
+        if len(rows) == 0:
+            return _stage_record(
+                stage,
+                "skipped",
+                False,
+                [],
+                started,
+                reason="ingestion emitted no dedup-row lines",
+            )
+        report = dedup_report(rows)
+        return _stage_record(stage, "ok", True, [], started, dedup=report, coverage=coverage_tally(rows))
     if stage == "metrics":
         try:
             counts = metrics() if metrics else live_metrics()
@@ -224,6 +428,8 @@ def main(argv: list[str] | None = None, runner=None, metrics=None, dedup_rows=No
     parser.add_argument("--apply", action="store_true", help="Run writer commands. Required before a mutation.")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--stage", choices=STAGES, default="")
+    parser.add_argument("--stage-timeout", type=float, default=0, help="Seconds for every stage. 0 uses the per-command default.")
+    parser.add_argument("--retries", type=int, default=None, help="Extra attempts after a non-timeout failure. Timeouts are not retried.")
     args = parser.parse_args(argv)
     try:
         mode = resolve_mode(args.plan, args.dry_run, args.apply)
@@ -251,9 +457,22 @@ def main(argv: list[str] | None = None, runner=None, metrics=None, dedup_rows=No
     summaries = []
     code = 0
     started = time.monotonic()
+    prior_rows = None
     try:
         for stage in plan:
-            result = run_stage(stage, mode, execute, metrics, dedup_rows)
+            result = run_stage(
+                stage,
+                mode,
+                execute,
+                metrics,
+                dedup_rows,
+                prior_rows,
+                stage_timeout=args.stage_timeout,
+                retries=args.retries,
+            )
+            held = result.pop("collected_rows", None)
+            if held is not None:
+                prior_rows = held
             summaries.append(result)
             state["stages"].append({"stage": stage, "status": result["status"]})
             if result["status"] == "failed":
