@@ -1,6 +1,6 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { deliverReminder } from "./reminder-delivery.ts";
-import { attemptDelivery, type DeliveryRecord, type NotificationPreferences } from "./reminder-queue.ts";
+import { attemptDelivery, deliveryIdempotencyKey, type DeliveryRecord, type NotificationPreferences } from "./reminder-queue.ts";
 import { reminderInstant } from "./reminders.ts";
 import { reminderReady, reminderWorkerEnabled } from "./reminder-worker.ts";
 
@@ -10,11 +10,13 @@ const DEFAULT_BATCH = 20;
 const MAX_BATCH = 50;
 
 export type DurableDelivery = DeliveryRecord & {
+  id?: string;
   userId: string;
   recipient: string;
   title: string;
   dueAt: string;
   timezone: string;
+  claimToken?: string | null;
 };
 
 export type DeliveryEvent = {
@@ -38,7 +40,7 @@ export type ReminderBatchResult = {
   failed: number;
 };
 
-type Draft = {
+export type ReminderDraft = {
   userId: string;
   recipient: string;
   reminderKey: string;
@@ -46,6 +48,17 @@ type Draft = {
   dueAt: string;
   timezone: string;
   now: string;
+};
+
+export type ReminderQueue = {
+  readonly queue: string;
+  readonly owners: Map<string, OwnerRecord>;
+  enqueue(draft: ReminderDraft): Promise<{ record: DurableDelivery; duplicate: boolean }>;
+  cancel(userId: string, idempotencyKey: string, now: string): Promise<DurableDelivery | null>;
+  unsubscribe(userId: string, now: string): Promise<void>;
+  edit(input: { userId: string; previousKey: string; next: ReminderDraft }): Promise<{ record: DurableDelivery; duplicate: boolean }>;
+  claim(nowMs: number, limit: number, workerId: string): Promise<DurableDelivery[]>;
+  save(record: DurableDelivery, reason: string | null): Promise<boolean>;
 };
 
 function sameRecipient(left: string, right: string) {
@@ -82,7 +95,8 @@ export function reminderWorkerDecision(input: {
  * In-memory stand-in for claim_reminder_deliveries (FOR UPDATE SKIP LOCKED).
  * The mutex is the fixture equivalent of a row lock. It is not hosted persistence.
  */
-export class MemoryReminderStore {
+export class MemoryReminderStore implements ReminderQueue {
+  readonly queue = "fixture";
   readonly rows: DurableDelivery[] = [];
   readonly events: DeliveryEvent[] = [];
   readonly owners = new Map<string, OwnerRecord>();
@@ -102,9 +116,9 @@ export class MemoryReminderStore {
     this.events.push({ idempotencyKey: row.idempotencyKey, userId: row.userId, status, reason, at });
   }
 
-  async enqueue(draft: Draft): Promise<{ record: DurableDelivery; duplicate: boolean }> {
+  async enqueue(draft: ReminderDraft): Promise<{ record: DurableDelivery; duplicate: boolean }> {
     return this.exclusive(() => {
-      const idempotencyKey = `delivery:${draft.reminderKey}`.slice(0, 180);
+      const idempotencyKey = deliveryIdempotencyKey(draft.reminderKey);
       const existing = this.rows.find((item) => item.userId === draft.userId && item.idempotencyKey === idempotencyKey);
       if (existing) return { record: existing, duplicate: true };
       const record: DurableDelivery = {
@@ -113,6 +127,8 @@ export class MemoryReminderStore {
         title: draft.title,
         dueAt: draft.dueAt,
         timezone: draft.timezone,
+        id: randomUUID(),
+        claimToken: null,
         idempotencyKey,
         reminderKey: draft.reminderKey,
         status: "queued",
@@ -137,6 +153,7 @@ export class MemoryReminderStore {
       row.nextAttemptAt = null;
       row.claimedAt = null;
       row.claimExpires = null;
+      row.claimToken = null;
       row.updatedAt = now;
       this.note(row, "cancelled", "cancelled", now);
       return row;
@@ -154,6 +171,7 @@ export class MemoryReminderStore {
         row.nextAttemptAt = null;
         row.claimedAt = null;
         row.claimExpires = null;
+        row.claimToken = null;
         row.lastError = null;
         row.updatedAt = now;
         this.note(row, "unsubscribed", "unsubscribed", now);
@@ -162,8 +180,8 @@ export class MemoryReminderStore {
   }
 
   /** A title edit changes the reminder key, so the previous delivery is cancelled and a new one is queued. */
-  async edit(input: { userId: string; previousKey: string; next: Draft }) {
-    await this.cancel(input.userId, `delivery:${input.previousKey}`.slice(0, 180), input.next.now);
+  async edit(input: { userId: string; previousKey: string; next: ReminderDraft }) {
+    await this.cancel(input.userId, deliveryIdempotencyKey(input.previousKey), input.next.now);
     return this.enqueue(input.next);
   }
 
@@ -179,6 +197,7 @@ export class MemoryReminderStore {
         row.nextAttemptAt = now;
         row.claimedAt = null;
         row.claimExpires = null;
+        row.claimToken = null;
         row.lastError = row.lastError ?? "claim expired";
         row.updatedAt = now;
         this.note(row, "failed", "claim expired", now);
@@ -186,6 +205,7 @@ export class MemoryReminderStore {
       const due = this.rows.filter((row) => {
         if (row.status !== "queued" && row.status !== "failed") return false;
         if (row.attempts >= MAX_ATTEMPTS) return false;
+        if (!reminderReady({ dueAt: row.dueAt, timezone: row.timezone }, nowMs)) return false;
         if (row.nextAttemptAt) {
           const at = Date.parse(row.nextAttemptAt);
           if (Number.isFinite(at) && at > nowMs) return false;
@@ -196,6 +216,7 @@ export class MemoryReminderStore {
       const claimed = due.slice(0, clampBatch(limit));
       for (const row of claimed) {
         row.status = "claimed";
+        row.claimToken = randomUUID();
         row.claimedAt = now;
         row.claimExpires = lease;
         row.updatedAt = now;
@@ -209,15 +230,16 @@ export class MemoryReminderStore {
   async save(record: DurableDelivery, reason: string | null) {
     return this.exclusive(() => {
       const row = this.rows.find((item) => item.userId === record.userId && item.idempotencyKey === record.idempotencyKey);
-      if (!row) return;
+      if (!row) return false;
       Object.assign(row, record);
       this.note(row, record.status, reason, record.updatedAt);
+      return true;
     });
   }
 }
 
 export async function runReminderBatch(input: {
-  store: MemoryReminderStore;
+  store: ReminderQueue;
   nowMs: number;
   limit?: number;
   workerId: string;
@@ -240,8 +262,9 @@ export async function runReminderBatch(input: {
         claimExpires: null,
         updatedAt: now,
       };
-      await input.store.save(rejected, "recipient not owned");
-      result.failed += 1;
+      const rejectedSaved = await input.store.save(rejected, "recipient not owned");
+      if (rejectedSaved) result.failed += 1;
+      else result.skipped += 1;
       continue;
     }
     if (owner.unsubscribedAt) {
@@ -283,6 +306,11 @@ export async function runReminderBatch(input: {
         return "failed";
       }
     });
+    const persisted = await input.store.save(finished as DurableDelivery, finished.lastError);
+    if (!persisted) {
+      result.skipped += 1;
+      continue;
+    }
     if (finished.status === "sent" || finished.status === "in_app") {
       if (sends === 0) result.skipped += 1;
       else result.delivered += 1;
@@ -291,7 +319,6 @@ export async function runReminderBatch(input: {
     } else {
       result.failed += 1;
     }
-    await input.store.save(finished as DurableDelivery, finished.lastError);
   }
   return result;
 }
@@ -303,11 +330,11 @@ function json(body: Record<string, unknown>, status: number) {
 /**
  * Disabled by default. An enabled call without the worker secret is 401.
  * An enabled call with no connected queue store is 503 and does not send mail.
- * The store argument is the fixture or a future applied migration. This module does not open a hosted connection.
+ * The route opens a Supabase queue only when the worker is enabled. This module does not connect by itself.
  */
 export async function handleReminderWorker(request: Request, options?: {
   env?: Record<string, string | undefined>;
-  store?: MemoryReminderStore | null;
+  store?: ReminderQueue | null;
   nowMs?: number;
   deliver?: (row: DurableDelivery) => Promise<"in_app" | "sent" | "failed">;
 }) {
@@ -332,30 +359,34 @@ export async function handleReminderWorker(request: Request, options?: {
   } catch {
     requested = DEFAULT_BATCH;
   }
-  const result = await runReminderBatch({
-    store,
-    nowMs: options?.nowMs ?? Date.now(),
-    limit: requested,
-    workerId: "http",
-    deliver: options?.deliver ?? ((row) => deliverReminder({
-      to: row.recipient,
-      title: row.title,
-      dueAt: row.dueAt,
-      timezone: row.timezone,
-      idempotencyKey: row.idempotencyKey,
-      env: {
-        RESEND_API_KEY: env.RESEND_API_KEY,
-        REMINDER_FROM_EMAIL: env.REMINDER_FROM_EMAIL,
-      },
-    })),
-  });
-  return json({
-    enabled: true,
-    processed: result.processed,
-    persisted: true,
-    queue: "fixture",
-    delivered: result.delivered,
-    skipped: result.skipped,
-    failed: result.failed,
-  }, 200);
+  try {
+    const result = await runReminderBatch({
+      store,
+      nowMs: options?.nowMs ?? Date.now(),
+      limit: requested,
+      workerId: "http",
+      deliver: options?.deliver ?? ((row) => deliverReminder({
+        to: row.recipient,
+        title: row.title,
+        dueAt: row.dueAt,
+        timezone: row.timezone,
+        idempotencyKey: row.idempotencyKey,
+        env: {
+          RESEND_API_KEY: env.RESEND_API_KEY,
+          REMINDER_FROM_EMAIL: env.REMINDER_FROM_EMAIL,
+        },
+      })),
+    });
+    return json({
+      enabled: true,
+      processed: result.processed,
+      persisted: true,
+      queue: store.queue,
+      delivered: result.delivered,
+      skipped: result.skipped,
+      failed: result.failed,
+    }, 200);
+  } catch {
+    return json({ enabled: true, processed: 0, persisted: false, error: "queue_unavailable", queue: store.queue }, 503);
+  }
 }

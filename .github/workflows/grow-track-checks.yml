@@ -13,6 +13,20 @@ jobs:
     runs-on: ubuntu-latest
     env:
       NEXT_TELEMETRY_DISABLED: '1'
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: reminder_queue
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d reminder_queue"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -28,6 +42,11 @@ jobs:
       - run: npm test
       - run: python -m unittest ingest.test_rules ingest.test_batch_verify ingest.test_orchestrate
         working-directory: scripts
+      - name: Reminder queue integration
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/reminder_queue
+          REMINDER_QUEUE_RESTART: '1'
+        run: npm run test:reminder-db
       - run: npm run build
       - name: Install Chromium
         run: npx playwright install --with-deps chromium --only-shell

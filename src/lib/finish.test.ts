@@ -6,8 +6,10 @@ import { localAtsDraft } from "./ats/score.ts";
 import { openRemindersDue } from "./home-queues.ts";
 import { deliverReminder } from "./reminder-delivery.ts";
 import { attemptDelivery, cancelDelivery, claimDue, compactQueue, enqueueDelivery, emptyNotificationPreferences, parseReminderQueue, unsubscribe, type DeliveryRecord } from "./reminder-queue.ts";
-import { ownsRow, OWNED_RESOURCES } from "./account-isolation.ts";
+import { authCallbackTarget, ownsRow, OWNED_RESOURCES, sessionGate } from "./account-isolation.ts";
 import { handleReminderWorker, MemoryReminderStore, runReminderBatch } from "./reminder-batch.ts";
+import { createSqlReminderQueue } from "./reminder-queue-sql.ts";
+import { parseStudentProfile, withPreservedProfileFields } from "./opportunity.ts";
 import { processReminderQueue, reminderReady, reminderWorkerEnabled } from "./reminder-worker.ts";
 import { addReminder, reminderDeliveryMode, reminderInstant, reminderKey } from "./reminders.ts";
 import { extractResumeLocally } from "./resume/local.ts";
@@ -370,9 +372,11 @@ test("reminder worker processes a fixture queue and stays disabled without a hos
     now: "2026-12-21T03:00:00.000Z",
   });
   const tooSoon = await runReminderBatch({ store, nowMs: early, workerId: "w1", deliver });
-  assert.equal(tooSoon.skipped, 1);
+  assert.equal(tooSoon.processed, 0);
+  assert.equal(tooSoon.skipped, 0);
   assert.equal(sends, 0);
-  assert.equal(store.rows[0].nextAttemptAt, "2026-12-21T03:30:00.000Z");
+  assert.equal(store.rows[0].status, "queued");
+  assert.equal(store.rows[0].nextAttemptAt, "2026-12-21T03:00:00.000Z");
 
   const owned = await store.enqueue({
     userId: "user-a",
@@ -527,6 +531,98 @@ test("reminder worker processes a fixture queue and stays disabled without a hos
   assert.equal(payload.persisted, true);
   assert.equal(payload.queue, "fixture");
   assert.equal(payload.delivered, 1);
+});
+
+test("sql reminder adapter keeps the server recipient and names its queue", async () => {
+  const seen: string[] = [];
+  const store = createSqlReminderQueue({
+    async enqueue(args) {
+      seen.push(JSON.stringify(args));
+      return [{
+        id: "row-1",
+        user_id: args.p_user_id,
+        idempotency_key: args.p_idempotency_key,
+        reminder_key: args.p_reminder_key,
+        recipient: "a@example.com",
+        title: args.p_title,
+        due_at: args.p_due_at,
+        timezone: args.p_timezone,
+        status: "queued",
+        attempts: 0,
+        next_attempt_at: args.p_due_at,
+        last_error: null,
+        claimed_at: null,
+        claim_expires: null,
+        claim_token: null,
+        updated_at: args.p_due_at,
+      }];
+    },
+    async cancel() { return []; },
+    async unsubscribe() { return []; },
+    async claim() { return []; },
+    async settle() { return []; },
+    async accountEmail() { return "a@example.com"; },
+  }, "supabase");
+  const queued = await store.enqueue({
+    userId: "user-a",
+    recipient: "attacker@evil.test",
+    reminderKey: "interview|Check programme|2026-12-21T03:30:00.000Z",
+    title: "Check programme",
+    dueAt: "2026-12-21T09:00",
+    timezone: "Asia/Kolkata",
+    now: "2026-12-21T04:00:00.000Z",
+  });
+  assert.equal(queued.record.recipient, "a@example.com");
+  assert.equal(seen.some((line) => line.includes("attacker@evil.test")), false);
+  assert.equal(JSON.parse(seen[0]).p_due_at, "2026-12-21T03:30:00.000Z");
+  assert.equal(store.queue, "supabase");
+  const secret = "worker-secret-16ch";
+  let sends = 0;
+  const response = await handleReminderWorker(new Request("https://grow.example/api/agents/reminder-worker", {
+    method: "POST",
+    headers: { authorization: `Bearer ${secret}` },
+  }), {
+    env: { GROW_TRACK_REMINDER_WORKER_ENABLED: "true", GROW_TRACK_REMINDER_WORKER_SECRET: secret },
+    store,
+    deliver: async () => {
+      sends += 1;
+      return "in_app";
+    },
+  });
+  const payload = await response.json();
+  assert.equal(payload.queue, "supabase");
+  assert.equal(payload.processed, 0);
+  assert.equal(sends, 0);
+});
+
+test("session, callback, and profile updates stay isolated", () => {
+  assert.equal(sessionGate({ configured: true, signedIn: false, pathname: "/dashboard/settings" }), "/");
+  assert.equal(sessionGate({ configured: true, signedIn: true, pathname: "/dashboard/settings" }), "next");
+  assert.equal(sessionGate({ configured: true, signedIn: true, pathname: "/" }), "/dashboard");
+  assert.equal(sessionGate({ configured: false, signedIn: false, pathname: "/dashboard" }), "/");
+  assert.equal(authCallbackTarget({ configured: true, codeAccepted: true, otpAccepted: false }), "/dashboard");
+  assert.equal(authCallbackTarget({ configured: true, codeAccepted: false, otpAccepted: false }), "/?error=auth_callback_failed");
+  assert.equal(authCallbackTarget({ configured: false, codeAccepted: true, otpAccepted: true }), "/");
+  const existing = {
+    college: "NIT",
+    mentorNote: "keep",
+    resumeVersions: [{
+      id: "v1",
+      label: "base",
+      savedAt: "2026-12-01T00:00:00.000Z",
+      resume: { summary: "Ledger", skills: ["SQL"], experience: [{ role: "Engineer", company: "Grow", duration: "2026", highlights: ["Built the ledger"] }], education: [] },
+    }],
+    reminders: [],
+  };
+  const parsed = parseStudentProfile(existing);
+  parsed.reminders = [{ id: "r1", title: "Interview", dueAt: "2026-12-21T09:00", timezone: "Asia/Kolkata", kind: "interview", status: "open" }];
+  const saved = withPreservedProfileFields(existing, parsed) as typeof parsed & { mentorNote?: string };
+  assert.equal(saved.college, "NIT");
+  assert.equal(saved.mentorNote, "keep");
+  assert.equal(saved.resumeVersions.length, 1);
+  assert.equal(saved.resumeVersions[0].resume.experience[0].highlights[0], "Built the ledger");
+  assert.equal(saved.reminders.length, 1);
+  assert.equal(ownsRow({ role: "authenticated", sub: "alice" }, { userId: "bob" }), false);
 });
 
 test("fixture JWT ownership rejects anon and the other user", () => {

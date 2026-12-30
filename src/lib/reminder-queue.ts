@@ -68,8 +68,12 @@ export function parseReminderQueue(value: unknown): DeliveryRecord[] {
   return compactQueue(records);
 }
 
+export function deliveryIdempotencyKey(reminderKey: string) {
+  return `delivery:${reminderKey}`.slice(0, 180);
+}
+
 export function enqueueDelivery(queue: DeliveryRecord[], input: { reminderKey: string; now: string }) {
-  const idempotencyKey = `delivery:${input.reminderKey}`.slice(0, 180);
+  const idempotencyKey = deliveryIdempotencyKey(input.reminderKey);
   const existing = queue.find((item) => item.idempotencyKey === idempotencyKey);
   if (existing) return { queue, record: existing, duplicate: true };
   const record: DeliveryRecord = {

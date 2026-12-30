@@ -13,6 +13,13 @@ REQUIRED_ENV = (
     "NEXT_PUBLIC_SUPABASE_ANON_KEY",
     "SUPABASE_SERVICE_ROLE_KEY",
 )
+REMINDER_ENV = (
+    "GROW_TRACK_REMINDER_WORKER_ENABLED",
+    "GROW_TRACK_REMINDER_WORKER_SECRET",
+    "GROW_TRACK_APP_URL",
+    "RESEND_API_KEY",
+    "REMINDER_FROM_EMAIL",
+)
 WRITER_VARS = (
     "GROW_TRACK_WRITERS_ENABLED",
     "GROW_TRACK_DISCOVERY_ENABLED",
@@ -73,8 +80,11 @@ def assess(environ: dict[str, str] | None = None, root: Path | None = None, conn
     callback = (base / "src" / "app" / "auth" / "callback" / "route.ts").is_file()
     sign_in = (base / "src" / "components" / "sign-in-panel.tsx").read_text(encoding="utf-8")
     worker = (base / "src" / "lib" / "reminder-worker.ts").read_text(encoding="utf-8")
+    route = (base / "src" / "app" / "api" / "agents" / "reminder-worker" / "route.ts").read_text(encoding="utf-8")
+    adapter = (base / "src" / "lib" / "reminder-supabase-queue.ts").read_text(encoding="utf-8")
     workflows = list((base / ".github" / "workflows").glob("*.yml"))
     workflow_text = {path.name: path.read_text(encoding="utf-8") for path in workflows}
+    reminder_workflow = workflow_text.get("reminder_worker.yml", "")
     writer_hints = ("fetch_jobs.py", "verify_opportunities.py", "discover_organizations.py", "refresh_hiring.py")
     writer_workflows = [name for name, text in workflow_text.items() if "writer_gate.py" in text]
     legacy_ungated = [
@@ -96,6 +106,17 @@ def assess(environ: dict[str, str] | None = None, root: Path | None = None, conn
         production_blockers.append("production_flag_unexpected")
     return {
         "environment": {name: _present(env, name) for name in REQUIRED_ENV},
+        "reminder_environment": {name: _present(env, name) for name in REMINDER_ENV},
+        "reminder_queue_adapter": (
+            "openSupabaseReminderQueue" in route
+            and "createSqlReminderQueue" in adapter
+            and "fixture" not in route
+        ),
+        "reminder_scheduler": (
+            "reminder_schedule.py" in reminder_workflow
+            and "writer_gate.py" not in reminder_workflow
+            and "grow-track-reminder" in reminder_workflow
+        ),
         "migrations": len(migrations),
         "migration_files_present": len(migrations) >= 8,
         "rls_missing_tables": sorted(RLS_TABLES - rls),
@@ -118,6 +139,8 @@ def assess(environ: dict[str, str] | None = None, root: Path | None = None, conn
             "proof_user_rows",
             "vercel_production_env_values",
             "production_deployment_of_this_branch",
+            "hosted_reminder_migration",
+            "live_reminder_queue",
         ],
         "production_go": False,
         "production_blockers": production_blockers or ["not_approved"],
