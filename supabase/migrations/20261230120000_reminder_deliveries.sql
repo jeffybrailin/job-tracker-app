@@ -1,0 +1,141 @@
+-- Additive reminder queue. Not applied to the hosted project in this milestone.
+-- Authenticated users can touch only their own rows. claim_reminder_deliveries is service_role only.
+
+create table public.reminder_deliveries (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  idempotency_key text not null,
+  reminder_key text not null,
+  recipient text not null,
+  title text not null default '',
+  due_at timestamptz,
+  timezone text not null default 'UTC',
+  status text not null default 'queued',
+  attempts integer not null default 0,
+  next_attempt_at timestamptz,
+  last_error text,
+  claimed_at timestamptz,
+  claim_expires timestamptz,
+  claim_worker text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint reminder_deliveries_user_key unique (user_id, idempotency_key),
+  constraint reminder_deliveries_status_check check (
+    status in ('queued', 'claimed', 'in_app', 'sent', 'failed', 'unsubscribed', 'cancelled')
+  ),
+  constraint reminder_deliveries_attempts_check check (attempts >= 0 and attempts <= 20)
+);
+
+create index reminder_deliveries_due_idx
+  on public.reminder_deliveries (next_attempt_at nulls first, id)
+  where status in ('queued', 'failed');
+
+create table public.reminder_delivery_events (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  delivery_id uuid not null references public.reminder_deliveries (id) on delete cascade,
+  status text not null,
+  reason text,
+  created_at timestamptz not null default now()
+);
+
+create index reminder_delivery_events_delivery_idx
+  on public.reminder_delivery_events (delivery_id, created_at desc);
+
+alter table public.reminder_deliveries enable row level security;
+alter table public.reminder_deliveries force row level security;
+alter table public.reminder_delivery_events enable row level security;
+alter table public.reminder_delivery_events force row level security;
+
+revoke all on table public.reminder_deliveries from public, anon, authenticated;
+grant select, insert, update, delete on table public.reminder_deliveries to authenticated;
+grant select, insert, update, delete on table public.reminder_deliveries to service_role;
+
+revoke all on table public.reminder_delivery_events from public, anon, authenticated;
+grant select, insert on table public.reminder_delivery_events to authenticated;
+grant select, insert, update, delete on table public.reminder_delivery_events to service_role;
+
+create policy reminder_deliveries_select_own
+  on public.reminder_deliveries
+  for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+create policy reminder_deliveries_insert_own
+  on public.reminder_deliveries
+  for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+create policy reminder_deliveries_update_own
+  on public.reminder_deliveries
+  for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+create policy reminder_deliveries_delete_own
+  on public.reminder_deliveries
+  for delete
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+create policy reminder_delivery_events_select_own
+  on public.reminder_delivery_events
+  for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+create policy reminder_delivery_events_insert_own
+  on public.reminder_delivery_events
+  for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+create or replace function public.claim_reminder_deliveries(batch_size integer, worker text)
+returns setof public.reminder_deliveries
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  lim integer := least(greatest(coalesce(batch_size, 20), 1), 50);
+begin
+  update public.reminder_deliveries
+  set status = 'failed',
+      next_attempt_at = now(),
+      claimed_at = null,
+      claim_expires = null,
+      claim_worker = null,
+      last_error = coalesce(last_error, 'claim expired'),
+      updated_at = now()
+  where status = 'claimed'
+    and (claim_expires is null or claim_expires <= now());
+
+  return query
+  with due as (
+    select id
+    from public.reminder_deliveries
+    where status in ('queued', 'failed')
+      and attempts < 3
+      and (next_attempt_at is null or next_attempt_at <= now())
+    order by next_attempt_at nulls first, id
+    for update skip locked
+    limit lim
+  )
+  update public.reminder_deliveries as delivery
+  set status = 'claimed',
+      claimed_at = now(),
+      claim_expires = now() + interval '2 minutes',
+      claim_worker = left(coalesce(worker, ''), 80),
+      updated_at = now()
+  from due
+  where delivery.id = due.id
+  returning delivery.*;
+end;
+$$;
+
+revoke all on function public.claim_reminder_deliveries(integer, text) from public, anon, authenticated;
+grant execute on function public.claim_reminder_deliveries(integer, text) to service_role;
+
+notify pgrst, 'reload schema';

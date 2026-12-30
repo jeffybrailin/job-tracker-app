@@ -6,6 +6,8 @@ import { localAtsDraft } from "./ats/score.ts";
 import { openRemindersDue } from "./home-queues.ts";
 import { deliverReminder } from "./reminder-delivery.ts";
 import { attemptDelivery, cancelDelivery, claimDue, compactQueue, enqueueDelivery, emptyNotificationPreferences, parseReminderQueue, unsubscribe, type DeliveryRecord } from "./reminder-queue.ts";
+import { ownsRow, OWNED_RESOURCES } from "./account-isolation.ts";
+import { handleReminderWorker, MemoryReminderStore, runReminderBatch } from "./reminder-batch.ts";
 import { processReminderQueue, reminderReady, reminderWorkerEnabled } from "./reminder-worker.ts";
 import { addReminder, reminderDeliveryMode, reminderInstant, reminderKey } from "./reminders.ts";
 import { extractResumeLocally } from "./resume/local.ts";
@@ -314,6 +316,229 @@ test("closed vacancy restrictions do not claim unknown jobs are closed", () => {
 test("POST origin policy accepts the app and refuses a cross-origin import", () => {
   assert(isSameOrigin(new Request("https://grow.example/import", { headers: { origin: "https://grow.example" } })));
   assert(!isSameOrigin(new Request("https://grow.example/import", { headers: { origin: "https://unrelated.example" } })));
+});
+
+test("reminder worker processes a fixture queue and stays disabled without a hosted send", async () => {
+  const secret = "worker-secret-16ch";
+  const envOn = { GROW_TRACK_REMINDER_WORKER_ENABLED: "true", GROW_TRACK_REMINDER_WORKER_SECRET: secret };
+  const dueAt = "2026-12-21T09:00";
+  const timezone = "Asia/Kolkata";
+  const ready = Date.parse("2026-12-21T04:00:00.000Z");
+  const early = Date.parse("2026-12-21T03:00:00.000Z");
+  const store = new MemoryReminderStore();
+  store.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  store.registerOwner({ userId: "user-b", recipient: "b@example.com", unsubscribedAt: null });
+  let sends = 0;
+  const deliver = async () => {
+    sends += 1;
+    return "in_app" as const;
+  };
+  const disabled = await handleReminderWorker(new Request("https://grow.example/api/agents/reminder-worker", { method: "POST" }), {
+    env: { GROW_TRACK_REMINDER_WORKER_ENABLED: "false" },
+    store,
+    deliver,
+  });
+  assert.equal(disabled.status, 200);
+  assert.equal((await disabled.json()).enabled, false);
+  assert.equal(sends, 0);
+  const missing = await handleReminderWorker(new Request("https://grow.example/api/agents/reminder-worker", { method: "POST" }), {
+    env: envOn,
+    store,
+    deliver,
+  });
+  assert.equal(missing.status, 401);
+  const wrong = await handleReminderWorker(new Request("https://grow.example/api/agents/reminder-worker", {
+    method: "POST",
+    headers: { authorization: "Bearer not-the-secret-value" },
+  }), { env: envOn, store, deliver });
+  assert.equal(wrong.status, 401);
+  const unavailable = await handleReminderWorker(new Request("https://grow.example/api/agents/reminder-worker", {
+    method: "POST",
+    headers: { authorization: `Bearer ${secret}` },
+  }), { env: envOn, store: null, deliver });
+  assert.equal(unavailable.status, 503);
+  assert.equal((await unavailable.json()).error, "queue_unavailable");
+  assert.equal(sends, 0);
+
+  await store.enqueue({
+    userId: "user-a",
+    recipient: "a@example.com",
+    reminderKey: "interview|Check programme|2026-12-21T03:30:00.000Z",
+    title: "Check programme",
+    dueAt,
+    timezone,
+    now: "2026-12-21T03:00:00.000Z",
+  });
+  const tooSoon = await runReminderBatch({ store, nowMs: early, workerId: "w1", deliver });
+  assert.equal(tooSoon.skipped, 1);
+  assert.equal(sends, 0);
+  assert.equal(store.rows[0].nextAttemptAt, "2026-12-21T03:30:00.000Z");
+
+  const owned = await store.enqueue({
+    userId: "user-a",
+    recipient: "stranger@example.com",
+    reminderKey: "interview|Other person|2026-12-21T03:30:00.000Z",
+    title: "Other person",
+    dueAt,
+    timezone,
+    now: "2026-12-21T04:00:00.000Z",
+  });
+  const rejected = await runReminderBatch({ store, nowMs: ready, workerId: "w1", deliver });
+  assert.equal(rejected.delivered, 1);
+  assert.equal(rejected.failed, 1);
+  assert.equal(store.rows.find((row) => row.idempotencyKey === owned.record.idempotencyKey)?.lastError, "recipient not owned");
+  assert.equal(sends, 1);
+  const again = await runReminderBatch({ store, nowMs: ready, workerId: "w2", deliver });
+  assert.equal(again.processed, 0);
+  assert.equal(sends, 1);
+
+  const parallel = new MemoryReminderStore();
+  parallel.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  for (let index = 0; index < 4; index += 1) {
+    await parallel.enqueue({
+      userId: "user-a",
+      recipient: "a@example.com",
+      reminderKey: `interview|Item ${index}|2026-12-21T03:30:00.000Z`,
+      title: `Item ${index}`,
+      dueAt,
+      timezone,
+      now: "2026-12-21T04:00:00.000Z",
+    });
+  }
+  const [left, right] = await Promise.all([
+    parallel.claim(ready, 2, "left"),
+    parallel.claim(ready, 2, "right"),
+  ]);
+  const claimedKeys = [...left, ...right].map((row) => row.idempotencyKey);
+  assert.equal(new Set(claimedKeys).size, 4);
+  parallel.rows[0].status = "claimed";
+  parallel.rows[0].claimExpires = "2026-12-21T03:00:00.000Z";
+  const recovered = await parallel.claim(ready, 1, "recovery");
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].idempotencyKey, parallel.rows[0].idempotencyKey);
+  assert.ok(parallel.events.some((event) => event.reason === "claim expired"));
+
+  const retry = new MemoryReminderStore();
+  retry.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  await retry.enqueue({
+    userId: "user-a",
+    recipient: "a@example.com",
+    reminderKey: "interview|Retry|2026-12-21T03:30:00.000Z",
+    title: "Retry",
+    dueAt,
+    timezone,
+    now: "2026-12-21T04:00:00.000Z",
+  });
+  let failures = 0;
+  const failed = await runReminderBatch({
+    store: retry,
+    nowMs: ready,
+    workerId: "retry",
+    deliver: async () => {
+      failures += 1;
+      return "failed";
+    },
+  });
+  assert.equal(failed.failed, 1);
+  assert.equal(retry.rows[0].nextAttemptAt, new Date(ready + 15 * 60 * 1000).toISOString());
+  assert.equal(retry.rows[0].lastError, "provider rejected the send");
+  const held = await runReminderBatch({ store: retry, nowMs: ready + 60_000, workerId: "retry", deliver: async () => "failed" });
+  assert.equal(held.processed, 0);
+  assert.equal(failures, 1);
+
+  const editable = new MemoryReminderStore();
+  editable.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  const original = await editable.enqueue({
+    userId: "user-a",
+    recipient: "a@example.com",
+    reminderKey: "interview|Old title|2026-12-21T03:30:00.000Z",
+    title: "Old title",
+    dueAt,
+    timezone,
+    now: "2026-12-21T04:00:00.000Z",
+  });
+  await editable.edit({
+    userId: "user-a",
+    previousKey: "interview|Old title|2026-12-21T03:30:00.000Z",
+    next: {
+      userId: "user-a",
+      recipient: "a@example.com",
+      reminderKey: "interview|New title|2026-12-21T03:30:00.000Z",
+      title: "New title",
+      dueAt,
+      timezone,
+      now: "2026-12-21T04:00:00.000Z",
+    },
+  });
+  assert.equal(editable.rows.find((row) => row.idempotencyKey === original.record.idempotencyKey)?.status, "cancelled");
+  const titles: string[] = [];
+  const edited = await runReminderBatch({
+    store: editable,
+    nowMs: ready,
+    workerId: "edit",
+    deliver: async (row) => {
+      titles.push(row.title);
+      return "in_app";
+    },
+  });
+  assert.equal(edited.delivered, 1);
+  assert.deepEqual(titles, ["New title"]);
+
+  const quiet = new MemoryReminderStore();
+  quiet.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  await quiet.enqueue({
+    userId: "user-a",
+    recipient: "a@example.com",
+    reminderKey: "interview|Stop|2026-12-21T03:30:00.000Z",
+    title: "Stop",
+    dueAt,
+    timezone,
+    now: "2026-12-21T04:00:00.000Z",
+  });
+  await quiet.unsubscribe("user-a", "2026-12-21T04:00:00.000Z");
+  const stopped = await runReminderBatch({ store: quiet, nowMs: ready, workerId: "stop", deliver });
+  assert.equal(stopped.processed, 0);
+  assert.equal(quiet.rows[0].status, "unsubscribed");
+
+  const capped = new MemoryReminderStore();
+  capped.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  for (let index = 0; index < 3; index += 1) {
+    await capped.enqueue({
+      userId: "user-a",
+      recipient: "a@example.com",
+      reminderKey: `interview|Cap ${index}|2026-12-21T03:30:00.000Z`,
+      title: `Cap ${index}`,
+      dueAt,
+      timezone,
+      now: "2026-12-21T04:00:00.000Z",
+    });
+  }
+  const partial = await runReminderBatch({ store: capped, nowMs: ready, limit: 2, workerId: "cap", deliver: async () => "in_app" });
+  assert.equal(partial.processed, 2);
+  assert.equal(capped.rows.filter((row) => row.status === "queued").length, 1);
+
+  const accepted = await handleReminderWorker(new Request("https://grow.example/api/agents/reminder-worker", {
+    method: "POST",
+    headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+    body: JSON.stringify({ limit: 20 }),
+  }), { env: envOn, store: capped, nowMs: ready, deliver: async () => "in_app" });
+  assert.equal(accepted.status, 200);
+  const payload = await accepted.json();
+  assert.equal(payload.persisted, true);
+  assert.equal(payload.queue, "fixture");
+  assert.equal(payload.delivered, 1);
+});
+
+test("fixture JWT ownership rejects anon and the other user", () => {
+  const alice = { role: "authenticated" as const, sub: "alice" };
+  const bob = { role: "authenticated" as const, sub: "bob" };
+  const anon = { role: "anon" as const };
+  for (const resource of OWNED_RESOURCES) {
+    assert.equal(ownsRow(alice, { userId: "alice" }), true, resource);
+    assert.equal(ownsRow(bob, { userId: "alice" }), false, resource);
+    assert.equal(ownsRow(anon, { userId: "alice" }), false, resource);
+    assert.equal(ownsRow({ role: "authenticated", sub: "" }, { userId: "alice" }), false, resource);
+  }
 });
 
 

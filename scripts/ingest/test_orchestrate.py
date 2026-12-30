@@ -379,8 +379,33 @@ class OrchestrateTests(unittest.TestCase):
             "GITHUB_EVENT_NAME": "schedule",
         }
         self.assertTrue(reminder_schedule.decision(armed)[0])
+        calls = []
+
+        class Response:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def opener(request, timeout=20):
+            calls.append((request.full_url, request.get_header("Authorization"), timeout))
+            return Response()
+
         self.assertEqual(reminder_schedule.main([], env={}), 0)
-        self.assertEqual(reminder_schedule.main([], env=armed), 0)
+        self.assertEqual(reminder_schedule.main([], env=armed, opener=opener), 0)
+        self.assertEqual(calls, [])
+        posted = dict(armed)
+        posted["GROW_TRACK_APP_URL"] = "https://preview.example"
+        posted["GROW_TRACK_REMINDER_WORKER_SECRET"] = "test-secret-value-16"
+        self.assertEqual(reminder_schedule.main([], env=posted, opener=opener), 0)
+        self.assertEqual(calls, [(
+            "https://preview.example/api/agents/reminder-worker",
+            "Bearer test-secret-value-16",
+            20,
+        )])
 
     def test_mutually_exclusive_modes(self):
         with tempfile.TemporaryDirectory() as directory:

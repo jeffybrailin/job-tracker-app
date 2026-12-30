@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -23,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ingest.normalize import classify_location, infer_experience, infer_role, infer_type, plain_text
+from ingest.pacing import HostPacer, checkpoint_done, fetch_concurrency, run_bounded, source_host
 from ingest.programs import extract_program, program_by_key
 from ingest.providers import ADAPTERS, TIMEOUT, announcement_rows, list_url
 from ingest.registry import (
@@ -436,7 +438,7 @@ def emit_dedup_rows(rows: list[dict]) -> None:
         }, separators=(",", ":")))
 
 
-def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) -> tuple[list[dict], bool]:
+def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool, pacer: HostPacer | None = None) -> tuple[list[dict], bool]:
     label = f"{source['provider']}:{source['external_key']}"
     if source["provider"] == "official_page":
         return sync_official(url, key, source, now, dry_run)
@@ -474,10 +476,13 @@ def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) 
 
             def live(page_url: str) -> str:
                 nonlocal last_fetch
-                remaining = interval - (time.monotonic() - last_fetch)
-                if last_fetch and remaining > 0:
-                    time.sleep(remaining)
-                last_fetch = time.monotonic()
+                if pacer is not None:
+                    pacer.wait()
+                else:
+                    remaining = interval - (time.monotonic() - last_fetch)
+                    if last_fetch and remaining > 0:
+                        time.sleep(remaining)
+                    last_fetch = time.monotonic()
                 page, _ignored = fetch_url(page_url, None)
                 return page or ""
 
@@ -485,6 +490,8 @@ def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool) 
             if resumed_feed:
                 complete = False
         else:
+            if pacer is not None:
+                pacer.wait()
             body, new_etag = fetch_board(source, etag)
             rows, listed_ids, complete = ADAPTERS[source["provider"]](lambda _url: body or "", source, now)
     except NotModified:
@@ -672,14 +679,56 @@ def main(argv: list[str] | None = None) -> int:
     attempted = 0
     # Imported so a disabled announcement adapter is part of the package, never called.
     _ = announcement_rows
+    resume_id = None
+    if "--resume-run" in args:
+        index = args.index("--resume-run")
+        resume_id = args[index + 1] if index + 1 < len(args) else ""
+    progress_path = root / "scripts" / ".fetch-progress.json"
+    saved: dict = {}
+    if resume_id:
+        try:
+            saved = json.loads(progress_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            saved = {}
+    done = checkpoint_done(saved, resume_id)
+    pending = []
     for source in sources:
+        label = f"{source.get('provider')}:{source.get('external_key')}"
+        if label in done:
+            print(f"{label} checkpoint-skip")
+            continue
+        pending.append(source)
+    concurrency = fetch_concurrency()
+    pacers: dict[str, HostPacer] = {}
+    pacer_lock = threading.Lock()
+
+    def pacer_for(source: dict) -> HostPacer:
+        host = source_host(source)
+        rate = int(source.get("rate_limit_per_minute") or 30)
+        interval = 60 / max(rate, 1)
+        with pacer_lock:
+            current = pacers.get(host)
+            if current is None:
+                current = HostPacer(interval)
+                pacers[host] = current
+            elif interval > current.interval:
+                current.interval = interval
+            return current
+
+    def one(source: dict) -> tuple[str, bool]:
+        label = f"{source.get('provider')}:{source.get('external_key')}"
+        _rows, ok = sync_source(url, key, source, now, dry_run, pacer_for(source))
+        return label, ok
+
+    for label, ok in run_bounded(pending, one, concurrency):
         attempted += 1
-        _rows, ok = sync_source(url, key, source, now, dry_run)
         if not ok:
             failures += 1
-        limit = int(source.get("rate_limit_per_minute") or 30)
-        time.sleep(max(0.0, 60 / max(limit, 1)))
-    print(f"summary attempted={attempted} failed={failures}")
+        elif resume_id:
+            done.add(label)
+    if resume_id:
+        progress_path.write_text(json.dumps({"run_id": resume_id, "done": sorted(done)}), encoding="utf-8")
+    print(f"summary attempted={attempted} failed={failures} concurrency={concurrency}")
     if kind:
         if dry_run:
             print("dry-run finished; no database writes")

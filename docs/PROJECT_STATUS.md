@@ -492,3 +492,15 @@ Dry-run `b7c8e6ce79de4660ab8333bf8be29acd` resumed after discovery. Discovery ha
 The reminder route and `scripts/reminder_schedule.py` stay off unless `GROW_TRACK_REMINDER_WORKER_ENABLED` is true. Even then this milestone does not read hosted profiles or send mail. Expired claims can be retried inside one profile snapshot. A live claim is not delivered again. Profile saves remain last-write-wins.
 
 Hosted `relrowsecurity` is true on the 18 public tables. That is not a live policy test. The auth callback, proof-user rows, decrypted Vercel values, and a production deploy of this branch were not verified. Production is still `dpl_TmvzJf7og7NBVN1zRsvP2MXmMdhB` on main. `production_go` stays false. Score stays 36/40. Beta stays 7/10.
+
+## Milestone P
+
+Checked on 2026-12-30. The full 4096-second ingestion was not repeated. No hosted migration was applied. No writer switch was set. No workflow was dispatched. No email was sent.
+
+The reminder route stays off unless `GROW_TRACK_REMINDER_WORKER_ENABLED` is `true`. An enabled call without the worker secret returns 401. An enabled call with no connected queue returns 503 `queue_unavailable` and does not send mail. Fixture processing covers atomic claims, expired-claim recovery, idempotent delivery, 15-minute then 1-hour backoff, timezone readiness, cancellation, title edits, unsubscribe, a batch cap, and recipient ownership. `scripts/reminder_schedule.py` posts only when armed on `main` with both an https app URL and a secret of at least 16 characters. `supabase/migrations/20261230120000_reminder_deliveries.sql` is additive and unapplied. Profile JSON saves remain last-write-wins.
+
+Location classification uses employer city, state, country, and country-code evidence. Bengaluru and Karnataka map to India. Indianapolis, Indiana, Punjab, and a bare Remote stay unresolved. Bengaluru or London stays multi-country. Worldwide remote is not India-eligible. Dedup rejects a repeated id, a shared canonical URL after `utm` and `gh_src` stripping, and an empty id, and it keeps a repost with a new id and URL. The earlier zero-reject count matches an already unique combined set.
+
+Board fetches use up to 4 workers (cap 6) and a per-host pacer instead of an extra sleep after every source. A local 4-by-50ms batch measured 0.202s serial and 0.055s parallel. Four public board reads measured 5.978s serial and 4.073s parallel; the Stripe Greenhouse list returned HTTP 200 in 1.218s. Same-host starts stay 30 per minute. That sample was not a full crawl.
+
+Hosted RLS was not exercised with user JWTs because that would write the shared database. A fixture predicate rejects anon and the other user for profiles, resume versions, applications, status events, reminders, email events, and saved opportunities. `release_preflight.py` reports 14 migration files, no missing RLS statements, gated writer workflows, `production_go` false, and the writer switches off. Score stays 36/40. Beta stays 7/10.

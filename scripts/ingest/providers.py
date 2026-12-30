@@ -124,6 +124,7 @@ def build_row(
         country_code=country_code,
         country_name=country_name,
         locality=locality,
+        region=region,
     )
     if not facts["keep"] or not apply_url.startswith("https://"):
         return None
@@ -131,7 +132,11 @@ def build_row(
     snippet = plain_text(description or title)
     experience = infer_experience(title, snippet)
     age_days = (now - posted_at).days
-    provenance = {"location": "provider_location", "published_at": "provider" if published else "absent"}
+    provenance = {
+        "location": "provider_location",
+        "published_at": "provider" if published else "absent",
+        "location_class": facts.get("location_class"),
+    }
     if department:
         provenance["department"] = department
     if employment_type:

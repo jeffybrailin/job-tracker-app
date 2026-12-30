@@ -21,6 +21,8 @@ from ingest.discover import (
 from ingest.health import classify_health, provider_api_url, provider_target
 from verify_opportunities import address_is_blocked, country_clause, normalize_country
 from ingest.normalize import classify_location, india_eligibility, infer_experience, infer_role, infer_type
+from ingest.pacing import HostPacer, checkpoint_done, fetch_concurrency, run_bounded, source_host
+from ingest.pipeline import dedup_report
 from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, secure_apply_url, smartrecruiters_rows, workable_rows
 from ingest.candidates import discovery_plan, is_due, load_registry, upsert_candidate
 from ingest.public_feeds import personio_titles, public_feed_kind, recruitee_titles, teamtailor_titles
@@ -90,6 +92,39 @@ class NormalizeTests(unittest.TestCase):
         self.assertTrue(facts["keep"])
         self.assertEqual(facts["country"], "India")
         self.assertEqual(facts["remote_eligibility"], "india")
+        self.assertEqual(facts["location_class"], "india_remote")
+
+    def test_explicit_place_evidence_does_not_invent_eligibility(self):
+        bengaluru = classify_location("Bengaluru")
+        self.assertEqual(bengaluru["country"], "India")
+        self.assertEqual(bengaluru["location_class"], "india_onsite")
+        state = classify_location("", region="Karnataka")
+        self.assertEqual(state["country"], "India")
+        self.assertEqual(state["location_class"], "india_onsite")
+        city = classify_location("", locality="Indore")
+        self.assertEqual(city["country"], "India")
+        hybrid = classify_location("Hyderabad", workplace="hybrid")
+        self.assertEqual(hybrid["location_class"], "india_hybrid")
+        self.assertIsNone(hybrid["remote_eligibility"])
+        code = classify_location("", country_code="IN")
+        self.assertEqual(code["country"], "India")
+        world = classify_location("Remote - worldwide")
+        self.assertIsNone(world["country"])
+        self.assertEqual(world["location_class"], "worldwide_remote")
+        self.assertEqual(world["remote_eligibility"], "not_stated")
+        restricted = classify_location("Remote, Germany")
+        self.assertEqual(restricted["country"], "Germany")
+        self.assertEqual(restricted["location_class"], "restricted_remote")
+        multi = classify_location("Bengaluru or London")
+        self.assertIsNone(multi["country"])
+        self.assertEqual(multi["location_class"], "multi_country")
+        self.assertIsNone(india_eligibility("Bengaluru or London"))
+        self.assertIsNone(classify_location("Indianapolis")["country"])
+        self.assertIsNone(classify_location("Indiana")["country"])
+        self.assertEqual(classify_location("Indiana, United States")["country"], "United States")
+        self.assertIsNone(classify_location("Punjab")["country"])
+        self.assertEqual(classify_location("")["location_class"], "unknown")
+        self.assertEqual(classify_location("Remote")["location_class"], "unknown")
 
     def test_unknown_experience(self):
         self.assertEqual(infer_experience("Software Engineer", "Build APIs"), "Not stated")
@@ -148,6 +183,67 @@ class RegistryTests(unittest.TestCase):
             ]
         )
         self.assertEqual(len(rows), 1)
+
+    def test_dedup_report_keeps_distinct_reposts_and_explains_zero_rejects(self):
+        unique = [
+            {"external_id": "greenhouse:acme:1", "apply_url": "https://boards.greenhouse.io/acme/jobs/1"},
+            {"external_id": "lever:acme:2", "apply_url": "https://jobs.lever.co/acme/2"},
+        ]
+        clean = dedup_report(unique)
+        self.assertEqual(clean["rejected_duplicates"], 0)
+        self.assertEqual(clean["kept"], 2)
+        mixed = [
+            {"external_id": "greenhouse:acme:1", "apply_url": "https://boards.greenhouse.io/acme/jobs/1?utm_source=board&gh_src=abc"},
+            {"external_id": "greenhouse:acme:1", "apply_url": "https://boards.greenhouse.io/acme/jobs/1"},
+            {"external_id": "lever:acme:9", "apply_url": "https://jobs.lever.co/acme/9?utm_medium=email"},
+            {"external_id": "ashby:acme:9", "apply_url": "https://jobs.lever.co/acme/9"},
+            {"external_id": "greenhouse:acme:2", "apply_url": "https://boards.greenhouse.io/acme/jobs/2"},
+            {"external_id": "greenhouse:acme:2-repost", "apply_url": "https://boards.greenhouse.io/acme/jobs/200"},
+            {"external_id": "", "apply_url": "https://boards.greenhouse.io/acme/jobs/3"},
+        ]
+        report = dedup_report(mixed)
+        self.assertEqual(report["rejected_empty"], 1)
+        self.assertEqual(report["rejected_duplicate_id"], 1)
+        self.assertEqual(report["rejected_duplicate_url"], 1)
+        self.assertEqual(report["kept"], 4)
+
+    def test_fetch_pacer_overlaps_work_and_does_not_skip_without_a_run_id(self):
+        import time
+
+        self.assertEqual(fetch_concurrency({}), 4)
+        self.assertEqual(fetch_concurrency({"GROW_TRACK_FETCH_CONCURRENCY": "99"}), 6)
+        self.assertEqual(fetch_concurrency({"GROW_TRACK_FETCH_CONCURRENCY": "0"}), 1)
+        self.assertEqual(source_host({"provider": "greenhouse", "external_key": "stripe"}), "boards-api.greenhouse.io")
+        self.assertEqual(checkpoint_done({"run_id": "run-a", "done": ["greenhouse:stripe"]}, None), set())
+        self.assertEqual(checkpoint_done({"run_id": "run-a", "done": ["greenhouse:stripe"]}, "run-b"), set())
+        self.assertEqual(checkpoint_done({"run_id": "run-a", "done": ["greenhouse:stripe"]}, "run-a"), {"greenhouse:stripe"})
+        clock = {"t": 0.0}
+        slept = []
+
+        def now():
+            return clock["t"]
+
+        def sleep(delay):
+            slept.append(delay)
+            clock["t"] += delay
+
+        pacer = HostPacer(0.5, sleep=sleep, clock=now)
+        pacer.wait()
+        pacer.wait()
+        self.assertEqual(slept, [0.5])
+
+        def work(_item):
+            time.sleep(0.05)
+            return 1
+
+        serial_started = time.perf_counter()
+        run_bounded([1, 2, 3, 4], work, 1)
+        serial = time.perf_counter() - serial_started
+        parallel_started = time.perf_counter()
+        run_bounded([1, 2, 3, 4], work, 4)
+        parallel = time.perf_counter() - parallel_started
+        self.assertGreater(serial, parallel)
+        self.assertLess(parallel, serial * 0.75)
 
     def test_health_stays_retryable(self):
         self.assertEqual(next_health(0, False), (1, "degraded"))

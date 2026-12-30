@@ -37,6 +37,8 @@ RLS_TABLES = {
     "organization_follows",
     "mail_integrations",
     "mail_ingest_receipts",
+    "reminder_deliveries",
+    "reminder_delivery_events",
 }
 
 

@@ -1,7 +1,8 @@
 name: Reminder worker
 
 # Separate from grow-track-source-write. A missing switch exits 0.
-# This job does not send mail and does not read profiles.
+# This job does not send mail. It posts only when armed on main and both
+# GROW_TRACK_APP_URL and GROW_TRACK_REMINDER_WORKER_SECRET are set. Empty values do not post.
 
 on:
   schedule:
@@ -24,7 +25,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Run the disabled reminder worker
+      - name: Run the reminder worker
         run: python scripts/reminder_schedule.py
         env:
           GROW_TRACK_REMINDER_WORKER_ENABLED: ${{ vars.GROW_TRACK_REMINDER_WORKER_ENABLED }}
+          GROW_TRACK_APP_URL: ${{ vars.GROW_TRACK_APP_URL }}
+          GROW_TRACK_REMINDER_WORKER_SECRET: ${{ secrets.GROW_TRACK_REMINDER_WORKER_SECRET }}

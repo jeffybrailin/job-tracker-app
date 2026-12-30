@@ -14,6 +14,7 @@ INDIA_CITIES = [
     (r"chennai|madras", "Chennai"),
     (r"hyderabad", "Hyderabad"),
     (r"\bpune\b", "Pune"),
+    (r"navi mumbai", "Navi Mumbai"),
     (r"mumbai|bombay", "Mumbai"),
     (r"delhi|gurgaon|gurugram|noida|\bncr\b", "Delhi NCR"),
     (r"kolkata|calcutta", "Kolkata"),
@@ -22,16 +23,73 @@ INDIA_CITIES = [
     (r"\bkochi\b|\bcochin\b", "Kochi"),
     (r"lucknow", "Lucknow"),
     (r"chandigarh", "Chandigarh"),
+    (r"\bindore\b", "Indore"),
+    (r"bhubaneswar", "Bhubaneswar"),
+    (r"visakhapatnam|\bvizag\b", "Visakhapatnam"),
+    (r"\bnagpur\b", "Nagpur"),
+    (r"\bsurat\b", "Surat"),
+    (r"vadodara|\bbaroda\b", "Vadodara"),
+    (r"mysuru|\bmysore\b", "Mysuru"),
+    (r"mangaluru|\bmangalore\b", "Mangaluru"),
+    (r"thiruvananthapuram|\btrivandrum\b", "Thiruvananthapuram"),
 ]
 
+# Unambiguous state names. Punjab is omitted because it is also a Pakistani province.
+INDIA_STATES = (
+    "andhra pradesh",
+    "arunachal pradesh",
+    "assam",
+    "bihar",
+    "chhattisgarh",
+    "goa",
+    "gujarat",
+    "haryana",
+    "himachal pradesh",
+    "jharkhand",
+    "karnataka",
+    "kerala",
+    "madhya pradesh",
+    "maharashtra",
+    "manipur",
+    "meghalaya",
+    "mizoram",
+    "nagaland",
+    "odisha",
+    "orissa",
+    "rajasthan",
+    "sikkim",
+    "tamil nadu",
+    "telangana",
+    "tripura",
+    "uttar pradesh",
+    "uttarakhand",
+    "west bengal",
+)
+
 INDIA_HINT = re.compile(
-    r"\bindia\b|bengaluru|bangalore|chennai|hyderabad|\bpune\b|mumbai|delhi|gurgaon|gurugram|noida|kolkata|ahmedabad|coimbatore|jaipur|kochi|cochin",
+    r"\bindia\b|bengaluru|bangalore|chennai|hyderabad|\bpune\b|navi mumbai|mumbai|delhi|gurgaon|gurugram|noida|kolkata|ahmedabad|coimbatore|jaipur|kochi|cochin|indore|bhubaneswar|visakhapatnam|\bvizag\b|\bnagpur\b|\bsurat\b|vadodara|\bbaroda\b|mysuru|\bmysore\b|mangaluru|\bmangalore\b|thiruvananthapuram|\btrivandrum\b",
     re.I,
 )
 
+# A second place keeps a multi-location posting from collapsing to one country.
+# A single foreign city, without a country name, does not assign that country.
+OTHER_CITIES = [
+    (re.compile(r"\blondon\b|\bmanchester\b", re.I), "United Kingdom"),
+    (re.compile(r"\bnew york\b|\bnyc\b|\bsan francisco\b|\bseattle\b|\baustin\b", re.I), "United States"),
+    (re.compile(r"\bberlin\b|\bmunich\b", re.I), "Germany"),
+    (re.compile(r"\bparis\b", re.I), "France"),
+    (re.compile(r"\bdublin\b", re.I), "Ireland"),
+    (re.compile(r"\btoronto\b|\bvancouver\b", re.I), "Canada"),
+    (re.compile(r"\bsydney\b|\bmelbourne\b", re.I), "Australia"),
+    (re.compile(r"\bamsterdam\b", re.I), "Netherlands"),
+    (re.compile(r"\bdubai\b", re.I), "United Arab Emirates"),
+]
 
-# Names a provider can state outright. Matching is on the location text or a
-# dedicated country field. A city or region alone does not select a country.
+
+# Names a provider can state outright. Matching uses the location text or a
+# dedicated country field. Listed Indian cities and states count as India.
+# An unmatched city such as Indianapolis does not. ISO codes are read only
+# from the provider country_code field.
 COUNTRY_NAMES = [
     "United Arab Emirates",
     "United Kingdom",
@@ -151,14 +209,30 @@ ISO2 = {
 
 
 def country_from_text(location: str) -> str | None:
+    found = countries_mentioned(location)
+    if not found:
+        return None
+    for name in sorted(COUNTRY_NAMES, key=len, reverse=True):
+        if name in found:
+            return name
+    return sorted(found)[0]
+
+
+def countries_mentioned(location: str) -> set[str]:
+    found: set[str] = set()
     for pattern, label in COUNTRY_TOKENS:
         if pattern.search(location):
-            return label
+            found.add(label)
     lowered = location.lower()
-    for name in sorted(COUNTRY_NAMES, key=len, reverse=True):
+    for name in COUNTRY_NAMES:
         if re.search(rf"\b{re.escape(name.lower())}\b", lowered):
-            return name
-    return None
+            found.add(name)
+    return found
+
+
+def india_state(text: str) -> bool:
+    lowered = text.lower()
+    return any(re.search(rf"\b{re.escape(name)}\b", lowered) for name in INDIA_STATES)
 
 
 def country_from_code(code: str | None) -> str | None:
@@ -187,35 +261,63 @@ def classify_location(
     country_code: str | None = None,
     country_name: str | None = None,
     locality: str | None = None,
+    region: str | None = None,
 ) -> dict:
-    """Keep the posting. Set a country only when the provider states one.
+    """Keep the posting. Set a country only from explicit employer evidence.
 
     A bare remote location stays country-null. It is not marked open to India.
+    Two countries, or an Indian city plus another place, stay unresolved.
     """
-    text = location or ""
-    india = bool(INDIA_HINT.search(text)) or country_from_code(country_code) == "India" or country_name == "India"
-    named = "India" if india else country_from_code(country_code) or None
-    if named is None and country_name:
-        named = country_from_text(country_name) or country_name.strip()[:80]
-    if named is None:
-        named = country_from_text(text)
+    primary = location or ""
+    examined = " ".join(part.strip() for part in (primary, locality or "", region or "", country_name or "") if part and str(part).strip())
+    india = bool(INDIA_HINT.search(examined)) or india_state(examined) or country_from_code(country_code) == "India" or (country_name or "").strip().lower() == "india"
+    signals: set[str] = set(countries_mentioned(examined))
+    coded = country_from_code(country_code)
+    if coded:
+        signals.add(coded)
+    if india:
+        signals.add("India")
+    extra = [label for pattern, label in OTHER_CITIES if pattern.search(examined)]
+    combined = set(signals)
+    foreign = set(extra) - combined
+    if signals and foreign:
+        combined |= foreign
+    elif len(set(extra)) >= 2:
+        combined |= set(extra)
+    multi = len(combined) >= 2
+    named: str | None = None
+    if not multi:
+        if india:
+            named = "India"
+        elif coded:
+            named = coded
+        elif signals:
+            named = country_from_text(examined) or next(iter(signals))
+        elif country_name and country_name.strip():
+            named = country_from_text(country_name) or country_name.strip()[:80]
     arrangement = normalize_workplace(workplace)
     if arrangement is None:
-        if re.search(r"\bremote\b|\banywhere\b", text, re.I):
+        if re.search(r"\bremote\b|\banywhere\b", examined, re.I):
             arrangement = "remote"
-        elif re.search(r"\bhybrid\b", text, re.I):
+        elif re.search(r"\bhybrid\b", examined, re.I):
             arrangement = "hybrid"
-        elif text.strip():
+        elif examined.strip():
             arrangement = "onsite"
-    india_city = next((label for pattern, label in INDIA_CITIES if india and re.search(pattern, text, re.I)), None)
+    worldwide = bool(
+        re.search(r"\b(worldwide|anywhere|work from anywhere)\b", examined, re.I)
+        or re.search(r"\bremote\b.{0,40}\bglobal\b|\bglobal\b.{0,40}\bremote\b", examined, re.I)
+    )
+    india_city = next((label for pattern, label in INDIA_CITIES if india and not multi and re.search(pattern, examined, re.I)), None)
     place = (locality or "").strip()
     if not place:
-        place = text.split(",")[0].strip()
+        place = primary.split(",")[0].strip()
     if named and place.lower() == named.lower():
         place = ""
-    if place.lower() in {"remote", "anywhere", "hybrid", "onsite", "on site"}:
+    if place.lower() in {"remote", "anywhere", "hybrid", "onsite", "on site", "worldwide"}:
         place = ""
-    if india_city:
+    if multi:
+        city = place[:80] if place else "Multiple"
+    elif india_city:
         city = india_city
     elif place:
         city = place[:80]
@@ -227,17 +329,39 @@ def classify_location(
         city = named
     else:
         city = "Not stated"
-    if india and arrangement == "remote":
+    if multi:
+        eligibility = "not_stated" if arrangement == "remote" else None
+        location_class = "multi_country"
+    elif india and arrangement == "remote":
         eligibility = "india"
+        location_class = "india_remote"
+    elif india and arrangement == "hybrid":
+        eligibility = None
+        location_class = "india_hybrid"
+    elif india:
+        eligibility = None
+        location_class = "india_onsite"
+    elif arrangement == "remote" and worldwide and named is None:
+        eligibility = "not_stated"
+        location_class = "worldwide_remote"
+    elif arrangement == "remote" and named:
+        eligibility = "not_stated"
+        location_class = "restricted_remote"
     elif arrangement == "remote":
         eligibility = "not_stated"
+        location_class = "unknown"
+    elif named:
+        eligibility = None
+        location_class = "known_country"
     else:
         eligibility = None
+        location_class = "unknown"
     return {
         "city": city,
-        "country": "India" if india else named,
+        "country": None if multi else named,
         "work_arrangement": arrangement,
         "remote_eligibility": eligibility,
+        "location_class": location_class,
         "keep": True,
     }
 
