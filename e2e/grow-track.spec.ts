@@ -240,3 +240,41 @@ test("IT-first Explore exposes source health and filters across the stored catal
   await page.getByRole("link", { name: "All opportunities", exact: true }).click();
   await expect(page.getByText("Software Sales Executive", { exact: true })).toBeVisible();
 });
+
+test("beta routes fit 360, 390, 768, 1024 and 1440 in both themes", async ({ page }) => {
+  test.setTimeout(480_000);
+  const widths = [360, 390, 768, 1024, 1440];
+  const routes = [
+    "/dashboard",
+    "/dashboard/live-jobs",
+    "/dashboard/tracker",
+    "/dashboard/ats-studio",
+    "/dashboard/internships",
+    "/dashboard/startups",
+    "/dashboard/copilot",
+    "/dashboard/mail-agents",
+    "/dashboard/alerts",
+    "/dashboard/profile",
+    "/dashboard/settings",
+  ];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: width < 768 ? 800 : 900 });
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Sign in with GitHub" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+  }
+  await signIn(page);
+  for (const theme of ["light", "dark"] as const) {
+    await page.goto("/dashboard/settings");
+    await page.getByRole("combobox", { name: "Appearance" }).selectOption(theme);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: width < 768 ? 800 : 900 });
+      for (const route of routes) {
+        await page.goto(route);
+        await expect(page.locator("main")).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+      }
+    }
+  }
+});
