@@ -24,8 +24,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ingest.batch_verify import (
+    checked_from_index,
     decide_job,
     duplicate_external_ids,
+    group_boards,
     health_patch,
     load_board,
     load_checkpoint,
@@ -33,6 +35,8 @@ from ingest.batch_verify import (
     provider_fetch,
     resume_scan_cursor,
     save_checkpoint,
+    spread_sample,
+    verification_quotas,
 )
 from ingest.health import classify_health, page_asks_for_captcha, provider_target, unchanged_health
 from ingest.registry import rest_json
@@ -537,6 +541,46 @@ def discovered_since(hours: int) -> str:
 FRESHNESS_TIERS = ("india_remote", "india", "research", "expired", "unchecked")
 
 
+def bookmark_filter(job_ids: list[str], cutoff: str) -> str:
+    quoted_cutoff = urllib.parse.quote(cutoff, safe="")
+    due = f"or=(health_checked_at.is.null,health_checked_at.lt.{quoted_cutoff})"
+    listing = "listing_status=not.in.(closed,expired,removed)"
+    if not job_ids:
+        return "id=eq.00000000-0000-0000-0000-000000000000"
+    quoted = ",".join(job_ids[:80])
+    return f"id=in.({quoted})&{listing}&{due}"
+
+
+def balanced_filter(tier: str, now: datetime, job_ids: list[str] | None = None) -> str:
+    """Select rows that need a new check. An old health timestamp is not a closure."""
+    age7 = urllib.parse.quote((now - timedelta(days=7)).isoformat(), safe="")
+    age5 = urllib.parse.quote((now - timedelta(days=5)).isoformat(), safe="")
+    age1 = urllib.parse.quote((now - timedelta(days=1)).isoformat(), safe="")
+    start = urllib.parse.quote(now.isoformat(), safe="")
+    soon = urllib.parse.quote((now + timedelta(days=21)).isoformat(), safe="")
+    open_verified = (
+        "verification_status=eq.verified_source&availability_state=in.(open,closing_soon)"
+        "&listing_status=not.in.(closed,expired,removed)"
+    )
+    if tier == "approaching":
+        return open_verified + f"&health_checked_at=gte.{age7}&health_checked_at=lt.{age5}"
+    if tier == "stale":
+        return open_verified + f"&health_checked_at=lt.{age7}"
+    if tier == "india":
+        return open_verified + f"&country=eq.India&or=(health_checked_at.is.null,health_checked_at.lt.{age5})"
+    if tier == "india_remote":
+        return open_verified + f"&remote_eligibility=eq.india&or=(health_checked_at.is.null,health_checked_at.lt.{age5})"
+    if tier == "research":
+        return (
+            "opportunity_type=eq.research_internship&listing_status=not.in.(closed,expired,removed)"
+            f"&application_deadline=gte.{start}&application_deadline=lte.{soon}"
+            f"&or=(health_checked_at.is.null,health_checked_at.lt.{age1})"
+        )
+    if tier == "bookmarked":
+        return bookmark_filter(job_ids or [], (now - timedelta(days=5)).isoformat())
+    return "health_checked_at=is.null&listing_status=not.in.(closed,expired,removed)&source_ats=neq.mail"
+
+
 def freshness_filter(tier: str, cutoff: str) -> str:
     """Expired verification is not an expired job. Timeouts never select a closure."""
     quoted = urllib.parse.quote(cutoff, safe="")
@@ -658,7 +702,7 @@ def run_batch(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Pa
                     seen_boards.add((provider, token))
                     counts["boards"] += 1
                     board_key = f"{provider}:{token}"
-                    if not index.complete and not index.listings:
+                    if index.error != "not_modified" and not index.complete and not index.listings:
                         deferred[board_key] = (datetime.now(timezone.utc) + timedelta(minutes=DEFER_MINUTES)).isoformat()
                         print(f"board {provider} {token} | incomplete | deferred")
                         continue
@@ -675,7 +719,7 @@ def run_batch(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Pa
                     for job in targets:
                         if counts["checked"] >= limit:
                             break
-                        checked = decide_job(job, index, now_ms)
+                        checked = checked_from_index(job, index, now_ms)
                         if checked is None:
                             skipped += 1
                             counts["skipped"] += 1
@@ -744,6 +788,163 @@ def run_freshness(url: str, key: str, limit: int, dry_run: bool, checkpoint_path
     return totals
 
 
+def saved_job_ids(url: str, key: str) -> list[str]:
+    _status, payload = rest_json(
+        url,
+        key,
+        "GET",
+        "/rest/v1/applications?select=job_id&removed_at=is.null&job_id=not.is.null&order=last_updated.desc&limit=80",
+    )
+    if not isinstance(payload, list):
+        return []
+    ids: list[str] = []
+    for row in payload:
+        job_id = row.get("job_id")
+        if job_id and job_id not in ids:
+            ids.append(str(job_id))
+    return ids
+
+
+def run_balanced(url: str, key: str, limit: int, dry_run: bool, checkpoint_path: Path, workers: int) -> dict:
+    """Spend the limit by reserved shares so one category cannot consume the run."""
+    now = datetime.now(timezone.utc)
+    quotas = verification_quotas(limit)
+    remote_quota = quotas["india"] // 2
+    country_quota = quotas["india"] - remote_quota
+    bookmarks = saved_job_ids(url, key)
+    plan = [
+        ("approaching", quotas["approaching"], balanced_filter("approaching", now)),
+        ("stale", quotas["stale"], balanced_filter("stale", now)),
+        ("india", country_quota, balanced_filter("india", now)),
+        ("india_remote", remote_quota, balanced_filter("india_remote", now)),
+        ("research", quotas["research"], balanced_filter("research", now)),
+        ("bookmarked", quotas["bookmarked"], balanced_filter("bookmarked", now, bookmarks)),
+        ("unchecked", quotas["unchecked"], balanced_filter("unchecked", now)),
+    ]
+    totals = {"checked": 0, "skipped": 0, "boards": 0, "open": 0, "requires_manual": 0, "quotas": quotas}
+    filled: dict[str, int] = {}
+    for tier, quota, job_filter in plan:
+        if quota <= 0 or totals["checked"] >= limit:
+            continue
+        print(f"tier {tier} quota={quota}")
+        counts = run_batch(
+            url,
+            key,
+            min(quota, limit - totals["checked"]),
+            dry_run,
+            checkpoint_path,
+            workers,
+            "",
+            job_filter,
+            tier,
+        )
+        filled[tier] = counts.get("checked", 0)
+        for name, value in counts.items():
+            if name == "checked":
+                totals["checked"] += value
+            elif isinstance(value, int):
+                totals[name] = totals.get(name, 0) + value
+    unused = limit - totals["checked"]
+    for tier, quota, job_filter in plan:
+        if unused <= 0:
+            break
+        if filled.get(tier, 0) < quota:
+            continue
+        print(f"tier {tier} spill={unused}")
+        counts = run_batch(url, key, unused, dry_run, checkpoint_path, workers, "", job_filter, tier)
+        filled[tier] = filled.get(tier, 0) + counts.get("checked", 0)
+        unused -= counts.get("checked", 0)
+        for name, value in counts.items():
+            if name == "checked":
+                totals["checked"] += value
+            elif isinstance(value, int):
+                totals[name] = totals.get(name, 0) + value
+    totals["priority"] = "balanced"
+    return totals
+
+
+SAMPLE_PROVIDERS = ("greenhouse", "lever", "ashby", "smartrecruiters", "workable", "official_page")
+
+
+def sample_bucket(availability: str | None, failed: bool) -> str:
+    if failed or availability is None:
+        return "provider_failure"
+    if availability in {"open", "closing_soon"}:
+        return "still_open"
+    if availability == "closed":
+        return "closed"
+    if availability == "expired":
+        return "expired"
+    return "requires_manual"
+
+
+def run_stale_sample(url: str, key: str, limit: int, workers: int) -> dict:
+    """Read a spread of stale verified rows and provider listings. This does not patch jobs."""
+    started = time.perf_counter()
+    now = datetime.now(timezone.utc)
+    cutoff = urllib.parse.quote((now - timedelta(days=7)).isoformat(), safe="")
+    columns = "id,external_id,apply_url,official_source_url,source_ats,country,availability_state,application_deadline,title,company,health_etag,field_provenance"
+    per = max(1, min(200, limit))
+    rows: list[dict] = []
+    for provider in SAMPLE_PROVIDERS:
+        path = (
+            f"/rest/v1/jobs?select={columns}&source_ats=eq.{urllib.parse.quote(provider, safe='')}"
+            "&verification_status=eq.verified_source&availability_state=in.(open,closing_soon)"
+            "&listing_status=not.in.(closed,expired,removed)"
+            f"&health_checked_at=lt.{cutoff}&order=health_checked_at.asc&limit={per}"
+        )
+        _status, payload = rest_json(url, key, "GET", path)
+        if isinstance(payload, list):
+            rows.extend(payload)
+    chosen = spread_sample(rows, limit)
+    counts = {
+        "priority": "sample",
+        "selected": len(chosen),
+        "checked": 0,
+        "still_open": 0,
+        "closed": 0,
+        "expired": 0,
+        "requires_manual": 0,
+        "provider_failure": 0,
+        "boards": 0,
+        "writes": 0,
+    }
+    groups, unmapped = group_boards(chosen)
+    now_ms = int(now.timestamp() * 1000)
+    step = max(1, min(workers, 4))
+    boards = list(groups.items())
+    for offset in range(0, len(boards), step):
+        chunk = boards[offset : offset + step]
+        with ThreadPoolExecutor(max_workers=step) as pool:
+            loaded = list(pool.map(lambda item: (item[0], load_board(item[0][0], item[0][1], provider_fetch)), chunk))
+        for (provider, token), index in loaded:
+            counts["boards"] += 1
+            targets = groups[(provider, token)]
+            failed_board = index.error != "not_modified" and not index.complete and not index.listings
+            for job in targets:
+                if counts["checked"] >= limit:
+                    break
+                if failed_board:
+                    bucket = "provider_failure"
+                else:
+                    checked = checked_from_index(job, index, now_ms)
+                    availability = None if checked is None else checked["result"]["availability"]
+                    bucket = sample_bucket(availability, checked is None)
+                counts[bucket] += 1
+                counts["checked"] += 1
+    for job in unmapped:
+        if counts["checked"] >= limit:
+            break
+        checked = check_job(job, now_ms)
+        failure = checked["result"].get("failure")
+        failed = failure in {"timeout", "network"} or checked["fetched"].get("timedOut") or checked["fetched"].get("networkError")
+        bucket = "provider_failure" if failed else sample_bucket(checked["result"]["availability"], False)
+        counts[bucket] += 1
+        counts["checked"] += 1
+    counts["elapsed_seconds"] = round(time.perf_counter() - started, 1)
+    return counts
+
+
 def main(argv: list[str] | None = None) -> int:
     mode = os.environ.get("GROW_TRACK_PIPELINE_MODE", "").strip().lower()
     if mode == "plan":
@@ -757,7 +958,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workers", type=int, default=3, help="Concurrent board fetches.")
     parser.add_argument("--newer-than-hours", type=int, default=0, help="Only rows discovered within this many hours.")
     parser.add_argument("--country", default="", help="Stored country for a per-job check, for example India.")
-    parser.add_argument("--priority", choices=["unchecked", "freshness"], default="unchecked", help="freshness rechecks expired verifications first.")
+    parser.add_argument("--priority", choices=["unchecked", "freshness", "balanced", "sample"], default="balanced", help="balanced reserves a share for each freshness category.")
     args = parser.parse_args(argv)
     if mode == "dry-run":
         args.dry_run = True
@@ -777,14 +978,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         if per_job:
             counts = run_per_job(url, key, limit, spread, country, dry_run=True)
+        elif args.priority == "sample":
+            counts = run_stale_sample(url, key, limit, max(1, min(args.workers, 4)))
         elif args.priority == "freshness":
             checkpoint_path = Path(tempfile.gettempdir()) / "grow-verify-dry-run.json"
             counts = run_freshness(url, key, limit, True, checkpoint_path, max(1, min(args.workers, 4)))
+        elif args.priority == "balanced":
+            checkpoint_path = Path(tempfile.gettempdir()) / "grow-verify-dry-run.json"
+            counts = run_balanced(url, key, limit, True, checkpoint_path, max(1, min(args.workers, 4)))
         else:
             checkpoint_path = Path(tempfile.gettempdir()) / "grow-verify-dry-run.json"
             counts = run_batch(url, key, limit, True, checkpoint_path, max(1, min(args.workers, 4)), since)
         print("summary " + json.dumps(counts, sort_keys=True))
         return 0
+    if args.priority == "sample":
+        print("sample is read-only; pass --dry-run")
+        return 2
     run_id = claim_run(url, key)
     if not run_id:
         return 0
@@ -794,6 +1003,8 @@ def main(argv: list[str] | None = None) -> int:
             counts = run_per_job(url, key, limit, spread, country, dry_run=False)
         elif args.priority == "freshness":
             counts = run_freshness(url, key, limit, False, checkpoint_path, max(1, min(args.workers, 4)))
+        elif args.priority == "balanced":
+            counts = run_balanced(url, key, limit, False, checkpoint_path, max(1, min(args.workers, 4)))
         else:
             counts = run_batch(url, key, limit, False, checkpoint_path, max(1, min(args.workers, 4)), since)
         finish_run(url, key, run_id, counts["checked"], "finished")

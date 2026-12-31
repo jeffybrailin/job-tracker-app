@@ -15,8 +15,8 @@ GLOBAL_SWITCH = "GROW_TRACK_WRITERS_ENABLED"
 STAGE_SWITCH = {
     "discovery": "GROW_TRACK_DISCOVERY_ENABLED",
     "verification": "GROW_TRACK_VERIFICATION_ENABLED",
-    "ingestion": "",
-    "hiring": "",
+    "ingestion": "GROW_TRACK_INGESTION_ENABLED",
+    "hiring": "GROW_TRACK_HIRING_ENABLED",
 }
 
 

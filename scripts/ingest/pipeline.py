@@ -55,7 +55,7 @@ def stage_commands(stage: str, mode: str) -> list[list[str]]:
         command = [
             "scripts/verify_opportunities.py",
             "--priority",
-            "freshness",
+            "balanced",
             "--limit",
             "80",
             "--workers",

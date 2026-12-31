@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from ingest.health import classify_health
+from ingest.health import classify_health, unchanged_health
 from ingest.providers import LEVER_PAGE, SMART_PAGE
 
 PROVIDERS = ("greenhouse", "lever", "ashby", "smartrecruiters")
@@ -283,6 +283,8 @@ def _listings_from_items(items: list, id_key: str, url_keys: tuple[str, ...]) ->
 def load_greenhouse(fetch, token: str) -> BoardIndex:
     url = f"https://boards-api.greenhouse.io/v1/boards/{urllib.parse.quote(token, safe='')}/jobs"
     status, body, truncated = fetch(url)
+    if status == 304:
+        return BoardIndex("greenhouse", token, False, error="not_modified")
     if status != 200 or truncated:
         return BoardIndex("greenhouse", token, False, error=f"http_{status}" if not truncated else "truncated")
     try:
@@ -298,6 +300,8 @@ def load_greenhouse(fetch, token: str) -> BoardIndex:
 def load_ashby(fetch, token: str) -> BoardIndex:
     url = f"https://api.ashbyhq.com/posting-api/job-board/{urllib.parse.quote(token, safe='')}"
     status, body, truncated = fetch(url)
+    if status == 304:
+        return BoardIndex("ashby", token, False, error="not_modified")
     if status != 200 or truncated:
         return BoardIndex("ashby", token, False, error=f"http_{status}" if not truncated else "truncated")
     try:
@@ -318,6 +322,8 @@ def load_lever(fetch, token: str, page_size: int = LEVER_PAGE, max_pages: int = 
     for _ in range(max_pages):
         url = f"https://api.lever.co/v0/postings/{quoted}?mode=json&limit={page_size}&skip={skip}"
         status, body, truncated = fetch(url)
+        if status == 304 and not listings:
+            return BoardIndex("lever", token, False, error="not_modified")
         if status != 200 or truncated:
             complete = False
             break
@@ -352,6 +358,8 @@ def load_smartrecruiters(fetch, token: str, page_size: int = SMART_PAGE, max_pag
     for _ in range(max_pages):
         url = f"https://api.smartrecruiters.com/v1/companies/{quoted}/postings?limit={page_size}&offset={offset}&destination=PUBLIC"
         status, body, truncated = fetch(url)
+        if status == 304 and not listings:
+            return BoardIndex("smartrecruiters", token, False, error="not_modified")
         if status != 200 or truncated:
             complete = False
             break
@@ -415,7 +423,110 @@ def fetch_with_retry(fetch, url: str, attempts: int = 4, sleep=time.sleep) -> tu
     return last
 
 
-def provider_fetch(url: str, sleep=time.sleep, opener=None) -> tuple[int | None, str, bool]:
+def provider_headers(etag: str | None = None) -> dict[str, str]:
+    headers = {"User-Agent": "GrowTrackHealthCheck/1.0", "Accept": "application/json"}
+    if etag:
+        headers["If-None-Match"] = etag
+    return headers
+
+
+def checked_from_index(job: dict, index: BoardIndex | None, now_ms: int) -> dict | None:
+    """A 304 keeps the previous availability. An incomplete board does not close the row."""
+    if index is not None and index.error == "not_modified":
+        return {
+            "result": unchanged_health(job.get("availability_state")),
+            "fetched": {
+                "httpStatus": 304,
+                "finalUrl": None,
+                "etag": job.get("health_etag"),
+                "method": "provider_api",
+            },
+            "method": "provider_api",
+        }
+    return decide_job(job, index, now_ms)
+
+
+VERIFICATION_TIERS = ("approaching", "stale", "india", "research", "bookmarked", "unchecked")
+VERIFICATION_WEIGHTS = {
+    "approaching": 30,
+    "stale": 25,
+    "india": 15,
+    "research": 10,
+    "bookmarked": 10,
+    "unchecked": 10,
+}
+
+
+def verification_quotas(limit: int) -> dict[str, int]:
+    """Give every tier a reserved slot once the limit can cover them, then split by weight."""
+    names = list(VERIFICATION_TIERS)
+    slots = {name: 0 for name in names}
+    if limit <= 0:
+        return slots
+    if limit < len(names):
+        for name in names[:limit]:
+            slots[name] = 1
+        return slots
+    for name in names:
+        slots[name] = 1
+    remaining = limit - len(names)
+    weight_total = sum(VERIFICATION_WEIGHTS[name] for name in names)
+    raw = {name: remaining * VERIFICATION_WEIGHTS[name] / weight_total for name in names}
+    whole = {name: int(raw[name]) for name in names}
+    for name in names:
+        slots[name] += whole[name]
+    leftover = limit - sum(slots.values())
+    order = sorted(names, key=lambda name: (-(raw[name] - whole[name]), names.index(name)))
+    for name in order:
+        if leftover <= 0:
+            break
+        slots[name] += 1
+        leftover -= 1
+    return slots
+
+
+def daily_verification_need(catalog: int, window_days: int = 7, runs_per_day: int = 2, per_run: int = 2000) -> dict:
+    """Rows that must be rechecked inside the freshness window, against the scheduled capacity."""
+    safe_catalog = max(0, catalog)
+    safe_window = max(1, window_days)
+    required = (safe_catalog + safe_window - 1) // safe_window
+    capacity = max(0, runs_per_day) * max(0, per_run)
+    return {
+        "catalog": safe_catalog,
+        "window_days": safe_window,
+        "required_per_day": required,
+        "capacity_per_day": capacity,
+        "fits": capacity >= required,
+    }
+
+
+def bounded_run_limit(seconds_per_row: float, timeout_minutes: int = 45, margin: float = 0.7, cap: int = 2000) -> int:
+    if seconds_per_row <= 0:
+        return cap
+    budget = timeout_minutes * 60 * margin
+    return max(1, min(cap, int(budget / seconds_per_row)))
+
+
+def spread_sample(rows: list[dict], limit: int) -> list[dict]:
+    """Round-robin across provider and country so one board cannot take the whole sample."""
+    buckets: dict[tuple[str, str], list[dict]] = {}
+    for row in rows:
+        key = (str(row.get("source_ats") or "unknown"), str(row.get("country") or "unknown"))
+        buckets.setdefault(key, []).append(row)
+    picked: list[dict] = []
+    keys = sorted(buckets)
+    while len(picked) < limit and any(buckets.values()):
+        for key in keys:
+            pending = buckets[key]
+            if not pending:
+                continue
+            picked.append(pending.pop(0))
+            if len(picked) >= limit:
+                break
+    return picked
+
+
+def provider_fetch(url: str, sleep=time.sleep, opener=None, etag: str | None = None) -> tuple[int | None, str, bool]:
     """GET one allowlisted provider URL. Truncation and transport errors stay incomplete."""
     parsed = urllib.parse.urlparse(url)
     host = (parsed.hostname or "").lower()
@@ -429,7 +540,7 @@ def provider_fetch(url: str, sleep=time.sleep, opener=None) -> tuple[int | None,
             provider_fetch.next_ok[host] = max(provider_fetch.next_ok.get(host, 0), time.monotonic()) + interval
         if wait > 0:
             sleep(wait)
-        request = urllib.request.Request(target, headers={"User-Agent": "GrowTrackHealthCheck/1.0", "Accept": "application/json"})
+        request = urllib.request.Request(target, headers=provider_headers(etag))
         open_fn = opener or urllib.request.urlopen
         try:
             with open_fn(request, timeout=45) as response:

@@ -31,6 +31,16 @@ jobs:
           GROW_TRACK_WRITERS_ENABLED: ${{ vars.GROW_TRACK_WRITERS_ENABLED }}
           GROW_TRACK_DISCOVERY_ENABLED: ${{ vars.GROW_TRACK_DISCOVERY_ENABLED }}
           GROW_TRACK_VERIFICATION_ENABLED: ${{ vars.GROW_TRACK_VERIFICATION_ENABLED }}
+          GROW_TRACK_INGESTION_ENABLED: ${{ vars.GROW_TRACK_INGESTION_ENABLED }}
+          GROW_TRACK_HIRING_ENABLED: ${{ vars.GROW_TRACK_HIRING_ENABLED }}
         run: |
+          set +e
           python scripts/writer_gate.py --stage ingestion
+          gate_status=$?
+          set -e
+          if [ "$gate_status" -eq 3 ]; then
+            echo "intentional skip: ingestion writer is not authorized"
+            exit 0
+          fi
+          test "$gate_status" -eq 0
           python scripts/fetch_jobs.py --kind research --due

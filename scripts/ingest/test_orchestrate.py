@@ -358,12 +358,37 @@ class OrchestrateTests(unittest.TestCase):
         }
         self.assertEqual(writer_gate.blocked_reasons("discovery", allowed), [])
         self.assertEqual(writer_gate.blocked_reasons("verification", allowed), [])
-        self.assertEqual(writer_gate.blocked_reasons("ingestion", allowed), [])
+        self.assertIn("GROW_TRACK_INGESTION_ENABLED", writer_gate.blocked_reasons("ingestion", allowed))
+        self.assertIn("GROW_TRACK_HIRING_ENABLED", writer_gate.blocked_reasons("hiring", allowed))
+        verification_only = dict(allowed)
+        verification_only.pop("GROW_TRACK_DISCOVERY_ENABLED")
+        self.assertEqual(writer_gate.blocked_reasons("verification", verification_only), [])
+        self.assertIn("GROW_TRACK_DISCOVERY_ENABLED", writer_gate.blocked_reasons("discovery", verification_only))
+        self.assertIn("GROW_TRACK_INGESTION_ENABLED", writer_gate.blocked_reasons("ingestion", verification_only))
+        self.assertIn("GROW_TRACK_HIRING_ENABLED", writer_gate.blocked_reasons("hiring", verification_only))
+        armed = dict(allowed)
+        armed["GROW_TRACK_INGESTION_ENABLED"] = "true"
+        armed["GROW_TRACK_HIRING_ENABLED"] = "true"
+        self.assertEqual(writer_gate.blocked_reasons("ingestion", armed), [])
+        self.assertEqual(writer_gate.blocked_reasons("hiring", armed), [])
+        for stage, switch in writer_gate.STAGE_SWITCH.items():
+            missing = dict(armed)
+            missing.pop(switch)
+            self.assertIn(switch, writer_gate.blocked_reasons(stage, missing))
         missing_stage = dict(allowed)
         missing_stage["GROW_TRACK_DISCOVERY_ENABLED"] = "false"
         self.assertIn("GROW_TRACK_DISCOVERY_ENABLED", writer_gate.blocked_reasons("discovery", missing_stage))
-        self.assertEqual(writer_gate.blocked_reasons("hiring", missing_stage), [])
         self.assertEqual(writer_gate.main(["--stage", "discovery"]), 3 if writer_gate.blocked_reasons("discovery") else 0)
+        root = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+        for name in ("discover_sources.yml", "sync_jobs.yml", "sync_research.yml", "verify_opportunities.yml"):
+            text = (root / name).read_text(encoding="utf-8")
+            self.assertIn("intentional skip:", text)
+            self.assertIn("GROW_TRACK_INGESTION_ENABLED", text)
+            self.assertIn("GROW_TRACK_HIRING_ENABLED", text)
+        verify = (root / "verify_opportunities.yml").read_text(encoding="utf-8")
+        self.assertIn("--priority balanced", verify)
+        discover = (root / "discover_sources.yml").read_text(encoding="utf-8")
+        self.assertIn("--priority unchecked", discover)
 
     def test_reminder_schedule_stays_off_without_delivery(self):
         self.assertEqual(reminder_schedule.decision({}), (False, "disabled"))

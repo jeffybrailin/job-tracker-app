@@ -3,9 +3,8 @@ name: Discover permitted career boards
 # GitHub schedules this file only after it is on the default branch.
 # A failed board probe does not disable a source. Registration requires HTTP 200
 # and an organization name in the public payload.
-# Each writer step calls writer_gate.py first. Missing GROW_TRACK_* variables,
-# a non-default branch, or any event other than schedule or workflow_dispatch
-# exits 3 and does not start the writer. CI does not run this workflow.
+# Each writer step calls writer_gate.py first. A blocked gate prints an
+# intentional skip and exits 0. The writer does not start. CI does not run this workflow.
 
 on:
   schedule:
@@ -35,8 +34,18 @@ jobs:
           GROW_TRACK_WRITERS_ENABLED: ${{ vars.GROW_TRACK_WRITERS_ENABLED }}
           GROW_TRACK_DISCOVERY_ENABLED: ${{ vars.GROW_TRACK_DISCOVERY_ENABLED }}
           GROW_TRACK_VERIFICATION_ENABLED: ${{ vars.GROW_TRACK_VERIFICATION_ENABLED }}
+          GROW_TRACK_INGESTION_ENABLED: ${{ vars.GROW_TRACK_INGESTION_ENABLED }}
+          GROW_TRACK_HIRING_ENABLED: ${{ vars.GROW_TRACK_HIRING_ENABLED }}
         run: |
+          set +e
           python scripts/writer_gate.py --stage discovery
+          gate_status=$?
+          set -e
+          if [ "$gate_status" -eq 3 ]; then
+            echo "intentional skip: discovery writer is not authorized"
+            exit 0
+          fi
+          test "$gate_status" -eq 0
           python scripts/discover_organizations.py --candidates-only
       - name: Fetch newly permitted boards
         env:
@@ -45,8 +54,18 @@ jobs:
           GROW_TRACK_WRITERS_ENABLED: ${{ vars.GROW_TRACK_WRITERS_ENABLED }}
           GROW_TRACK_DISCOVERY_ENABLED: ${{ vars.GROW_TRACK_DISCOVERY_ENABLED }}
           GROW_TRACK_VERIFICATION_ENABLED: ${{ vars.GROW_TRACK_VERIFICATION_ENABLED }}
+          GROW_TRACK_INGESTION_ENABLED: ${{ vars.GROW_TRACK_INGESTION_ENABLED }}
+          GROW_TRACK_HIRING_ENABLED: ${{ vars.GROW_TRACK_HIRING_ENABLED }}
         run: |
+          set +e
           python scripts/writer_gate.py --stage ingestion
+          gate_status=$?
+          set -e
+          if [ "$gate_status" -eq 3 ]; then
+            echo "intentional skip: ingestion writer is not authorized"
+            exit 0
+          fi
+          test "$gate_status" -eq 0
           python scripts/fetch_jobs.py --kind boards --due
       - name: Verify rows discovered in the last two days
         env:
@@ -55,9 +74,19 @@ jobs:
           GROW_TRACK_WRITERS_ENABLED: ${{ vars.GROW_TRACK_WRITERS_ENABLED }}
           GROW_TRACK_DISCOVERY_ENABLED: ${{ vars.GROW_TRACK_DISCOVERY_ENABLED }}
           GROW_TRACK_VERIFICATION_ENABLED: ${{ vars.GROW_TRACK_VERIFICATION_ENABLED }}
+          GROW_TRACK_INGESTION_ENABLED: ${{ vars.GROW_TRACK_INGESTION_ENABLED }}
+          GROW_TRACK_HIRING_ENABLED: ${{ vars.GROW_TRACK_HIRING_ENABLED }}
         run: |
+          set +e
           python scripts/writer_gate.py --stage verification
-          python scripts/verify_opportunities.py --limit 500 --newer-than-hours 48
+          gate_status=$?
+          set -e
+          if [ "$gate_status" -eq 3 ]; then
+            echo "intentional skip: verification writer is not authorized"
+            exit 0
+          fi
+          test "$gate_status" -eq 0
+          python scripts/verify_opportunities.py --priority unchecked --limit 500 --newer-than-hours 48
       - name: Record verified-open counts
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
@@ -65,6 +94,16 @@ jobs:
           GROW_TRACK_WRITERS_ENABLED: ${{ vars.GROW_TRACK_WRITERS_ENABLED }}
           GROW_TRACK_DISCOVERY_ENABLED: ${{ vars.GROW_TRACK_DISCOVERY_ENABLED }}
           GROW_TRACK_VERIFICATION_ENABLED: ${{ vars.GROW_TRACK_VERIFICATION_ENABLED }}
+          GROW_TRACK_INGESTION_ENABLED: ${{ vars.GROW_TRACK_INGESTION_ENABLED }}
+          GROW_TRACK_HIRING_ENABLED: ${{ vars.GROW_TRACK_HIRING_ENABLED }}
         run: |
+          set +e
           python scripts/writer_gate.py --stage hiring
+          gate_status=$?
+          set -e
+          if [ "$gate_status" -eq 3 ]; then
+            echo "intentional skip: hiring writer is not authorized"
+            exit 0
+          fi
+          test "$gate_status" -eq 0
           python scripts/refresh_hiring.py

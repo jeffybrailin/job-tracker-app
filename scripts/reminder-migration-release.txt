@@ -1,0 +1,13 @@
+file: supabase/migrations/20261230120000_reminder_deliveries.sql
+sha256: 5d04103d9da0669d5945c0c60d8528dd289f35ddd80e8944a0dc493c9e99d1b9
+project: dnowwxovvgnqvtjlldmm
+history: unapplied. The pre-check on 2026-12-31 found reminder_deliveries, reminder_delivery_events, and reminder_email_preferences absent.
+permissions: authenticated can select own preference rows. Delivery writes and the consent, claim, settle, replace, and preference functions are granted to service_role. The integration test also grants reminder_worker on disposable Postgres. Do not use service_role as row-level-security proof.
+do not run: npx supabase db push
+pre:
+npx supabase db query --remote=dnowwxovvgnqvtjlldmm --read-only -f scripts/reminder-pre-migration.sql
+apply-only-this-file:
+npx supabase db query --remote=dnowwxovvgnqvtjlldmm -f supabase/migrations/20261230120000_reminder_deliveries.sql
+post:
+npx supabase db query --remote=dnowwxovvgnqvtjlldmm --read-only -f scripts/reminder-post-migration.sql
+rollback: This file is one transaction if the client wraps it, and it is not safe to run twice because the tables are created without IF NOT EXISTS. If the pre-check shows any of the three relations, stop and add a new migration. Do not rewrite this file after its version is recorded.

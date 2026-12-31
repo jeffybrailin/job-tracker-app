@@ -247,7 +247,62 @@ class BatchVerifyTests(unittest.TestCase):
         self.assertNotIn("application_status", patch)
         self.assertEqual(rows[0]["application_status"], "saved")
         self.assertEqual(rows[1]["application_status"], "applied")
-        self.assertEqual(patch["availability_state"], "open")
+
+    def test_not_modified_board_does_not_close_or_skip_the_previous_state(self):
+        index = load_greenhouse(lambda url: (304, "", False), "acme")
+        self.assertEqual(index.error, "not_modified")
+        self.assertIsNone(decide_job(_job("1"), index, 0))
+        from ingest.batch_verify import checked_from_index
+
+        checked = checked_from_index({**_job("1"), "availability_state": "open"}, index, 0)
+        self.assertEqual(checked["result"]["availability"], "open")
+        self.assertNotEqual(checked["result"]["availability"], "closed")
+
+    def test_quotas_reserve_every_tier_and_sum_to_the_limit(self):
+        from ingest.batch_verify import VERIFICATION_TIERS, daily_verification_need, spread_sample, verification_quotas
+
+        quotas = verification_quotas(2000)
+        self.assertEqual(sum(quotas.values()), 2000)
+        self.assertEqual(set(quotas), set(VERIFICATION_TIERS))
+        self.assertTrue(all(value >= 200 for value in quotas.values()))
+        self.assertGreater(quotas["approaching"], quotas["unchecked"])
+        small = verification_quotas(6)
+        self.assertTrue(all(value >= 1 for value in small.values()))
+        need = daily_verification_need(14000, 7, 2, 2000)
+        self.assertEqual(need["required_per_day"], 2000)
+        self.assertTrue(need["fits"])
+        rows = [
+            {"id": "a", "source_ats": "greenhouse", "country": "India"},
+            {"id": "b", "source_ats": "greenhouse", "country": "India"},
+            {"id": "c", "source_ats": "lever", "country": "United States"},
+        ]
+        picked = spread_sample(rows, 2)
+        self.assertEqual(len(picked), 2)
+        self.assertEqual(len({row["source_ats"] for row in picked}), 2)
+
+    def test_balanced_filters_keep_stale_rows_out_of_the_closed_state(self):
+        from datetime import datetime, timezone
+
+        from verify_opportunities import balanced_filter, bookmark_filter, sample_bucket
+
+        now = datetime(2026, 12, 31, tzinfo=timezone.utc)
+        stale = balanced_filter("stale", now)
+        self.assertIn("health_checked_at=lt.", stale)
+        self.assertIn("listing_status=not.in.(closed,expired,removed)", stale)
+        self.assertNotIn("availability_state=eq.closed", stale)
+        approaching = balanced_filter("approaching", now)
+        self.assertIn("health_checked_at=gte.", approaching)
+        self.assertIn("health_checked_at=lt.", approaching)
+        self.assertIn("country=eq.India", balanced_filter("india", now))
+        self.assertIn("remote_eligibility=eq.india", balanced_filter("india_remote", now))
+        self.assertIn("research_internship", balanced_filter("research", now))
+        self.assertIn("health_checked_at=is.null", balanced_filter("unchecked", now))
+        self.assertIn("id=in.(job-1)", bookmark_filter(["job-1"], "2026-12-26T00:00:00+00:00"))
+        self.assertEqual(sample_bucket(None, True), "provider_failure")
+        self.assertEqual(sample_bucket("open", False), "still_open")
+        self.assertEqual(sample_bucket("closed", False), "closed")
+        self.assertEqual(sample_bucket("expired", False), "expired")
+        self.assertEqual(sample_bucket("requires_manual", False), "requires_manual")
 
 
 if __name__ == "__main__":
