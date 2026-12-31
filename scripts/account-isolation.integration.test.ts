@@ -158,7 +158,10 @@ async function main() {
   const hiddenResume = await asUser(reader, USER_B, "select id from public.ats_analyses where user_id = $1", [USER_A]);
   assert.equal(ownResume.rowCount, 1);
   assert.equal(hiddenResume.rowCount, 0);
-  await expectDenied(reader, USER_B, "delete from public.ats_analyses where user_id = $1", [USER_A]);
+  const keptResume = await asUser(reader, USER_B, "delete from public.ats_analyses where user_id = $1", [USER_A]);
+  assert.equal(keptResume.rowCount, 0);
+  const resumeRemains = await asUser(reader, USER_A, "select id from public.ats_analyses where user_id = $1", [USER_A]);
+  assert.equal(resumeRemains.rowCount, 1);
 
   await asUser(
     reader,
@@ -170,7 +173,10 @@ async function main() {
   const hiddenMail = await asUser(reader, USER_B, "select id from public.email_events where user_id = $1", [USER_A]);
   assert.equal(ownMail.rowCount, 1);
   assert.equal(hiddenMail.rowCount, 0);
-  await expectDenied(reader, USER_B, "update public.email_events set subject = 'stolen' where user_id = $1", [USER_A]);
+  const keptMail = await asUser(reader, USER_B, "update public.email_events set subject = 'stolen' where user_id = $1", [USER_A]);
+  assert.equal(keptMail.rowCount, 0);
+  const mailRemains = await asUser(reader, USER_A, "select subject from public.email_events where user_id = $1", [USER_A]);
+  assert.equal(mailRemains.rows[0].subject, "Update");
 
   await asUser(reader, USER_A, "insert into public.organization_follows (user_id, organization_id) values ($1, $2)", [USER_A, orgId]);
   const ownFollow = await asUser(reader, USER_A, "select organization_id from public.organization_follows where user_id = $1", [USER_A]);
