@@ -508,3 +508,7 @@ Hosted RLS was not exercised with user JWTs because that would write the shared 
 ## Milestone Q
 
 Checked on 2026-12-30. Hosted `schema_migrations` did not contain `20261230120000`, so that unapplied file was corrected in place and was not applied to the shared project. Claims require both `due_at <= now()` and a due retry time, a unique `claim_token`, and a settle that matches the live token. Authenticated users can select their own rows and cannot insert, update, or delete deliveries or history. The worker route opens a service-role queue only when the reminder switch is on and reports that queue name. A missing queue returns 503 and does not send. Profile JSON is saved before the queue mirror, and the mirror does not accept a client recipient. The SQL integration suite runs on disposable Postgres in `grow-track-checks`. This laptop has no PostgreSQL server, so that suite was not executed here. Score stays 36/40. Beta stays 7/10. Production stays NO-GO.
+
+## Milestone R
+
+Checked on 2026-12-31. Profile reminder saves no longer treat a failed or missing delivery queue as a scheduled email. Email consent is stored in `reminder_email_preferences` and is required before a claim can be marked sent. Editing a reminder cancels and enqueues in one `replace_reminder_delivery` call. The hosted migration `20261230120000` stays unapplied. Score stays 36/40. Beta stays 7/10. Production stays NO-GO.

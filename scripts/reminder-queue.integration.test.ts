@@ -11,6 +11,7 @@ const { Client } = pg;
 const url = process.env.DATABASE_URL ?? "";
 const USER_A = "11111111-1111-4111-8111-111111111111";
 const USER_B = "22222222-2222-4222-8222-222222222222";
+const USER_C = "33333333-3333-4333-8333-333333333333";
 
 if (!url) {
   if (process.env.CI) {
@@ -40,6 +41,23 @@ function executor(client: InstanceType<typeof Client>): ReminderSqlExecutor {
     async unsubscribe(args) {
       const result = await client.query("select * from public.unsubscribe_reminder_deliveries($1)", [args.p_user_id]);
       return result.rows;
+    },
+    async replace(args) {
+      const result = await client.query(
+        "select * from public.replace_reminder_delivery($1, $2, $3, $4, $5, $6)",
+        [args.p_user_id, args.p_previous_key, args.p_reminder_key, args.p_title, args.p_due_at, args.p_timezone],
+      );
+      return result.rows;
+    },
+    async setEmailPreference(args) {
+      await client.query(
+        "select * from public.set_reminder_email_preference($1, $2, $3)",
+        [args.p_user_id, args.p_email_enabled, args.p_unsubscribed_at],
+      );
+    },
+    async consent(userId) {
+      const result = await client.query("select public.reminder_email_consent($1) as ok", [userId]);
+      return result.rows[0]?.ok === true;
     },
     async claim(args) {
       const result = await client.query(
@@ -145,7 +163,11 @@ async function main() {
     grant execute on function public.claim_reminder_deliveries(integer, text) to reminder_worker;
     grant execute on function public.settle_reminder_delivery(uuid, uuid, text, integer, timestamptz, text, text) to reminder_worker;
     grant execute on function public.reminder_account_email(uuid) to reminder_worker;
+    grant execute on function public.reminder_email_consent(uuid) to reminder_worker;
+    grant execute on function public.set_reminder_email_preference(uuid, boolean, timestamptz) to reminder_worker;
+    grant execute on function public.replace_reminder_delivery(uuid, text, text, text, timestamptz, text) to reminder_worker;
   `);
+  await admin.query("select public.set_reminder_email_preference($1, true, null)", [USER_A]);
 
   const worker = await connect("reminder_worker");
   const other = await connect("reminder_worker");
@@ -275,11 +297,61 @@ async function main() {
   );
   assert.equal(events.rows[0].n, 1);
 
+  const silent = await store.enqueue({
+    userId: USER_B, recipient: "b@example.com", reminderKey: "deadline|no consent|1", title: "No consent",
+    dueAt: "2020-01-07T00:00", timezone: "UTC", now: new Date().toISOString(),
+  });
+  assert.equal((await store.claim(Date.now(), 20, "no-consent")).some((row) => row.id === silent.record.id), false);
+
+  const revoked = await store.enqueue({
+    userId: USER_A, recipient: "a@example.com", reminderKey: "deadline|revoke|1", title: "Revoke",
+    dueAt: "2020-01-08T00:00", timezone: "UTC", now: new Date().toISOString(),
+  });
+  const liveConsent = (await store.claim(Date.now(), 20, "revoke")).find((row) => row.id === revoked.record.id);
+  assert.ok(liveConsent?.claimToken);
+  await admin.query("select public.set_reminder_email_preference($1, false, now())", [USER_A]);
+  liveConsent.status = "sent";
+  liveConsent.attempts = 1;
+  liveConsent.nextAttemptAt = null;
+  assert.equal(await store.save(liveConsent, "revoked"), false);
+  const revokedRow = await admin.query("select status from public.reminder_deliveries where id = $1", [revoked.record.id]);
+  assert.equal(revokedRow.rows[0].status, "unsubscribed");
+  const prefSeen = await connect();
+  const pref = await prefSeen.query(
+    "select email_enabled, unsubscribed_at is not null as stopped from public.reminder_email_preferences where user_id = $1",
+    [USER_A],
+  );
+  assert.equal(pref.rows[0].email_enabled, false);
+  assert.equal(pref.rows[0].stopped, true);
+  await prefSeen.end();
+  const sentStill = await admin.query("select status from public.reminder_deliveries where id = $1", [accepted.id]);
+  assert.equal(sentStill.rows[0].status, "sent");
+
+  await admin.query("insert into auth.users (id, email) values ($1, 'c@example.com')", [USER_C]);
+  await admin.query("select public.set_reminder_email_preference($1, true, null)", [USER_C]);
+  const ownedByC = await store.enqueue({
+    userId: USER_C, recipient: "c@example.com", reminderKey: "deadline|cascade|1", title: "Cascade",
+    dueAt: "2020-01-09T00:00", timezone: "UTC", now: new Date().toISOString(),
+  });
+  assert.ok(ownedByC.record.id);
+  await admin.query("delete from auth.users where id = $1", [USER_C]);
+  const cascadedDeliveries = await admin.query("select count(*)::int as n from public.reminder_deliveries where user_id = $1", [USER_C]);
+  const cascadedPrefs = await admin.query("select count(*)::int as n from public.reminder_email_preferences where user_id = $1", [USER_C]);
+  assert.equal(cascadedDeliveries.rows[0].n, 0);
+  assert.equal(cascadedPrefs.rows[0].n, 0);
+
+  const dueIndex = await admin.query("select indexdef from pg_indexes where schemaname = 'public' and indexname = 'reminder_deliveries_due_idx'");
+  assert.match(String(dueIndex.rows[0]?.indexdef ?? ""), /due_at/);
+
   await expectDenied(reader, USER_A, "insert into public.reminder_deliveries (user_id, idempotency_key, reminder_key, recipient, due_at) values ($1, 'user-write', 'user-write', 'a@example.com', now())", [USER_A]);
   await expectDenied(reader, USER_A, "update public.reminder_deliveries set title = 'changed' where user_id = $1", [USER_A]);
   await expectDenied(reader, USER_A, "delete from public.reminder_deliveries where user_id = $1", [USER_A]);
   await expectDenied(reader, USER_A, "insert into public.reminder_delivery_events (user_id, delivery_id, status) values ($1, $2, 'queued')", [USER_A, accepted.id]);
   await expectDenied(reader, USER_A, "select * from public.claim_reminder_deliveries(1, 'user')");
+  await expectDenied(reader, USER_A, "select public.reminder_email_consent($1)", [USER_A]);
+  await expectDenied(reader, USER_A, "select public.set_reminder_email_preference($1, true, null)", [USER_A]);
+  await expectDenied(reader, USER_A, "select public.replace_reminder_delivery($1, 'old', 'new', 'Title', now(), 'UTC')", [USER_A]);
+  await expectDenied(reader, USER_A, "insert into public.reminder_email_preferences (user_id, email_enabled) values ($1, true)", [USER_A]);
   const own = await asUser(reader, USER_A, "select id from public.reminder_deliveries where id = $1", [accepted.id]);
   const otherUser = await asUser(reader, USER_B, "select id from public.reminder_deliveries where id = $1", [accepted.id]);
   const role = await asUser(reader, USER_A, "select current_user");

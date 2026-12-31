@@ -26,6 +26,16 @@ export type ReminderSqlExecutor = {
   enqueue(args: EnqueueArgs): Promise<unknown>;
   cancel(args: { p_user_id: string; p_idempotency_key: string }): Promise<unknown>;
   unsubscribe(args: { p_user_id: string }): Promise<unknown>;
+  replace(args: {
+    p_user_id: string;
+    p_previous_key: string;
+    p_reminder_key: string;
+    p_title: string;
+    p_due_at: string;
+    p_timezone: string;
+  }): Promise<unknown>;
+  setEmailPreference(args: { p_user_id: string; p_email_enabled: boolean; p_unsubscribed_at: string | null }): Promise<unknown>;
+  consent(userId: string): Promise<boolean>;
   claim(args: { batch_size: number; worker: string }): Promise<unknown>;
   settle(args: SettleArgs): Promise<unknown>;
   accountEmail(userId: string): Promise<string | null>;
@@ -101,13 +111,40 @@ export function createSqlReminderQueue(executor: ReminderSqlExecutor, queue = "s
       return rows[0] ? deliveryFromRow(rows[0]) : null;
     },
     async unsubscribe(userId, now) {
-      const owner = owners.get(userId);
-      if (owner) owners.set(userId, { ...owner, unsubscribedAt: now });
-      await executor.unsubscribe({ p_user_id: userId });
+      await store.setEmailPreference({ userId, emailEnabled: false, unsubscribedAt: now, now });
+    },
+    async setEmailPreference(input) {
+      await executor.setEmailPreference({
+        p_user_id: input.userId,
+        p_email_enabled: input.emailEnabled,
+        p_unsubscribed_at: input.unsubscribedAt,
+      });
+      const owner = owners.get(input.userId);
+      owners.set(input.userId, {
+        userId: input.userId,
+        recipient: owner?.recipient ?? "",
+        emailEnabled: input.emailEnabled && !input.unsubscribedAt,
+        unsubscribedAt: input.unsubscribedAt,
+      });
     },
     async edit(input) {
-      await store.cancel(input.userId, deliveryIdempotencyKey(input.previousKey), input.next.now);
-      return store.enqueue(input.next);
+      const instant = reminderInstant(input.next.dueAt, input.next.timezone || "UTC");
+      if (!Number.isFinite(instant)) throw new Error("invalid reminder instant");
+      const rows = asRows(await executor.replace({
+        p_user_id: input.userId,
+        p_previous_key: input.previousKey,
+        p_reminder_key: input.next.reminderKey,
+        p_title: input.next.title,
+        p_due_at: new Date(instant).toISOString(),
+        p_timezone: input.next.timezone || "UTC",
+      }));
+      return { record: deliveryFromRow(rows[0] ?? {}), duplicate: false };
+    },
+    async confirmConsent(userId) {
+      const allowed = await executor.consent(userId);
+      const owner = owners.get(userId);
+      if (owner) owners.set(userId, { ...owner, emailEnabled: allowed, unsubscribedAt: allowed ? null : owner.unsubscribedAt });
+      return allowed;
     },
     async claim(_nowMs, limit, workerId) {
       const rows = asRows(await executor.claim({ batch_size: limit, worker: workerId })).map(deliveryFromRow);

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { Suspense } from "react";
-import { createReminder, setReminderEmailPreference, signOut, updateReminder } from "@/app/dashboard/actions";
+import { createReminder, reconcileStoredReminders, setReminderEmailPreference, signOut, updateReminder } from "@/app/dashboard/actions";
+import { emailScheduleLabel } from "@/lib/reminder-sync";
 import { AppsScriptSettings } from "@/components/apps-script-settings";
 import { ThemeChoiceControl } from "@/components/theme-choice";
 import { loadProfile, requireUser } from "@/lib/dashboard-data";
@@ -34,7 +35,8 @@ async function Settings({
   const headerStore = await headers();
   const host = headerStore.get("x-forwarded-host") ?? headerStore.get("host") ?? "localhost:3000";
   const proto = headerStore.get("x-forwarded-proto") ?? "http";
-  const student = profile?.student_profile_json;
+  const reconciled = await reconcileStoredReminders();
+  const student = reconciled ?? profile?.student_profile_json;
   const reminders = student?.reminders ?? [];
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 py-6 sm:px-6">
@@ -45,6 +47,12 @@ async function Settings({
       {notice === "save" ? <p className="text-sm text-warn">The reminder could not be saved.</p> : null}
       {notice === "review" ? <p role="alert" className="text-sm text-warn">That review item could not be linked. The application status was left unchanged.</p> : null}
       {notice === "linked" ? <p className="text-sm text-muted">The recruitment update was linked. The status changes only when the proposed stage is allowed from the current status.</p> : null}
+      {notice === "scheduled" ? <p className="text-sm text-muted">The reminder is saved in the app and the email delivery was scheduled. This screen does not confirm that a message was sent.</p> : null}
+      {notice === "in-app" ? <p className="text-sm text-muted">The reminder is saved in the app. No email was scheduled.</p> : null}
+      {notice === "queue" ? <p role="alert" className="text-sm text-warn">The reminder is saved in the app. Email was not scheduled because the delivery queue could not be confirmed.</p> : null}
+      {notice === "queue-cancel" ? <p role="alert" className="text-sm text-warn">The reminder is saved in the app. Email cancellation could not be confirmed.</p> : null}
+      {notice === "notifications" ? <p className="text-sm text-muted">Reminder email preference saved. Delivery stays in the app.</p> : null}
+      {notice === "notifications-queue" ? <p role="alert" className="text-sm text-warn">The email preference was not saved because the delivery queue could not be confirmed.</p> : null}
       <section>
         <h2 className="text-lg font-semibold">Account</h2>
         <p className="mt-2 text-sm text-muted">{user.email}</p>
@@ -157,7 +165,7 @@ async function Settings({
             <li key={reminder.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div>
                 <p className="text-sm text-ink">{reminder.title}</p>
-                <p className="text-[13px] text-muted">{reminder.kind} · {reminder.dueAt.replace("T", " ")} · {reminder.timezone} · {reminder.status}</p>
+                <p className="text-[13px] text-muted">{reminder.kind} · {reminder.dueAt.replace("T", " ")} · {reminder.timezone} · {reminder.status} · {emailScheduleLabel(reminder.emailSchedule)}</p>
               </div>
               <div className="flex flex-wrap items-start gap-2">
                 <details className="text-sm">

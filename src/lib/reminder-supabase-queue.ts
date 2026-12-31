@@ -20,6 +20,21 @@ function supabaseExecutor(client: SupabaseClient): ReminderSqlExecutor {
       if (error) throw error;
       return data;
     },
+    async replace(args) {
+      const { data, error } = await client.rpc("replace_reminder_delivery", args);
+      if (error) throw error;
+      return data;
+    },
+    async setEmailPreference(args) {
+      const { data, error } = await client.rpc("set_reminder_email_preference", args);
+      if (error) throw error;
+      return data;
+    },
+    async consent(userId) {
+      const { data, error } = await client.rpc("reminder_email_consent", { p_user_id: userId });
+      if (error) throw error;
+      return data === true;
+    },
     async claim(args) {
       const { data, error } = await client.rpc("claim_reminder_deliveries", args);
       if (error) throw error;

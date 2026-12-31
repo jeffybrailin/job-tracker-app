@@ -78,6 +78,45 @@ create policy reminder_delivery_events_select_own
   to authenticated
   using ((select auth.uid()) = user_id);
 
+create table public.reminder_email_preferences (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  email_enabled boolean not null default false,
+  unsubscribed_at timestamptz,
+  updated_at timestamptz not null default now(),
+  constraint reminder_email_preferences_consent_check check (
+    unsubscribed_at is null or email_enabled = false
+  )
+);
+
+alter table public.reminder_email_preferences enable row level security;
+alter table public.reminder_email_preferences force row level security;
+
+revoke all on table public.reminder_email_preferences from public, anon, authenticated;
+grant select on table public.reminder_email_preferences to authenticated;
+grant select, insert, update, delete on table public.reminder_email_preferences to service_role;
+
+create policy reminder_email_preferences_select_own
+  on public.reminder_email_preferences
+  for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+create or replace function public.reminder_email_consent(p_user_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.reminder_email_preferences
+    where user_id = p_user_id
+      and email_enabled
+      and unsubscribed_at is null
+  );
+$$;
+
 create or replace function public.reminder_delivery_event_owner()
 returns trigger
 language plpgsql
@@ -274,6 +313,7 @@ begin
       and due_at is not null
       and due_at <= now()
       and (next_attempt_at is null or next_attempt_at <= now())
+      and public.reminder_email_consent(user_id)
     order by next_attempt_at nulls first, due_at, id
     for update skip locked
     limit lim
@@ -322,6 +362,10 @@ begin
     and status = 'claimed'
     and claim_expires > now()
     and p_status in ('queued', 'in_app', 'sent', 'failed', 'unsubscribed', 'cancelled')
+    and (
+      p_status not in ('sent', 'in_app')
+      or public.reminder_email_consent(public.reminder_deliveries.user_id)
+    )
   returning * into existing;
   if not found then
     return;
@@ -332,6 +376,94 @@ begin
 end;
 $$;
 
+create or replace function public.set_reminder_email_preference(
+  p_user_id uuid,
+  p_email_enabled boolean,
+  p_unsubscribed_at timestamptz
+) returns public.reminder_email_preferences
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  saved public.reminder_email_preferences;
+  enabled boolean := coalesce(p_email_enabled, false) and p_unsubscribed_at is null;
+  existing public.reminder_deliveries;
+begin
+  if p_user_id is null then
+    return null;
+  end if;
+  insert into public.reminder_email_preferences (user_id, email_enabled, unsubscribed_at, updated_at)
+  values (p_user_id, enabled, p_unsubscribed_at, now())
+  on conflict (user_id) do update
+  set email_enabled = excluded.email_enabled,
+      unsubscribed_at = excluded.unsubscribed_at,
+      updated_at = now()
+  returning * into saved;
+  if not enabled then
+    for existing in
+      update public.reminder_deliveries
+      set status = case when p_unsubscribed_at is null then 'cancelled' else 'unsubscribed' end,
+          next_attempt_at = null,
+          claim_token = null,
+          claimed_at = null,
+          claim_expires = null,
+          claim_worker = null,
+          last_error = null,
+          updated_at = now()
+      where user_id = p_user_id
+        and status in ('queued', 'failed', 'claimed')
+      returning *
+    loop
+      insert into public.reminder_delivery_events (user_id, delivery_id, status, reason)
+      values (existing.user_id, existing.id, existing.status, existing.status);
+    end loop;
+  end if;
+  return saved;
+end;
+$$;
+
+create or replace function public.replace_reminder_delivery(
+  p_user_id uuid,
+  p_previous_key text,
+  p_reminder_key text,
+  p_title text,
+  p_due_at timestamptz,
+  p_timezone text
+) returns setof public.reminder_deliveries
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  previous_idem text := left('delivery:' || coalesce(p_previous_key, ''), 180);
+  next_idem text := left('delivery:' || coalesce(p_reminder_key, ''), 180);
+begin
+  if p_user_id is null or p_due_at is null or coalesce(btrim(p_reminder_key), '') = '' then
+    return;
+  end if;
+  if not public.reminder_email_consent(p_user_id) then
+    if coalesce(btrim(p_previous_key), '') <> '' then
+      perform public.cancel_reminder_delivery(p_user_id, previous_idem);
+    end if;
+    return;
+  end if;
+  if coalesce(btrim(p_previous_key), '') <> '' and previous_idem is distinct from next_idem then
+    perform public.cancel_reminder_delivery(p_user_id, previous_idem);
+  end if;
+  return query
+  select *
+  from public.enqueue_reminder_delivery(
+    p_user_id,
+    p_reminder_key,
+    p_title,
+    p_due_at,
+    p_timezone,
+    next_idem
+  );
+end;
+$$;
+
 revoke all on function public.reminder_delivery_event_owner() from public, anon, authenticated;
 revoke all on function public.reminder_account_email(uuid) from public, anon, authenticated;
 revoke all on function public.enqueue_reminder_delivery(uuid, text, text, timestamptz, text, text) from public, anon, authenticated;
@@ -339,6 +471,9 @@ revoke all on function public.cancel_reminder_delivery(uuid, text) from public, 
 revoke all on function public.unsubscribe_reminder_deliveries(uuid) from public, anon, authenticated;
 revoke all on function public.claim_reminder_deliveries(integer, text) from public, anon, authenticated;
 revoke all on function public.settle_reminder_delivery(uuid, uuid, text, integer, timestamptz, text, text) from public, anon, authenticated;
+revoke all on function public.reminder_email_consent(uuid) from public, anon, authenticated;
+revoke all on function public.set_reminder_email_preference(uuid, boolean, timestamptz) from public, anon, authenticated;
+revoke all on function public.replace_reminder_delivery(uuid, text, text, text, timestamptz, text) from public, anon, authenticated;
 
 grant execute on function public.reminder_account_email(uuid) to service_role;
 grant execute on function public.enqueue_reminder_delivery(uuid, text, text, timestamptz, text, text) to service_role;
@@ -346,5 +481,8 @@ grant execute on function public.cancel_reminder_delivery(uuid, text) to service
 grant execute on function public.unsubscribe_reminder_deliveries(uuid) to service_role;
 grant execute on function public.claim_reminder_deliveries(integer, text) to service_role;
 grant execute on function public.settle_reminder_delivery(uuid, uuid, text, integer, timestamptz, text, text) to service_role;
+grant execute on function public.reminder_email_consent(uuid) to service_role;
+grant execute on function public.set_reminder_email_preference(uuid, boolean, timestamptz) to service_role;
+grant execute on function public.replace_reminder_delivery(uuid, text, text, text, timestamptz, text) to service_role;
 
 notify pgrst, 'reload schema';

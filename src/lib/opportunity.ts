@@ -145,6 +145,7 @@ export interface StudentProfile {
   industries: string[];
   onboardingStatus: "" | "completed" | "skipped";
   reminders: ProfileReminder[];
+  reminderSync: ReminderSyncItem[];
   resumeVersions: ResumeVersion[];
   notificationPreferences: NotificationPreferences;
   reminderQueue: DeliveryRecord[];
@@ -157,6 +158,12 @@ export interface ProfileReminder {
   timezone: string;
   kind: "deadline" | "interview" | "assessment" | "follow_up" | "document" | "research";
   status: "open" | "done";
+  emailSchedule?: "in_app" | "scheduled" | "pending" | "cancel_pending";
+}
+
+export interface ReminderSyncItem {
+  op: "cancel";
+  reminderKey: string;
 }
 
 export interface OpportunityFacts {
@@ -228,6 +235,7 @@ export function emptyStudentProfile(): StudentProfile {
     industries: [],
     onboardingStatus: "",
     reminders: [],
+    reminderSync: [],
     resumeVersions: [],
     notificationPreferences: emptyNotificationPreferences(),
     reminderQueue: [],
@@ -273,10 +281,25 @@ export function parseStudentProfile(value: unknown): StudentProfile {
     industries: list("industries"),
     onboardingStatus: row.onboardingStatus === "completed" || row.onboardingStatus === "skipped" ? row.onboardingStatus : "",
     reminders: parseReminders(row.reminders),
+    reminderSync: parseReminderSync(row.reminderSync),
     resumeVersions: parseResumeVersions(row.resumeVersions),
     notificationPreferences: parseNotificationPreferences(row.notificationPreferences),
     reminderQueue: parseReminderQueue(row.reminderQueue),
   };
+}
+
+function parseReminderSync(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  const items = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const reminderKey = typeof row.reminderKey === "string" ? row.reminderKey.trim().slice(0, 180) : "";
+    if (!reminderKey || row.op !== "cancel") continue;
+    items.push({ op: "cancel" as const, reminderKey });
+    if (items.length >= 30) break;
+  }
+  return items;
 }
 
 function parseReminders(value: unknown): ProfileReminder[] {
@@ -292,6 +315,7 @@ function parseReminders(value: unknown): ProfileReminder[] {
     const timezone = typeof row.timezone === "string" ? row.timezone.trim().slice(0, 64) : "UTC";
     const kind = typeof row.kind === "string" && kinds.has(row.kind) ? row.kind : "deadline";
     if (!id || !title || !dueAt) continue;
+    const schedule = row.emailSchedule;
     reminders.push({
       id,
       title,
@@ -299,6 +323,7 @@ function parseReminders(value: unknown): ProfileReminder[] {
       timezone: timezone || "UTC",
       kind: kind as ProfileReminder["kind"],
       status: row.status === "done" ? "done" : "open",
+      emailSchedule: schedule === "scheduled" || schedule === "pending" || schedule === "cancel_pending" || schedule === "in_app" ? schedule : "in_app",
     });
     if (reminders.length >= 30) break;
   }

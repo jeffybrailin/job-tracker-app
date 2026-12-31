@@ -9,6 +9,7 @@ import { attemptDelivery, cancelDelivery, claimDue, compactQueue, enqueueDeliver
 import { authCallbackTarget, ownsRow, OWNED_RESOURCES, sessionGate } from "./account-isolation.ts";
 import { handleReminderWorker, MemoryReminderStore, runReminderBatch } from "./reminder-batch.ts";
 import { createSqlReminderQueue } from "./reminder-queue-sql.ts";
+import { synchronizeReminder } from "./reminder-sync.ts";
 import { parseStudentProfile, withPreservedProfileFields } from "./opportunity.ts";
 import { processReminderQueue, reminderReady, reminderWorkerEnabled } from "./reminder-worker.ts";
 import { addReminder, reminderDeliveryMode, reminderInstant, reminderKey } from "./reminders.ts";
@@ -328,8 +329,8 @@ test("reminder worker processes a fixture queue and stays disabled without a hos
   const ready = Date.parse("2026-12-21T04:00:00.000Z");
   const early = Date.parse("2026-12-21T03:00:00.000Z");
   const store = new MemoryReminderStore();
-  store.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
-  store.registerOwner({ userId: "user-b", recipient: "b@example.com", unsubscribedAt: null });
+  store.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null, emailEnabled: true });
+  store.registerOwner({ userId: "user-b", recipient: "b@example.com", unsubscribedAt: null, emailEnabled: true });
   let sends = 0;
   const deliver = async () => {
     sends += 1;
@@ -397,7 +398,7 @@ test("reminder worker processes a fixture queue and stays disabled without a hos
   assert.equal(sends, 1);
 
   const parallel = new MemoryReminderStore();
-  parallel.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  parallel.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null, emailEnabled: true });
   for (let index = 0; index < 4; index += 1) {
     await parallel.enqueue({
       userId: "user-a",
@@ -423,7 +424,7 @@ test("reminder worker processes a fixture queue and stays disabled without a hos
   assert.ok(parallel.events.some((event) => event.reason === "claim expired"));
 
   const retry = new MemoryReminderStore();
-  retry.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  retry.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null, emailEnabled: true });
   await retry.enqueue({
     userId: "user-a",
     recipient: "a@example.com",
@@ -451,7 +452,7 @@ test("reminder worker processes a fixture queue and stays disabled without a hos
   assert.equal(failures, 1);
 
   const editable = new MemoryReminderStore();
-  editable.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  editable.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null, emailEnabled: true });
   const original = await editable.enqueue({
     userId: "user-a",
     recipient: "a@example.com",
@@ -489,7 +490,7 @@ test("reminder worker processes a fixture queue and stays disabled without a hos
   assert.deepEqual(titles, ["New title"]);
 
   const quiet = new MemoryReminderStore();
-  quiet.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  quiet.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null, emailEnabled: true });
   await quiet.enqueue({
     userId: "user-a",
     recipient: "a@example.com",
@@ -505,7 +506,7 @@ test("reminder worker processes a fixture queue and stays disabled without a hos
   assert.equal(quiet.rows[0].status, "unsubscribed");
 
   const capped = new MemoryReminderStore();
-  capped.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  capped.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null, emailEnabled: true });
   for (let index = 0; index < 3; index += 1) {
     await capped.enqueue({
       userId: "user-a",
@@ -531,6 +532,32 @@ test("reminder worker processes a fixture queue and stays disabled without a hos
   assert.equal(payload.persisted, true);
   assert.equal(payload.queue, "fixture");
   assert.equal(payload.delivered, 1);
+
+  const withheld = new MemoryReminderStore();
+  withheld.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null });
+  await withheld.enqueue({
+    userId: "user-a",
+    recipient: "a@example.com",
+    reminderKey: "interview|No consent|2026-12-21T03:30:00.000Z",
+    title: "No consent",
+    dueAt,
+    timezone,
+    now: "2026-12-21T04:00:00.000Z",
+  });
+  let withheldSends = 0;
+  const blocked = await runReminderBatch({
+    store: withheld,
+    nowMs: ready,
+    workerId: "consent",
+    deliver: async () => {
+      withheldSends += 1;
+      return "sent";
+    },
+  });
+  assert.equal(blocked.delivered, 0);
+  assert.equal(withheldSends, 0);
+  assert.equal(withheld.rows[0].status, "cancelled");
+  assert.equal(withheld.rows[0].lastError, "email consent unverified");
 });
 
 test("sql reminder adapter keeps the server recipient and names its queue", async () => {
@@ -559,6 +586,9 @@ test("sql reminder adapter keeps the server recipient and names its queue", asyn
     },
     async cancel() { return []; },
     async unsubscribe() { return []; },
+    async replace() { return []; },
+    async setEmailPreference() { return undefined; },
+    async consent() { return false; },
     async claim() { return []; },
     async settle() { return []; },
     async accountEmail() { return "a@example.com"; },
@@ -593,6 +623,24 @@ test("sql reminder adapter keeps the server recipient and names its queue", asyn
   assert.equal(payload.queue, "supabase");
   assert.equal(payload.processed, 0);
   assert.equal(sends, 0);
+});
+
+test("email scheduling stays pending when the queue is missing or rejects the write", async () => {
+  const reminder = { title: "Interview", dueAt: "2026-12-21T09:00", timezone: "Asia/Kolkata", kind: "interview" as const };
+  const now = "2026-12-21T04:00:00.000Z";
+  assert.equal(await synchronizeReminder({ queue: null, userId: "user-a", reminder, consent: true, now }), "pending");
+  assert.equal(await synchronizeReminder({ queue: null, userId: "user-a", reminder, consent: false, now }), "in_app");
+  assert.equal(await synchronizeReminder({ queue: null, userId: "user-a", reminder, consent: false, cancelOnly: true, now }), "cancel_pending");
+  const queue = new MemoryReminderStore();
+  queue.registerOwner({ userId: "user-a", recipient: "a@example.com", unsubscribedAt: null, emailEnabled: true });
+  queue.enqueue = async () => {
+    throw new Error("queue down");
+  };
+  assert.equal(await synchronizeReminder({ queue, userId: "user-a", reminder, consent: true, now }), "pending");
+  queue.cancel = async () => {
+    throw new Error("queue down");
+  };
+  assert.equal(await synchronizeReminder({ queue, userId: "user-a", reminder, consent: false, now }), "cancel_pending");
 });
 
 test("session, callback, and profile updates stay isolated", () => {

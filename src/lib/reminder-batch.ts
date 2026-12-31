@@ -31,6 +31,7 @@ export type OwnerRecord = {
   userId: string;
   recipient: string;
   unsubscribedAt: string | null;
+  emailEnabled?: boolean;
 };
 
 export type ReminderBatchResult = {
@@ -56,8 +57,10 @@ export type ReminderQueue = {
   enqueue(draft: ReminderDraft): Promise<{ record: DurableDelivery; duplicate: boolean }>;
   cancel(userId: string, idempotencyKey: string, now: string): Promise<DurableDelivery | null>;
   unsubscribe(userId: string, now: string): Promise<void>;
+  setEmailPreference(input: { userId: string; emailEnabled: boolean; unsubscribedAt: string | null; now: string }): Promise<void>;
   edit(input: { userId: string; previousKey: string; next: ReminderDraft }): Promise<{ record: DurableDelivery; duplicate: boolean }>;
   claim(nowMs: number, limit: number, workerId: string): Promise<DurableDelivery[]>;
+  confirmConsent(userId: string): Promise<boolean>;
   save(record: DurableDelivery, reason: string | null): Promise<boolean>;
 };
 
@@ -161,28 +164,82 @@ export class MemoryReminderStore implements ReminderQueue {
   }
 
   async unsubscribe(userId: string, now: string) {
+    return this.setEmailPreference({ userId, emailEnabled: false, unsubscribedAt: now, now });
+  }
+
+  async setEmailPreference(input: { userId: string; emailEnabled: boolean; unsubscribedAt: string | null; now: string }) {
     return this.exclusive(() => {
-      const owner = this.owners.get(userId);
-      if (owner) this.owners.set(userId, { ...owner, unsubscribedAt: now });
+      const owner = this.owners.get(input.userId);
+      const enabled = input.emailEnabled && !input.unsubscribedAt;
+      this.owners.set(input.userId, {
+        userId: input.userId,
+        recipient: owner?.recipient ?? "",
+        emailEnabled: enabled,
+        unsubscribedAt: input.unsubscribedAt,
+      });
+      if (enabled) return;
       for (const row of this.rows) {
-        if (row.userId !== userId) continue;
+        if (row.userId !== input.userId) continue;
         if (row.status !== "queued" && row.status !== "failed" && row.status !== "claimed") continue;
-        row.status = "unsubscribed";
+        row.status = input.unsubscribedAt ? "unsubscribed" : "cancelled";
         row.nextAttemptAt = null;
         row.claimedAt = null;
         row.claimExpires = null;
         row.claimToken = null;
         row.lastError = null;
-        row.updatedAt = now;
-        this.note(row, "unsubscribed", "unsubscribed", now);
+        row.updatedAt = input.now;
+        this.note(row, row.status, row.status, input.now);
       }
     });
   }
 
-  /** A title edit changes the reminder key, so the previous delivery is cancelled and a new one is queued. */
+  /** Cancel and enqueue share one lock so a claim cannot send the superseded row. */
   async edit(input: { userId: string; previousKey: string; next: ReminderDraft }) {
-    await this.cancel(input.userId, deliveryIdempotencyKey(input.previousKey), input.next.now);
-    return this.enqueue(input.next);
+    return this.exclusive(() => {
+      const now = input.next.now;
+      const previous = deliveryIdempotencyKey(input.previousKey);
+      const nextKey = deliveryIdempotencyKey(input.next.reminderKey);
+      if (previous !== nextKey) {
+        const old = this.rows.find((item) => item.userId === input.userId && item.idempotencyKey === previous);
+        if (old && old.status !== "sent" && old.status !== "in_app" && old.status !== "cancelled") {
+          old.status = "cancelled";
+          old.nextAttemptAt = null;
+          old.claimedAt = null;
+          old.claimExpires = null;
+          old.claimToken = null;
+          old.updatedAt = now;
+          this.note(old, "cancelled", "cancelled", now);
+        }
+      }
+      const existing = this.rows.find((item) => item.userId === input.userId && item.idempotencyKey === nextKey);
+      if (existing) return { record: { ...existing }, duplicate: true };
+      const record: DurableDelivery = {
+        userId: input.next.userId,
+        recipient: input.next.recipient,
+        title: input.next.title,
+        dueAt: input.next.dueAt,
+        timezone: input.next.timezone,
+        id: randomUUID(),
+        claimToken: null,
+        idempotencyKey: nextKey,
+        reminderKey: input.next.reminderKey,
+        status: "queued",
+        attempts: 0,
+        nextAttemptAt: now,
+        lastError: null,
+        updatedAt: now,
+        claimedAt: null,
+        claimExpires: null,
+      };
+      this.rows.push(record);
+      this.note(record, "queued", null, now);
+      return { record: { ...record }, duplicate: false };
+    });
+  }
+
+  async confirmConsent(userId: string) {
+    const owner = this.owners.get(userId);
+    return Boolean(owner && owner.emailEnabled === true && !owner.unsubscribedAt);
   }
 
   async claim(nowMs: number, limit: number, workerId: string): Promise<DurableDelivery[]> {
@@ -231,6 +288,9 @@ export class MemoryReminderStore implements ReminderQueue {
     return this.exclusive(() => {
       const row = this.rows.find((item) => item.userId === record.userId && item.idempotencyKey === record.idempotencyKey);
       if (!row) return false;
+      if (record.status === "sent" || record.status === "in_app") {
+        if (row.status !== "claimed" || !row.claimToken || row.claimToken !== record.claimToken) return false;
+      }
       Object.assign(row, record);
       this.note(row, record.status, reason, record.updatedAt);
       return true;
@@ -278,6 +338,22 @@ export async function runReminderBatch(input: {
         updatedAt: now,
       };
       await input.store.save(stopped, "unsubscribed");
+      result.skipped += 1;
+      continue;
+    }
+    const consent = await input.store.confirmConsent(claimedRow.userId);
+    if (!consent) {
+      const stopped: DurableDelivery = {
+        ...claimedRow,
+        status: owner.unsubscribedAt ? "unsubscribed" : "cancelled",
+        attempts: owner.unsubscribedAt ? claimedRow.attempts : MAX_ATTEMPTS,
+        nextAttemptAt: null,
+        lastError: owner.unsubscribedAt ? null : "email consent unverified",
+        claimedAt: null,
+        claimExpires: null,
+        updatedAt: now,
+      };
+      await input.store.save(stopped, stopped.lastError ?? "email consent unverified");
       result.skipped += 1;
       continue;
     }

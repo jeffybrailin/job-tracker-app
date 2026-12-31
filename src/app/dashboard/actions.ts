@@ -20,6 +20,7 @@ import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExce
 import { confirmReviewedEvent } from "@/lib/mail/recruiting";
 import { addReminder, reminderInstant, reminderKey, timezoneOk } from "@/lib/reminders";
 import { cancelDelivery, deliveryIdempotencyKey, enqueueDelivery, unsubscribe } from "@/lib/reminder-queue";
+import { emailConsentOn, synchronizeEmailPreference, synchronizeReminder, type EmailSchedule } from "@/lib/reminder-sync";
 import { openSupabaseReminderQueue } from "@/lib/reminder-supabase-queue";
 import { isValidProfileUrl, readLink } from "@/lib/profile";
 import {
@@ -758,38 +759,130 @@ export async function saveOnboarding(formData: FormData) {
   redirect(student.onboardingStatus === "skipped" ? "/dashboard" : "/dashboard/live-jobs?category=for-you");
 }
 
-async function mirrorReminder(userId: string, reminder: ProfileReminder, previousKey?: string) {
-  try {
-    const queue = await openSupabaseReminderQueue();
-    if (!queue) return;
-    const now = new Date().toISOString();
-    const next = {
-      userId,
-      recipient: "",
-      reminderKey: reminderKey(reminder),
-      title: reminder.title,
-      dueAt: reminder.dueAt,
-      timezone: reminder.timezone,
-      now,
-    };
-    if (previousKey && previousKey !== next.reminderKey) {
-      await queue.edit({ userId, previousKey, next });
-      return;
-    }
-    await queue.enqueue(next);
-  } catch {
-    return;
-  }
+function scheduleNotice(schedule: EmailSchedule) {
+  if (schedule === "scheduled") return "scheduled";
+  if (schedule === "pending") return "queue";
+  if (schedule === "cancel_pending") return "queue-cancel";
+  return "in-app";
 }
 
-async function cancelMirroredReminder(userId: string, key: string) {
-  try {
-    const queue = await openSupabaseReminderQueue();
-    if (!queue) return;
-    await queue.cancel(userId, deliveryIdempotencyKey(key), new Date().toISOString());
-  } catch {
-    return;
+async function reconcileReminderSync(userId: string, student: ReturnType<typeof parseStudentProfile>) {
+  const pending = student.reminders.some((item) => item.emailSchedule === "pending" || item.emailSchedule === "cancel_pending");
+  if (!pending && student.reminderSync.length === 0) return false;
+  const queue = await openSupabaseReminderQueue();
+  const now = new Date().toISOString();
+  let changed = false;
+  for (const reminder of student.reminders) {
+    if (reminder.emailSchedule !== "pending" && reminder.emailSchedule !== "cancel_pending") continue;
+    const schedule = await synchronizeReminder({
+      queue,
+      userId,
+      reminder,
+      consent: reminder.emailSchedule === "pending" && emailConsentOn(student.notificationPreferences),
+      cancelOnly: reminder.emailSchedule === "cancel_pending",
+      now,
+    });
+    if (schedule !== reminder.emailSchedule) {
+      reminder.emailSchedule = schedule;
+      changed = true;
+    }
   }
+  const left = [];
+  for (const item of student.reminderSync) {
+    const schedule = await synchronizeReminder({
+      queue,
+      userId,
+      reminder: { title: "x", dueAt: "2020-01-01T00:00", timezone: "UTC", kind: "deadline" },
+      previousKey: item.reminderKey,
+      consent: false,
+      cancelOnly: true,
+      now,
+    });
+    if (schedule === "cancel_pending") left.push(item);
+    else changed = true;
+  }
+  if (left.length !== student.reminderSync.length) {
+    student.reminderSync = left;
+    changed = true;
+  }
+  return changed;
+}
+
+async function mirrorReminder(userId: string, student: ReturnType<typeof parseStudentProfile>, reminder: ProfileReminder, previousKey?: string) {
+  const schedule = await synchronizeReminder({
+    queue: await openSupabaseReminderQueue(),
+    userId,
+    reminder,
+    previousKey,
+    consent: emailConsentOn(student.notificationPreferences),
+    now: new Date().toISOString(),
+  });
+  student.reminders = student.reminders.map((item) => (item.id === reminder.id ? { ...item, emailSchedule: schedule } : item));
+  const nextKey = reminderKey(reminder);
+  const previous = previousKey ?? nextKey;
+  if (schedule === "cancel_pending") {
+    rememberCancel(student, previous);
+    if (previous !== nextKey) rememberCancel(student, nextKey);
+  }
+  if (schedule === "in_app" || schedule === "scheduled") {
+    const done = new Set([previous, nextKey]);
+    student.reminderSync = student.reminderSync.filter((item) => !done.has(item.reminderKey));
+  }
+  return schedule;
+}
+
+function rememberCancel(student: ReturnType<typeof parseStudentProfile>, key: string) {
+  if (!key || student.reminderSync.some((item) => item.reminderKey === key)) return;
+  student.reminderSync = [...student.reminderSync, { op: "cancel", reminderKey: key }];
+}
+
+async function provisionalEmailSchedule(consent: boolean): Promise<EmailSchedule> {
+  if (!consent) {
+    const queue = await openSupabaseReminderQueue();
+    return queue ? "cancel_pending" : "in_app";
+  }
+  return "pending";
+}
+
+async function saveScheduleResult(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  student: ReturnType<typeof parseStudentProfile>,
+  existingRaw: unknown,
+  schedule: EmailSchedule,
+  fallback: EmailSchedule,
+) {
+  const message = await saveStudentProfile(supabase, userId, student, existingRaw);
+  return message ? fallback : schedule;
+}
+
+export async function reconcileStoredReminders() {
+  const { supabase, user } = await requireActionUser();
+  const { data, error } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
+  if (error || !data) return null;
+  const student = parseStudentProfile(data.student_profile_json);
+  const changed = await reconcileReminderSync(user.id, student);
+  if (changed) await saveStudentProfile(supabase, user.id, student, data.student_profile_json);
+  return student;
+}
+
+async function cancelMirroredReminder(userId: string, student: ReturnType<typeof parseStudentProfile>, key: string) {
+  const schedule = await synchronizeReminder({
+    queue: await openSupabaseReminderQueue(),
+    userId,
+    reminder: { title: "x", dueAt: "2020-01-01T00:00", timezone: "UTC", kind: "deadline" },
+    previousKey: key,
+    consent: false,
+    cancelOnly: true,
+    now: new Date().toISOString(),
+  });
+  if (schedule === "cancel_pending" && !student.reminderSync.some((item) => item.reminderKey === key)) {
+    student.reminderSync = [...student.reminderSync, { op: "cancel", reminderKey: key }];
+  }
+  if (schedule === "in_app") {
+    student.reminderSync = student.reminderSync.filter((item) => item.reminderKey !== key);
+  }
+  return schedule;
 }
 
 export async function createReminder(formData: FormData) {
@@ -807,6 +900,7 @@ export async function createReminder(formData: FormData) {
   const { data: current, error: readError } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
   if (readError) redirect("/dashboard/settings?notice=save");
   const student = parseStudentProfile(current?.student_profile_json);
+  await reconcileReminderSync(user.id, student);
   const reminder: ProfileReminder = {
     id: crypto.randomUUID(),
     title,
@@ -814,17 +908,20 @@ export async function createReminder(formData: FormData) {
     timezone,
     kind: kind as ProfileReminder["kind"],
     status: "open",
+    emailSchedule: await provisionalEmailSchedule(emailConsentOn(student.notificationPreferences)),
   };
   const saved = addReminder(student.reminders, reminder);
   if (saved.error) redirect(`/dashboard/settings?notice=${saved.error}`);
   student.reminders = saved.reminders;
+  if (reminder.emailSchedule === "cancel_pending") rememberCancel(student, reminderKey(reminder));
   const queued = enqueueDelivery(student.reminderQueue, { reminderKey: reminderKey(reminder), now: new Date().toISOString() });
   student.reminderQueue = queued.queue;
   const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
   if (message) redirect("/dashboard/settings?notice=save");
-  await mirrorReminder(user.id, reminder);
+  const schedule = await mirrorReminder(user.id, student, reminder);
+  const shown = await saveScheduleResult(supabase, user.id, student, current?.student_profile_json, schedule, reminder.emailSchedule ?? "pending");
   revalidatePath("/dashboard/settings");
-  redirect("/dashboard/settings");
+  redirect(`/dashboard/settings?notice=${scheduleNotice(shown)}`);
 }
 
 function internshipBack(formData: FormData) {
@@ -865,18 +962,29 @@ export async function requestProgrammeReminder(formData: FormData) {
   if (readError) redirect(withNotice(back, "save"));
   const student = parseStudentProfile(current?.student_profile_json);
   if (student.notificationPreferences.unsubscribedAt) redirect(withNotice(back, "unsubscribed"));
-  const reminder: ProfileReminder = { id: crypto.randomUUID(), title, dueAt, timezone, kind: "research", status: "open" };
+  await reconcileReminderSync(user.id, student);
+  const reminder: ProfileReminder = {
+    id: crypto.randomUUID(),
+    title,
+    dueAt,
+    timezone,
+    kind: "research",
+    status: "open",
+    emailSchedule: await provisionalEmailSchedule(emailConsentOn(student.notificationPreferences)),
+  };
   const saved = addReminder(student.reminders, reminder);
   if (saved.error) redirect(withNotice(back, saved.error));
   student.reminders = saved.reminders;
+  if (reminder.emailSchedule === "cancel_pending") rememberCancel(student, reminderKey(reminder));
   const queued = enqueueDelivery(student.reminderQueue, { reminderKey: reminderKey(reminder), now: new Date().toISOString() });
   student.reminderQueue = queued.queue;
   const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
   if (message) redirect(withNotice(back, "save"));
-  await mirrorReminder(user.id, reminder);
+  const schedule = await mirrorReminder(user.id, student, reminder);
+  const shown = await saveScheduleResult(supabase, user.id, student, current?.student_profile_json, schedule, reminder.emailSchedule ?? "pending");
   revalidatePath("/dashboard/internships");
   revalidatePath("/dashboard/settings");
-  redirect(withNotice(back, "reminder"));
+  redirect(withNotice(back, shown === "in_app" ? "reminder" : scheduleNotice(shown)));
 }
 
 export async function setReminderEmailPreference(formData: FormData) {
@@ -885,23 +993,26 @@ export async function setReminderEmailPreference(formData: FormData) {
   const { data: current, error: readError } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
   if (readError) redirect("/dashboard/settings?notice=save");
   const student = parseStudentProfile(current?.student_profile_json);
-  if (intent === "unsubscribe") {
-    student.notificationPreferences = unsubscribe(new Date().toISOString());
-  } else if (intent === "in-app") {
-    student.notificationPreferences = { emailEnabled: false, unsubscribedAt: null };
-  } else {
-    redirect("/dashboard/settings?notice=invalid");
-  }
+  const now = new Date().toISOString();
+  const next = intent === "unsubscribe"
+    ? unsubscribe(now)
+    : intent === "in-app"
+      ? { emailEnabled: false, unsubscribedAt: null }
+      : null;
+  if (!next) redirect("/dashboard/settings?notice=invalid");
+  const preference = await synchronizeEmailPreference({
+    queue: await openSupabaseReminderQueue(),
+    userId: user.id,
+    emailEnabled: next.emailEnabled,
+    unsubscribedAt: next.unsubscribedAt,
+    now,
+  });
+  if (preference === "unavailable") redirect("/dashboard/settings?notice=notifications-queue");
+  student.notificationPreferences = next;
+  student.reminders = student.reminders.map((item) => ({ ...item, emailSchedule: "in_app" }));
+  student.reminderSync = [];
   const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
   if (message) redirect("/dashboard/settings?notice=save");
-  if (intent === "unsubscribe" && student.notificationPreferences.unsubscribedAt) {
-    try {
-      const queue = await openSupabaseReminderQueue();
-      if (queue) await queue.unsubscribe(user.id, student.notificationPreferences.unsubscribedAt);
-    } catch {
-      // The saved preference remains. A down queue must not send.
-    }
-  }
   revalidatePath("/dashboard/settings");
   redirect("/dashboard/settings?notice=notifications");
 }
@@ -974,6 +1085,7 @@ export async function updateReminder(formData: FormData) {
   const { data: current, error: readError } = await supabase.from("profiles").select("student_profile_json").eq("user_id", user.id).maybeSingle();
   if (readError) redirect("/dashboard/settings?notice=save");
   const student = parseStudentProfile(current?.student_profile_json);
+  await reconcileReminderSync(user.id, student);
   if (intent === "edit") {
     const title = String(formData.get("title") ?? "").trim().slice(0, 140);
     const dueAt = String(formData.get("due_at") ?? "").trim().slice(0, 40);
@@ -984,20 +1096,31 @@ export async function updateReminder(formData: FormData) {
       redirect("/dashboard/settings?notice=invalid");
     }
     const previousKey = reminderKey(target);
-    const next: ProfileReminder = { ...target, title, dueAt, timezone, kind: kind as ProfileReminder["kind"] };
+    const next: ProfileReminder = {
+      ...target,
+      title,
+      dueAt,
+      timezone,
+      kind: kind as ProfileReminder["kind"],
+      emailSchedule: await provisionalEmailSchedule(emailConsentOn(student.notificationPreferences)),
+    };
     const duplicate = next.status === "open" && student.reminders.some((item) => item.id !== id && item.status === "open" && reminderKey(item) === reminderKey(next));
     if (duplicate) redirect("/dashboard/settings?notice=duplicate");
     const now = new Date().toISOString();
+    const nextKey = reminderKey(next);
+    if (previousKey !== nextKey || next.emailSchedule === "cancel_pending") rememberCancel(student, previousKey);
+    if (next.emailSchedule === "cancel_pending" && previousKey !== nextKey) rememberCancel(student, nextKey);
     student.reminders = student.reminders.map((item) => (item.id === id ? next : item));
     student.reminderQueue = enqueueDelivery(
       cancelDelivery(student.reminderQueue, deliveryIdempotencyKey(previousKey), now),
-      { reminderKey: reminderKey(next), now },
+      { reminderKey: nextKey, now },
     ).queue;
     const edited = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
     if (edited) redirect("/dashboard/settings?notice=save");
-    await mirrorReminder(user.id, next, previousKey);
+    const schedule = await mirrorReminder(user.id, student, next, previousKey);
+    const shown = await saveScheduleResult(supabase, user.id, student, current?.student_profile_json, schedule, next.emailSchedule ?? "pending");
     revalidatePath("/dashboard/settings");
-    redirect("/dashboard/settings");
+    redirect(`/dashboard/settings?notice=${scheduleNotice(shown)}`);
   }
   const target = student.reminders.find((item) => item.id === id);
   if (!target || !["delete", "done", "open"].includes(intent)) redirect("/dashboard/settings?notice=invalid");
@@ -1011,17 +1134,28 @@ export async function updateReminder(formData: FormData) {
     if (intent === "delete") return [];
     return [{ ...reminder, status: intent === "done" ? "done" as const : "open" as const }];
   });
+  const reopened = { ...target, status: "open" as const, emailSchedule: await provisionalEmailSchedule(emailConsentOn(student.notificationPreferences)) };
   if (intent === "delete" || intent === "done") {
     student.reminderQueue = cancelDelivery(student.reminderQueue, deliveryIdempotencyKey(targetKey), now);
+    rememberCancel(student, targetKey);
   } else {
+    student.reminders = student.reminders.map((reminder) => (reminder.id === id ? reopened : reminder));
+    if (reopened.emailSchedule === "cancel_pending") rememberCancel(student, targetKey);
     student.reminderQueue = enqueueDelivery(student.reminderQueue, { reminderKey: targetKey, now }).queue;
   }
   const message = await saveStudentProfile(supabase, user.id, student, current?.student_profile_json);
   if (message) redirect("/dashboard/settings?notice=save");
-  if (intent === "delete" || intent === "done") await cancelMirroredReminder(user.id, targetKey);
-  else await mirrorReminder(user.id, { ...target, status: "open" });
+  const schedule = intent === "delete" || intent === "done"
+    ? await cancelMirroredReminder(user.id, student, targetKey)
+    : await mirrorReminder(user.id, student, reopened);
+  if (intent === "done") {
+    const emailSchedule: EmailSchedule = schedule === "cancel_pending" ? "cancel_pending" : "in_app";
+    student.reminders = student.reminders.map((reminder) => (reminder.id === id ? { ...reminder, emailSchedule } : reminder));
+  }
+  const fallback: EmailSchedule = intent === "open" ? (reopened.emailSchedule ?? "pending") : "cancel_pending";
+  const shown = await saveScheduleResult(supabase, user.id, student, current?.student_profile_json, schedule, fallback);
   revalidatePath("/dashboard/settings");
-  redirect("/dashboard/settings");
+  redirect(`/dashboard/settings?notice=${scheduleNotice(shown)}`);
 }
 
 async function requireActionUser() {

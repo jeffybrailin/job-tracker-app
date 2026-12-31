@@ -10,7 +10,7 @@
     "test": "node --experimental-strip-types --test src/lib/application-status.test.ts src/lib/product-integrity.test.ts src/lib/opportunity.test.ts src/lib/health.test.ts src/lib/career.test.ts src/lib/career-platform.test.ts src/lib/home-queues.test.ts src/lib/finish.test.ts src/lib/mail/recruiting.test.ts",
     "typecheck": "next typegen && tsc --noEmit",
     "test:e2e": "playwright test",
-    "test:reminder-db": "node --experimental-strip-types scripts/reminder-queue.integration.test.ts"
+    "test:reminder-db": "node --experimental-strip-types scripts/reminder-queue.integration.test.ts && node --experimental-strip-types scripts/account-isolation.integration.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

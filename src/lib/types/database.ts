@@ -102,6 +102,7 @@ export interface StudentProfile {
   resumeVersions: ResumeVersion[];
   notificationPreferences: NotificationPreferences;
   reminderQueue: DeliveryRecord[];
+  reminderSync: { op: "cancel"; reminderKey: string }[];
 }
 
 export interface ProfileReminder {
@@ -111,6 +112,7 @@ export interface ProfileReminder {
   timezone: string;
   kind: "deadline" | "interview" | "assessment" | "follow_up" | "document" | "research";
   status: "open" | "done";
+  emailSchedule?: "in_app" | "scheduled" | "pending" | "cancel_pending";
 }
 
 export interface Profile {

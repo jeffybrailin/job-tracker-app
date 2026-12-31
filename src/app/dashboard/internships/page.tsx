@@ -127,6 +127,9 @@ async function Internships({ searchParams }: { searchParams: Promise<Record<stri
       </nav>
       {notice === "saved" ? <p className="mt-3 text-sm text-muted">Saved. An upcoming programme is not an application.</p> : null}
       {notice === "reminder" ? <p className="mt-3 text-sm text-muted">Reminder saved in the app. No email was sent.</p> : null}
+      {notice === "scheduled" ? <p className="mt-3 text-sm text-muted">Reminder saved in the app. Email was scheduled. This screen does not confirm that a message was sent.</p> : null}
+      {notice === "queue" ? <p className="mt-3 text-sm text-warn">Reminder saved in the app. Email was not scheduled because the delivery queue could not be confirmed.</p> : null}
+      {notice === "queue-cancel" ? <p className="mt-3 text-sm text-warn">Reminder saved in the app. Email cancellation could not be confirmed.</p> : null}
       {notice === "no-date" ? <p className="mt-3 text-sm text-muted">No opening or closing day is stored, so no reminder was created.</p> : null}
       {notice === "unsubscribed" ? <p className="mt-3 text-sm text-muted">Reminder email is unsubscribed. The in-app list was not changed.</p> : null}
       <form className="mt-4 flex flex-wrap items-end gap-3 text-sm" method="get">
