@@ -101,7 +101,7 @@ async function Internships({ searchParams }: { searchParams: Promise<Record<stri
     : request.order("last_verified_at", { ascending: false, nullsFirst: false });
   const { data, error } = await request.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
   if (error) {
-    return <p className="mx-auto max-w-3xl px-4 py-10 text-sm" role="alert">The internship list could not be loaded.</p>;
+    return <p className="mx-auto max-w-5xl px-4 py-10 text-sm" role="alert">The internship list could not be loaded.</p>;
   }
   const rows = (data ?? []).map((row) => ({
     ...row,
@@ -113,17 +113,17 @@ async function Internships({ searchParams }: { searchParams: Promise<Record<stri
   }));
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
       <PageHeader
         title="International internships"
-        description="Stored research and internship listings. Upcoming calls are announced and are not confirmed open. The default list keeps a named country other than India."
+        description="Explore programmes abroad. Check eligibility and deadlines on the official site."
       />
       <nav aria-label="Internship filters" className="mt-4 flex flex-wrap gap-2 text-sm">
-        <Link href="/dashboard/internships?window=upcoming&scope=all" className="rounded-[9px] bg-surface px-3 py-1.5 text-ink">Upcoming programmes</Link>
-        <Link href="/dashboard/internships?funding=fully_funded" className="rounded-[9px] bg-surface px-3 py-1.5 text-ink">Fully funded</Link>
-        <Link href="/dashboard/internships?degree=undergraduate" className="rounded-[9px] bg-surface px-3 py-1.5 text-ink">Undergraduate eligible</Link>
-        <Link href="/dashboard/internships?scope=international" className="rounded-[9px] bg-surface px-3 py-1.5 text-ink">International applications</Link>
-        <Link href="/dashboard/internships?sort=deadline&calendar=1" className="rounded-[9px] bg-surface px-3 py-1.5 text-ink">Deadline calendar</Link>
+        <Link href="/dashboard/internships?window=upcoming&scope=all" className="rounded-xl bg-primary-soft px-3 py-2 font-medium text-primary hover:underline">Upcoming programmes</Link>
+        <Link href="/dashboard/internships?funding=fully_funded" className="rounded-xl bg-primary-soft px-3 py-2 font-medium text-primary hover:underline">Fully funded</Link>
+        <Link href="/dashboard/internships?degree=undergraduate" className="rounded-xl bg-primary-soft px-3 py-2 font-medium text-primary hover:underline">Undergraduate eligible</Link>
+        <Link href="/dashboard/internships?scope=international" className="rounded-xl bg-primary-soft px-3 py-2 font-medium text-primary hover:underline">International applications</Link>
+        <Link href="/dashboard/internships?sort=deadline&calendar=1" className="rounded-xl bg-primary-soft px-3 py-2 font-medium text-primary hover:underline">Deadline calendar</Link>
       </nav>
       {notice === "saved" ? <p className="mt-3 text-sm text-muted">Saved. An upcoming programme is not an application.</p> : null}
       {notice === "reminder" ? <p className="mt-3 text-sm text-muted">Reminder saved in the app. No email was sent.</p> : null}
@@ -132,7 +132,7 @@ async function Internships({ searchParams }: { searchParams: Promise<Record<stri
       {notice === "queue-cancel" ? <p className="mt-3 text-sm text-warn">Reminder saved in the app. Email cancellation could not be confirmed.</p> : null}
       {notice === "no-date" ? <p className="mt-3 text-sm text-muted">No opening or closing day is stored, so no reminder was created.</p> : null}
       {notice === "unsubscribed" ? <p className="mt-3 text-sm text-muted">Reminder email is unsubscribed. The in-app list was not changed.</p> : null}
-      <form className="mt-4 flex flex-wrap items-end gap-3 text-sm" method="get">
+      <form className="mt-4 flex flex-wrap items-end gap-3 rounded-2xl border border-rule bg-card p-4 text-sm" method="get">
         <label>Search titles
           <input name="q" defaultValue={q} className="mt-1 block h-10 rounded-[9px] border border-rule bg-card px-3" />
         </label>
@@ -151,12 +151,12 @@ async function Internships({ searchParams }: { searchParams: Promise<Record<stri
             <option value="deadline">Deadline</option>
           </select>
         </label>
-        <button className="h-10 rounded-[9px] border border-rule px-3" type="submit">Apply</button>
+        <button className="h-10 rounded-xl bg-primary px-5 font-semibold text-on-primary" type="submit">Apply filters</button>
       </form>
       <p className="mt-4 text-sm text-muted">
         {rows.length === 0
-          ? "No stored rows match this page. Listings without a country are omitted. Nothing here promises eligibility or selection."
-          : `Showing ${rows.length} stored rows on page ${page}. An upcoming row is not counted as open. Nothing here promises eligibility or selection.`}
+          ? "No stored rows match this page. Try a different title or status."
+          : `${rows.length} programmes · Page ${page} · Upcoming programmes open later.`}
       </p>
       {calendar ? <DeadlineCalendar rows={rows} /> : null}
       {WINDOWS.map((window) => {
@@ -165,29 +165,32 @@ async function Internships({ searchParams }: { searchParams: Promise<Record<stri
         return (
           <section key={window} className="mt-8">
             <h2 className="text-lg font-semibold text-ink">{WINDOW_LABEL[window]} · {group.length}</h2>
-            <ul className="mt-3 divide-y divide-rule border-y border-rule">
+            <ul className="mt-3 grid gap-4 sm:grid-cols-2">
               {group.map((row) => {
                 const link = httpsLink(row.official_source_url) || httpsLink(row.apply_url);
                 const verified = row.last_verified_at || row.health_checked_at;
                 return (
-                  <li key={row.id} className="py-4 text-sm">
-                    <Link href={`/dashboard/live-jobs/${row.id}`} className="text-[15px] font-medium text-ink">{row.title}</Link>
+                  <li key={row.id} className="rounded-2xl border border-rule bg-card p-5 text-sm hover:border-primary/50">
+                    <Link href={`/dashboard/live-jobs/${row.id}`} className="text-base font-bold text-ink">{row.title}</Link>
                     <p className="mt-1 text-muted">{row.company} · {row.country}</p>
-                    <dl className="mt-2 grid gap-1 text-[13px] text-muted">
-                      <div>Duration: {row.duration_text || "not stated"}.</div>
+                    <div className="mt-3 grid gap-2 text-[13px] text-muted">
+                      {row.duration_text && <div>{row.duration_text}</div>}
                       <div>{indiaEligibilityText(row.eligibility_for_india)}</div>
                       <div>Funding: {fundingText(row)}.</div>
+                      <div className="font-medium text-ink">{row.application_deadline ? `Apply by ${row.application_deadline.slice(0, 10)}` : "Deadline not listed"}</div>
+                      <details><summary className="cursor-pointer text-primary">Dates and support</summary>
                       <div>Accommodation: {row.accommodation_support || "not stated"}. Travel: {row.travel_support || "not stated"}.</div>
                       <div>Opens: {row.program_start_date ? row.program_start_date.slice(0, 10) : "not stated"}. Deadline: {row.application_deadline ? row.application_deadline.slice(0, 10) : "not stated"}.</div>
                       <div>Published: {row.published_at ? row.published_at.slice(0, 10) : "not stated"}. First stored: {row.discovered_at ? row.discovered_at.slice(0, 10) : "not stated"}.</div>
                       <div>Last verified: {verified ? verified.slice(0, 16).replace("T", " ") + " UTC" : "not recorded"}.</div>
+                      </details>
                       {row.availability_state === "closing_soon" ? <div>Closing soon on the stored deadline.</div> : null}
-                    </dl>
-                    <div className="mt-2 flex flex-wrap gap-3">
+                    </div>
+                    <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-rule pt-3">
                       <form action={bookmarkUpcoming}>
                         <input type="hidden" name="job_id" value={row.id} />
                         <input type="hidden" name="window" value={windowFilter === "all" ? "" : windowFilter} />
-                        <button type="submit" className="text-primary">Save</button>
+                        <button type="submit" className="rounded-lg bg-primary px-4 py-2 font-semibold text-on-primary">Save</button>
                       </form>
                       {row.program_start_date || row.application_deadline ? (
                         <form action={requestProgrammeReminder}>
@@ -226,7 +229,7 @@ function DeadlineCalendar({ rows }: { rows: { id: string; title: string; applica
     <section className="mt-6">
       <h2 className="text-lg font-semibold text-ink">Deadline calendar</h2>
       <p className="mt-1 text-sm text-muted">Months on this page only. A blank deadline stays not stated.</p>
-      <ul className="mt-3 divide-y divide-rule border-y border-rule text-sm">
+      <ul className="mt-3 grid gap-4 sm:grid-cols-2 text-sm">
         {[...groups.entries()].map(([month, items]) => (
           <li key={month} className="py-3">
             <p className="font-medium text-ink">{month}</p>

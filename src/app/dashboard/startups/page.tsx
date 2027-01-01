@@ -56,20 +56,20 @@ async function Startups() {
   const directory = dedupeStartups(rows);
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
       <PageHeader
         title="Startup hiring"
-        description="Only organizations stored as startups. A job label does not move an employer onto this list."
+        description="Explore startups and visit their careers pages."
       />
       <p className="mt-4 text-sm text-muted">
         {directory.length === 0
-          ? "No stored organization has startup evidence. Employers stay off this list."
-          : `${directory.length} stored startup organizations. Fresher, internship, and remote counts use at most 1,000 of their job rows. Hiring now uses the verified opening count.`}
+          ? "No startups to show yet."
+          : `${directory.length} startups · Role breakdown based on up to 1,000 listings.`}
       </p>
-      <ul className="mt-6 divide-y divide-rule border-y border-rule">
+      <ul className="mt-6 grid gap-4 sm:grid-cols-2">
         {directory.map((row) => (
-          <li key={row.name} className="py-4 text-sm">
-            <h2 className="text-[15px] font-medium text-ink">{row.name}</h2>
+          <li key={row.name} className="rounded-2xl border border-rule bg-card p-5 text-sm hover:border-primary/50">
+            <h2 className="text-base font-bold text-ink">{row.name}</h2>
             <p className="mt-1 text-muted">{[row.industry, row.location].filter(Boolean).join(" · ") || "Industry and location are not stored."}</p>
             <p className="mt-2 text-[13px] text-muted">{hiringStatus(row.openVacancies)}</p>
             <p className="text-[13px] text-muted">Fresher roles in this sample: {row.fresher}. Internships: {row.internships}. Remote: {row.remote}.</p>

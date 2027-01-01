@@ -1,3 +1,4 @@
+import { Sprout } from "lucide-react";
 import { Suspense } from "react";
 import { LandingPreview } from "@/components/landing-preview";
 import { SignInPanel } from "@/components/sign-in-panel";
@@ -5,20 +6,19 @@ import { supabaseConfigured } from "@/lib/supabase/env";
 
 export default function HomePage() {
   return (
-    <main className="grid min-h-full flex-1 lg:grid-cols-2">
-      <section className="border-b border-rule px-6 py-12 sm:px-10 lg:border-b-0 lg:border-r lg:px-14 lg:py-16">
-        <p className="font-wordmark text-[28px] font-semibold leading-snug text-ink">Grow Track</p>
-        <h1 className="mt-8 max-w-xl text-[2.5rem] font-semibold leading-tight tracking-tight text-ink sm:text-[3.25rem]">
-          Save roles and track the applications you actually submit.
+    <main className="mx-auto grid min-h-dvh w-full max-w-[1600px] items-center gap-6 p-4 sm:p-8 lg:grid-cols-[1.15fr_1fr] lg:gap-x-10">
+      <section className="relative isolate flex flex-col justify-center overflow-hidden rounded-3xl bg-[#224fdb] px-6 py-8 text-white sm:p-10 lg:min-h-[calc(100dvh-4rem)] lg:px-14 lg:pb-64">
+        <p className="flex items-center gap-2 font-wordmark text-xl font-extrabold tracking-tight"><Sprout size={28} aria-hidden />Grow Track</p>
+        <h1 className="mt-8 max-w-lg font-wordmark text-4xl leading-[1.09] font-extrabold tracking-tight sm:text-5xl xl:text-6xl">
+          Find your next job.<br /><span className="text-[#87ffe0]">Track every step.</span>
         </h1>
-        <p className="mt-4 max-w-md text-[15px] leading-6 text-muted">
-          Find openings, keep a resume on file, and attach recruitment email when it clearly matches
-          a role. Grow Track does not mark a job applied just because you opened it.
+        <p className="mt-5 max-w-md text-base leading-relaxed text-blue-50 sm:text-lg">
+          Discover internships and jobs, check your resume against a role and follow each application in one place.
         </p>
-        <LandingPreview />
+        <div aria-hidden className="absolute right-0 bottom-0 -z-10 hidden h-60 w-full bg-[url('/flight.svg')] bg-contain bg-right-bottom bg-no-repeat lg:block" />
       </section>
-      <section className="flex items-center px-6 py-12 sm:px-10 lg:px-14">
-        <div className="w-full max-w-md">
+      <section className="mx-auto w-full max-w-md">
+        <div>
           <Suspense fallback={<p className="text-sm text-muted">Loading sign in…</p>}>
             {supabaseConfigured() ? <SignInPanel /> : (
               <section className="rounded-xl border border-rule bg-card p-6 sm:p-8">
@@ -28,6 +28,7 @@ export default function HomePage() {
             )}
           </Suspense>
         </div>
+        <LandingPreview />
       </section>
     </main>
   );

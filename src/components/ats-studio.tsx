@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { profileCorpus } from "@/lib/ats/score";
 import { useResumeVersion } from "@/app/dashboard/actions";
 import { ResumeUpload } from "@/components/resume-upload";
 import { Button } from "@/components/ui/button";
@@ -60,9 +61,15 @@ export function AtsStudio({
   const [assist, setAssist] = useState(false);
 
   function chooseJob(id: string) {
+    setResult(null);
     setSelectedJob(id);
     const job = jobs.find((item) => item.id === id);
-    if (!job) return;
+    if (!job) {
+      setTargetCompany("");
+      setTargetRole("");
+      setJd("");
+      return;
+    }
     setTargetCompany(job.company);
     setTargetRole(job.title);
     setJd(
@@ -126,26 +133,23 @@ export function AtsStudio({
     ? [result.tailored_summary, "", ...result.bullets.map((bullet) => bullet.after)].join("\n")
     : "";
 
+  const hasEvidence = Boolean(profileCorpus(currentResume, github).trim());
+  const hasResume = Boolean(currentResume.summary || currentResume.skills.length || currentResume.experience.length || currentResume.projects.length || currentResume.education.length);
   return (
-    <div className="space-y-5">
-      <ol className="grid gap-2 text-[13px] text-muted sm:grid-cols-3">
-        <li>1. Upload the PDF you want compared.</li>
-        <li>2. Choose a saved role or paste a description.</li>
-        <li>3. Read the estimate. It is not an employer score.</li>
-      </ol>
-      <section className="rounded-[10px] border border-rule bg-card p-5">
-        <h2 className="text-lg font-semibold text-ink">Current resume</h2>
-        <p className="mt-1 text-sm text-muted">
-          {currentResume.summary
-            ? currentResume.summary
-            : "No resume is stored yet. Upload a PDF to fill this in."}
-        </p>
+    <div className="grid items-start gap-5 lg:grid-cols-2">
+      <section className="min-w-0 rounded-2xl border border-rule bg-card p-5">
+        <h2 className="mb-4 flex items-center gap-3 text-lg font-bold"><Step>1</Step>{hasResume ? "Your resume" : "Upload your resume"}</h2>
+        <ResumeUpload allowAi onImported={(next) => { setCurrentResume(next); setResult(null); router.refresh(); }} />
+        {hasResume && <div className="mt-5 border-t border-rule pt-4">
+          <h3 className="text-sm font-semibold text-fresh">Current resume</h3>
+          <p className="mt-1 text-sm text-muted">{currentResume.summary}</p>
         {currentResume.skills.length > 0 ? (
           <p className="mt-3 text-[13px] text-muted">{currentResume.skills.slice(0, 12).join(" · ")}</p>
         ) : null}
         <ul className="mt-3 space-y-1 text-[13px] text-muted">
           {resumeReadability(currentResume).map((note) => <li key={note}>{note}</li>)}
         </ul>
+        </div>}
         {versions.length > 0 ? (
           <div className="mt-4">
             <h3 className="text-sm font-semibold text-ink">Saved versions</h3>
@@ -163,15 +167,11 @@ export function AtsStudio({
             <p className="mt-2 text-[13px] text-muted">Using a version restores that extracted copy. It does not change the other copies.</p>
           </div>
         ) : null}
-        <div className="mt-4">
-          <ResumeUpload allowAi onImported={(next) => { setCurrentResume(next); setResult(null); router.refresh(); }} />
-        </div>
       </section>
-      <div className="grid gap-5 xl:grid-cols-2">
-        <section className="rounded-[10px] border border-rule bg-card p-5">
-          <h2 className="text-lg font-semibold text-ink">Role to compare</h2>
+      <section className="min-w-0 rounded-2xl border border-rule bg-card p-5">
+          <h2 className="flex items-center gap-3 text-lg font-bold"><Step>2</Step>Choose a job</h2>
           <label className="mt-4 block text-sm text-ink">
-            Job from Explore
+            Select a listing
             <select
               value={selectedJob}
               onChange={(event) => chooseJob(event.target.value)}
@@ -183,23 +183,25 @@ export function AtsStudio({
               ))}
             </select>
           </label>
-          <label className="mt-3 block text-sm">Company
+          <div className="grid grid-cols-2 gap-3">
+          <label className="mt-3 block min-w-0 text-sm">Company
             <input value={targetCompany} onChange={(event) => setTargetCompany(event.target.value)} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
           </label>
           <label className="mt-3 block text-sm">Role
             <input value={targetRole} onChange={(event) => setTargetRole(event.target.value)} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
           </label>
+          </div>
           <label className="mt-3 block text-sm">Job description
-            <textarea value={jd} onChange={(event) => setJd(event.target.value)} rows={10} className="mt-1 w-full rounded-[9px] border border-rule bg-paper px-3 py-2 text-sm leading-6" />
+            <textarea value={jd} onChange={(event) => { setJd(event.target.value); setResult(null); }} rows={5} placeholder="Paste the job requirements here…" className="mt-1 w-full rounded-[9px] border border-rule bg-paper px-3 py-2 text-sm leading-6" />
           </label>
           <label className="mt-3 flex items-start gap-2 text-sm text-muted">
             <input className="mt-1" type="checkbox" checked={assist} onChange={(event) => setAssist(event.target.checked)} />
-            Optional: send relevant resume text and this job description to Gemini for draft wording. The match score is calculated locally either way.
+            Share relevant resume text and this description with Gemini for writing suggestions (optional).
           </label>
-          <Button type="button" className="mt-4" loading={pending} disabled={jd.trim().length < 40} onClick={score}>
+          <Button type="button" className="mt-4 w-full" loading={pending} disabled={!hasEvidence || jd.trim().length < 40} onClick={score}>
             Analyze resume
           </Button>
-          {jd.trim().length < 40 ? <p className="mt-2 text-[13px] text-muted">Add a description of at least a few sentences.</p> : null}
+          {!hasEvidence || jd.trim().length < 40 ? <p className="mt-2 text-[13px] text-muted">{!hasEvidence ? "Import a resume with skills or experience first." : "Enter at least 40 characters in the job description."}</p> : null}
           {result?.error ? <p className="mt-3 text-sm text-stale" role="alert">{result.error}</p> : null}
           {github.repos.length > 0 ? (
             <p className="mt-4 text-[13px] text-muted">
@@ -207,11 +209,11 @@ export function AtsStudio({
             </p>
           ) : null}
         </section>
-        <section className="rounded-[10px] border border-rule bg-card p-5">
-          <h2 className="text-lg font-semibold text-ink">Estimated match</h2>
-          <p className="mt-2 text-2xl font-semibold text-ink">{result && !result.error ? result.ats_score : "—"}</p>
-          <p className="mt-2 max-w-md text-[13px] leading-5 text-muted">
-            This number is an estimate from the resume text stored here. It is not a score from an employer system, and missing keywords are not instructions to invent experience.
+        <section aria-live="polite" className="min-w-0 rounded-2xl border border-rule bg-card p-5 lg:col-span-2">
+          <h2 className="flex items-center gap-3 text-lg font-bold"><Step>3</Step>Estimated match</h2>
+          {result && !result.error ? <p className="mt-4 text-3xl font-bold text-primary">{result.ats_score}/100</p> : null}
+          <p className="mt-2 text-sm text-muted">
+            {result && !result.error ? "This is Grow Track’s estimate. Only add skills you can demonstrate." : "Analyze your resume to see matching keywords, gaps and suggested edits."}
           </p>
           {result && !result.error ? (
             <>
@@ -245,11 +247,12 @@ export function AtsStudio({
                 {copied ? <span className="text-xs text-fresh">Copied {copied}</span> : null}
               </div>
             </>
-          ) : (
-            <p className="mt-6 text-sm text-muted">The estimate appears after you compare a description with the stored resume.</p>
-          )}
+          ) : null}
         </section>
-      </div>
     </div>
   );
+}
+
+function Step({ children }: { children: string }) {
+  return <span className="inline-grid size-8 place-items-center rounded-full bg-primary-soft text-sm font-bold text-primary">{children}</span>;
 }

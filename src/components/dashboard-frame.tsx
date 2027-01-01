@@ -6,9 +6,12 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import {
   Bell,
   Briefcase,
-  Building2,
   FileText,
-  Globe,
+  GraduationCap,
+  Rocket,
+  Sun,
+  Moon,
+  Monitor,
   LayoutDashboard,
   Mail,
   Menu,
@@ -39,8 +42,8 @@ import {
 const icons: Record<(typeof NAV_ITEMS)[number]["href"], LucideIcon> = {
   "/dashboard": LayoutDashboard,
   "/dashboard/live-jobs": Search,
-  "/dashboard/internships": Globe,
-  "/dashboard/startups": Building2,
+  "/dashboard/internships": GraduationCap,
+  "/dashboard/startups": Rocket,
   "/dashboard/tracker": Briefcase,
   "/dashboard/copilot": MessagesSquare,
   "/dashboard/ats-studio": FileText,
@@ -189,20 +192,18 @@ export function DashboardFrame({
     .toUpperCase() || "GT";
 
   return (
-    <div className="flex h-screen min-w-0 overflow-hidden bg-paper text-ink">
+    <div className="flex h-dvh min-w-0 overflow-hidden bg-paper text-ink">
       <aside
-        className={`hidden h-screen shrink-0 flex-col border-r border-rule bg-card transition-[width] duration-200 ease-out motion-reduce:transition-none lg:flex ${collapsed ? "w-[68px]" : "w-[240px]"}`}
+        className={`hidden h-dvh shrink-0 flex-col border-r border-rule bg-card transition-[width] duration-200 ease-out motion-reduce:transition-none lg:flex ${collapsed ? "w-[68px]" : "w-[240px]"}`}
       >
-        <div className={`flex h-14 items-center ${collapsed ? "justify-center" : "px-4"}`}>
+        <div className={`flex h-16 shrink-0 items-center ${collapsed ? "justify-center" : "px-4"}`}>
           <Link href="/dashboard" aria-label="Grow Track" className="flex min-w-0 items-center gap-2.5">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary"><Sprout className="size-4" aria-hidden /></span>
-            {collapsed ? null : <span className="truncate font-wordmark text-[15px] font-semibold">Grow Track</span>}
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#214fdd] text-white"><Sprout className="size-6" aria-hidden /></span>
+            {collapsed ? null : <span className="truncate font-wordmark text-xl font-extrabold tracking-tight">Grow Track</span>}
           </Link>
         </div>
-        <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2" aria-label="Dashboard navigation">
-          {NAV_ITEMS.map((link) => (
-            <NavLink key={link.href} href={link.href} label={link.label} pathname={pathname} collapsed={collapsed} />
-          ))}
+        <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3" aria-label="Dashboard navigation">
+          <MenuLinks pathname={pathname} collapsed={collapsed} />
         </nav>
         <div className="border-t border-rule p-2">
           <Button
@@ -224,45 +225,46 @@ export function DashboardFrame({
         <div className="fixed inset-0 z-50 lg:hidden">
           <button type="button" className="absolute inset-0 bg-ink/40" tabIndex={-1} aria-label="Close navigation" onClick={() => setDrawer(false)} />
           <aside ref={drawerRef} role="dialog" aria-modal="true" aria-label="Navigation" className="relative flex h-full w-[min(86vw,280px)] flex-col border-r border-rule bg-card">
-            <div className="flex h-14 items-center justify-between px-4">
-              <span className="font-wordmark text-[15px] font-semibold">Grow Track</span>
+            <div className="flex h-16 shrink-0 items-center justify-between px-4">
+              <span className="font-wordmark text-xl font-extrabold tracking-tight">Grow Track</span>
               <Button variant="icon" aria-label="Close navigation" icon={<X className="size-4" />} onClick={() => setDrawer(false)}>
                 Close
               </Button>
             </div>
-            <nav className="flex flex-col gap-0.5 px-2" aria-label="Mobile navigation">
-              {NAV_ITEMS.map((link) => (
-                <NavLink key={link.href} href={link.href} label={link.label} pathname={pathname} onNavigate={() => setDrawer(false)} />
-              ))}
+            <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3" aria-label="Mobile navigation">
+              <MenuLinks pathname={pathname} onNavigate={() => setDrawer(false)} />
             </nav>
           </aside>
         </div>
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col" inert={drawer}>
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-rule bg-card px-3 sm:gap-3 sm:px-4">
+        <header className="flex h-16 shrink-0 items-center gap-2 border-b border-rule bg-card px-3 sm:gap-3 sm:px-6">
           <Button ref={menuTrigger} variant="icon" className="lg:hidden" aria-label={drawer ? "Close menu" : "Open menu"} aria-expanded={drawer} icon={<Menu className="size-[18px]" />} onClick={() => setDrawer((value) => !value)}>
             Menu
           </Button>
           <p className="min-w-0 truncate text-[15px] font-semibold">{pageTitle(pathname)}</p>
-          <form action="/dashboard/live-jobs" className="ml-auto hidden min-w-0 flex-1 sm:block sm:max-w-xs">
+          {pathname !== "/dashboard" && pathname !== "/dashboard/live-jobs" && <form action="/dashboard/live-jobs" className="ml-4 hidden min-w-0 flex-1 sm:block sm:max-w-sm">
             <label className="relative block">
               <span className="sr-only">Search roles</span>
-              <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted" />
+              <Search className="pointer-events-none absolute left-2.5 top-3 size-4 text-muted" />
+              <input type="hidden" name="category" value="all" />
+              <input type="hidden" name="city" value="all" />
               <input
                 name="q"
-                placeholder="Search roles"
-                className="h-8 w-full rounded-lg border border-rule bg-paper pl-8 pr-3 text-sm text-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                placeholder="Search jobs and companies"
+                className="h-10 w-full rounded-lg border border-rule bg-paper pl-8 pr-3 text-sm text-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               />
             </label>
-          </form>
-          <label className="ml-auto sm:ml-0">
+          </form>}
+          <label className="relative ml-auto flex items-center [&>svg]:pointer-events-none [&>svg]:absolute [&>svg]:left-3 [&>svg]:text-primary">
+            {theme === "system" ? <Monitor aria-hidden size={17} /> : theme === "dark" ? <Moon aria-hidden size={17} /> : <Sun aria-hidden size={17} />}
             <span className="sr-only">Appearance</span>
             <select
               aria-label="Appearance"
               value={theme}
               onChange={(event) => chooseTheme(event.target.value as ThemeChoice)}
-              className="h-8 rounded-lg border border-rule bg-card px-2 text-[13px] text-ink"
+              className="h-10 rounded-xl border border-rule bg-card pl-9 pr-1 text-sm text-ink"
             >
               <option value="light">Light</option>
               <option value="dark">Dark</option>
@@ -276,7 +278,7 @@ export function DashboardFrame({
               aria-expanded={accountOpen}
               aria-label="Account"
               onClick={() => setAccountOpen((value) => !value)}
-              className="flex size-8 items-center justify-center rounded-full bg-surface text-xs font-medium text-ink"
+              className="flex size-10 items-center justify-center rounded-full bg-primary-soft text-sm font-bold text-primary"
             >
               {initials}
             </button>
@@ -296,9 +298,43 @@ export function DashboardFrame({
         <main id="main-content" className="min-w-0 flex-1 overflow-y-auto">
           {children}
         </main>
+        <nav aria-label="Quick navigation" className="grid shrink-0 grid-cols-5 border-t border-rule bg-card pb-[env(safe-area-inset-bottom)] lg:hidden">
+          {shortcuts.map(({href, label}) => {
+            const Icon = icons[href];
+            const active = isNavActive(pathname, href);
+            return <Link key={href} href={href} aria-current={active ? "page" : undefined}
+              className={`flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium ${active ? "text-primary bg-primary-soft" : "text-muted"}`}>
+              <Icon aria-hidden size={21} />{label}
+            </Link>;
+          })}
+        </nav>
       </div>
     </div>
   );
+}
+
+const shortcuts = [
+  { href: "/dashboard", label: "Home" },
+  { href: "/dashboard/live-jobs", label: "Jobs" },
+  { href: "/dashboard/internships", label: "Internships" },
+  { href: "/dashboard/ats-studio", label: "Resume" },
+  { href: "/dashboard/tracker", label: "Tracker" },
+] as const;
+
+const groups: Record<string, string> = {
+  "/dashboard/live-jobs": "Discover",
+  "/dashboard/tracker": "My tools",
+  "/dashboard/profile": "Account",
+};
+
+function MenuLinks({ pathname, collapsed, onNavigate }: {pathname: string; collapsed?: boolean; onNavigate?: () => void}) {
+  return NAV_ITEMS.map(({href, label}) => (
+    <div key={href}>
+      {groups[href] && (collapsed ? <hr className="my-2 border-rule" /> :
+        <p className="px-3 pt-5 pb-2 text-[11px] font-semibold uppercase tracking-[.12em] text-muted">{groups[href]}</p>)}
+      <NavLink href={href} label={label} pathname={pathname} collapsed={collapsed} onNavigate={onNavigate} />
+    </div>
+  ));
 }
 
 function NavLink({
@@ -323,9 +359,9 @@ function NavLink({
       aria-label={collapsed ? label : undefined}
       title={collapsed ? label : undefined}
       aria-current={active ? "page" : undefined}
-      className={`flex h-10 items-center gap-2.5 rounded-[9px] px-2.5 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${collapsed ? "justify-center" : ""} ${active ? "bg-primary-soft text-primary" : "text-muted hover:bg-surface hover:text-ink"}`}
+      className={`flex h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${collapsed ? "justify-center" : ""} ${active ? "bg-primary text-on-primary shadow-sm" : "text-muted hover:bg-surface hover:text-ink"}`}
     >
-      <Icon className="size-[18px] shrink-0" strokeWidth={1.75} />
+      <Icon className="size-5 shrink-0" strokeWidth={1.75} />
       {collapsed ? null : <span className="truncate">{label}</span>}
     </Link>
   );

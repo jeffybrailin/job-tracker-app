@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 230" fill="none">
+  <circle cx="303" cy="123" r="95" fill="#568AFF"/>
+  <circle cx="311" cy="90" r="54" fill="#FFCD58"/>
+  <path fill="#93CEFF" d="M75 87h106c-3-15-14-19-28-17-5-33-50-32-54 0-11-2-21 4-24 17Zm273 39h72V96q-27-6-36 14-28-9-36 16Z"/>
+  <path d="M67 230Q253 219 420 113v117" fill="#102E9B"/>
+  <path d="M49 230q158-100 351 0" fill="#6199FF"/>
+  <path d="M184 230Q312 147 420 159v71" fill="#4EE1BF"/>
+  <path d="M270 230q86-51 150-42v42" fill="#1696AD"/>
+  <path d="M3 188q115 13 150-44c26-43-35-42-27-10s59 23 91-6" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="5 8"/>
+  <g stroke="#102D80" stroke-width="2.8" stroke-linejoin="round">
+    <path d="M167 104 365 23l-93 136-27-28-25 13-9-33Z" fill="#FFF"/>
+    <path d="m211 111 154-88-130 95-15 26Z" fill="#9CCAFF"/>
+    <path d="m235 118 10 13-25 13Z" fill="#183E99"/>
+    <path d="M236 118 365 23l-93 136Z" fill="#F3FBFF"/>
+  </g>
+  <path d="m89 113 4 11 11 4-11 4-4 11-4-11-11-4 11-4Zm122-88 3 9 9 3-9 3-3 9-3-9-9-3 9-3Z" fill="#FFE682"/>
+  <path d="m343 132 3 8 8 3-8 3-3 8-3-8-8-3 8-3Z" fill="white"/>
+</svg>

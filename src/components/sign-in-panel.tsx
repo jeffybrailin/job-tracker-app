@@ -59,17 +59,13 @@ export function SignInPanel() {
   }
 
   return (
-    <section className="border border-rule bg-card p-6 sm:p-8">
-      <h2 className="text-xl font-semibold text-ink">Sign in</h2>
-      <p className="mt-2 text-[15px] leading-6 text-muted">Use a magic link or GitHub.</p>
+    <section className="rounded-3xl border border-rule bg-card p-6 shadow-sm sm:p-8">
+      <h2 className="text-2xl font-bold text-ink">Sign in to Grow Track</h2>
+      <p className="mt-2 text-[15px] leading-6 text-muted">We’ll email you a sign-in link. No password needed.</p>
 
-      <Button type="button" className="mt-8 w-full" loading={pending === "github"} disabled={pending !== null && pending !== "github"} onClick={signInWithGitHub}>
-        Sign in with GitHub
-      </Button>
-
-      <form onSubmit={sendMagicLink} className="mt-8 space-y-3 border-t border-rule pt-8">
+      <form onSubmit={sendMagicLink} className="mt-6 space-y-4">
         <label className="block text-sm text-ink" htmlFor="email">
-          Email magic link
+          Email address
         </label>
         <input
           id="email"
@@ -82,10 +78,14 @@ export function SignInPanel() {
           placeholder="you@example.com"
           className="w-full border border-rule bg-paper px-3 py-2.5 text-sm text-ink outline-none placeholder:text-muted/70 focus:border-ink"
         />
-        <Button type="submit" variant="outline" className="w-full" loading={pending === "email"} disabled={pending !== null && pending !== "email"}>
+        <Button type="submit" className="w-full" loading={pending === "email"} disabled={pending !== null && pending !== "email"}>
           Email me a link
         </Button>
       </form>
+
+      <Button variant="outline" type="button" className="mt-3 w-full" loading={pending === "github"} disabled={pending !== null && pending !== "github"} onClick={signInWithGitHub}>
+        Sign in with GitHub
+      </Button>
 
       {message ? (
         <p className="mt-6 border border-ink bg-paper px-4 py-3 text-sm leading-6 text-ink" role="status">

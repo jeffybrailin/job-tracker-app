@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useActionState } from "react";
 import {
@@ -135,7 +136,7 @@ export function ApplicationsManager({ rows, now }: { rows: ManagedApplication[];
         </div>
       ) : visible.length === 0 ? (
         <p className="mt-4 rounded-[10px] border border-rule bg-card px-4 py-8 text-sm text-muted">
-          {rows.length === 0 ? "Save a role from Explore and it will show up here." : "No applications match this search."}
+          {rows.length === 0 ? <>Your tracker is empty. <Link href="/dashboard/live-jobs" className="font-semibold text-primary hover:underline">Find a job to save</Link></> : "No applications match this search."}
         </p>
       ) : (
         <ul className="mt-4 divide-y divide-rule rounded-[10px] border border-rule bg-card">

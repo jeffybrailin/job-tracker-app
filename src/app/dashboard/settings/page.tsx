@@ -128,7 +128,7 @@ async function Settings({
       </section>
       <section>
         <h2 className="text-lg font-semibold">Resume</h2>
-        <Link href="/dashboard/ats-studio" className="mt-2 inline-block text-sm text-primary">Resume studio</Link>
+        <Link href="/dashboard/ats-studio" className="mt-2 inline-block text-sm text-primary">Resume checker</Link>
       </section>
       <section>
         <h2 className="text-lg font-semibold">Reminders</h2>

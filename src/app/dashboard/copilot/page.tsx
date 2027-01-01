@@ -17,8 +17,8 @@ async function Copilot() {
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
       <PageHeader
-        title="Career copilot"
-        description="Explanations, comparisons, and checklists from text already stored. A missing skill is not added to your resume, and a match is not a selection."
+        title="Career coach"
+        description="Compare roles, check your fit and plan your next application."
       />
       <CopilotPanel jobs={catalog.jobs.map((job) => ({ id: job.id, title: job.title, company: job.company }))} />
     </div>
