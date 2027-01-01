@@ -1,5 +1,5 @@
 import { cancelled, roundName } from "./rounds.ts";
-import { emailStatusTransition, uniqueCompanyRoleMatch } from "../application-status.ts";
+import { companiesMatch, emailStatusTransition, uniqueCompanyRoleMatch } from "../application-status.ts";
 import type { ApplicationStatus, MailStage } from "../types/database.ts";
 
 export const RECRUITING_CONFIDENCE = 92;
@@ -37,7 +37,7 @@ export const RECRUITING_RULES = [
     stage: "assessment",
     action: "Check the assessment deadline in the original email.",
     changesStatus: true,
-    phrases: ["online assessment", "hackerrank", "codility", "coding challenge", "assessment link", "aptitude test", "written test", "coding test", "online test", "assessment round", "communication assessment", "language assessment", "coding assessment", "assessment test", "spoken language assessment"],
+    phrases: ["online assessment", "hackerrank", "hackerearth", "codility", "shl assessment", "coding challenge", "assessment link", "aptitude test", "written test", "coding test", "online test", "assessment round", "communication assessment", "language assessment", "coding assessment", "assessment test", "spoken language assessment"],
   },
   {
     category: "interview",
@@ -59,6 +59,7 @@ export const RECRUITING_RULES = [
       "we have received your application",
       "application submitted",
       "successfully submitted your ibm job application",
+      "your ibm application",
       "application has been submitted successfully",
     ],
   },
@@ -75,6 +76,20 @@ export const RECRUITING_RULES = [
     action: "Recruiter follow-up. The application status was left as it is.",
     changesStatus: false,
     phrases: ["following up", "follow up", "just checking in", "wanted to check in", "application: next steps", "application next steps"],
+  },
+  {
+    category: "shortlist",
+    stage: "general_update",
+    action: "A shortlist update was found. The application stage was left unchanged.",
+    changesStatus: false,
+    phrases: ["shortlisted"],
+  },
+  {
+    category: "placement_notice",
+    stage: "general_update",
+    action: "A placement update was found. Confirm the company and role before treating it as an application.",
+    changesStatus: false,
+    phrases: ["placement drive", "campus placement", "campus recruitment", "placement cell"],
   },
 ] as const;
 
@@ -128,31 +143,94 @@ export function classifyRecruiting(text: string): ClassifiedRecruiting | null {
     category: chosen.category,
     stage: chosen.category === "reschedule" && /assessment|aptitude test/i.test(text) ? "assessment" : chosen.stage,
     action: chosen.action,
-    confidence: RECRUITING_CONFIDENCE,
+    confidence: chosen.category === "placement_notice" ? 60 : RECRUITING_CONFIDENCE,
   };
 }
 
-export function extractExplicitIdentity(text: string,sender=""): {company:string;role:string;reference?:string} {
-  // Recognize deterministic provider templates from the relevant sender domain.
-  // A requisition is not inferred from a candidate number or generic phrase.
-  const subject=text.split("\n",1)[0].trim();
-  const ibm=/@(?:[a-z0-9-]+\.)*ibm\.com$/i.test(sender);
-  if(ibm){
-    const receipt=subject.match(/^You have successfully submitted your IBM job application\s*[-–]\s*(\d{4,10})\s*[-–]\s*(.{2,100})$/i);
-    const ref=text.match(/\bRef:\s*(\d{4,10})\s*[-–]\s*([^\n]{2,120}?)(?=\s+(?:Dear|Hello|Hi)\b|$|\n)/i);
-    const assessment=subject.match(/^Action Required:\s*IBM\s+.*?\s[-–]\s*(\d{4,10})(?:\s*[-–]\s*|\s+)(.{2,90})$/i);
-    const item=receipt??ref??assessment;
-    if(item)return {company:"IBM",role:cleanLabel(item[2]),reference:item[1]};
-    if(/^Your IBM Application|^Action Required:\s*IBM/i.test(subject))return {company:"IBM",role:""};
+const NAMED_EMPLOYERS = [
+  { company: "IBM", domains: ["ibm.com"], pattern: /\bIBM\b/i, fromSubject: true },
+  { company: "Capgemini", domains: ["capgemini.com", "joinsuperset.com"], pattern: /\bCapgemini\b/i, fromSubject: true },
+  { company: "TCS", domains: ["tcs.com", "tcs.in"], pattern: /\bTCS\b|\bTata Consultancy Services\b/i, fromSubject: true },
+  { company: "Infosys", domains: ["infosys.com"], pattern: /\bInfosys\b/i, fromSubject: true },
+  { company: "Zoho", domains: ["zoho.com", "zohocorp.com"], pattern: /\bZoho\b/i, fromSubject: true },
+  { company: "Accenture", domains: ["accenture.com"], pattern: /\bAccenture\b/i, fromSubject: true },
+  { company: "Cognizant", domains: ["cognizant.com"], pattern: /\bCognizant\b/i, fromSubject: true },
+  { company: "HackerRank", domains: ["hackerrank.com"], pattern: /\bHackerRank\b/i, fromSubject: false },
+  { company: "HackerEarth", domains: ["hackerearth.com"], pattern: /\bHackerEarth\b/i, fromSubject: false },
+  { company: "SHL", domains: ["shl.com"], pattern: /\bSHL\b/i, fromSubject: false },
+  { company: "Superset", domains: ["joinsuperset.com"], pattern: /\bSuperset\b/i, fromSubject: false },
+] as const;
+
+function onDomain(sender: string, domains: readonly string[]) {
+  return domains.some((domain) => new RegExp(`@(?:[a-z0-9-]+\\.)*${domain.replace(/\./g, "\\.")}$`, "i").test(sender.trim()));
+}
+
+function nestedSender(text: string) {
+  return text.match(/\bFrom:\s*(?:[^<\n]*<)?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})>?/i)?.[1] ?? "";
+}
+
+function subjectLine(text: string) {
+  return (text.split("\n", 1)[0] ?? "").trim().replace(/^(?:(?:fwd|fw|re)\s*:\s*)+/i, "");
+}
+
+/** Match a provider template on any line, including a receipt buried under a forward banner. */
+function lineMatch(text: string, pattern: RegExp) {
+  for (const raw of text.split("\n")) {
+    const line = raw.trim().replace(/^(?:>\s*)+/, "").replace(/^(?:(?:fwd|fw|re)\s*:\s*)+/i, "");
+    const match = line.match(pattern);
+    if (match) return match;
   }
-  const superset=/@(?:[a-z0-9-]+\.)*joinsuperset\.com$/i.test(sender);
-  const capgemini=/@(?:[a-z0-9-]+\.)*capgemini\.com$/i.test(sender);
-  if(superset||capgemini){
-    const receipt=subject.match(/^Application submitted:\s*Capgemini['’]s\s*(.+?)(?:\s*\|\||$)/i);
-    if(receipt)return {company:"Capgemini",role:cleanLabel(receipt[1])};
-    if(/^Capgemini\s*\|\|/i.test(subject))return {company:"Capgemini",role:""};
+  return null;
+}
+
+/** A campus forward or an explicit forwarded banner. A random sender is not a relay. */
+function relayed(text: string, sender: string) {
+  const campus = /@(?:[a-z0-9-]+\.)*(?:ac|edu)\.in$/i.test(sender.trim());
+  const prefixed = /^(?:fwd|fw)\s*:/i.test((text.split("\n", 1)[0] ?? "").trim());
+  return campus || prefixed || /\bforwarded message\b/i.test(text);
+}
+
+export function extractExplicitIdentity(text: string, sender = ""): { company: string; role: string; reference?: string } {
+  // Provider templates are accepted from the vendor domain, the original From
+  // inside a forward, or a campus/forwarded subject that already names the company.
+  // A company is never guessed from an unrelated sender.
+  const subject = subjectLine(text);
+  const origin = nestedSender(text);
+  const forwarded = relayed(text, sender);
+  const ibm = onDomain(sender, ["ibm.com"]) || onDomain(origin, ["ibm.com"]) || (forwarded && /\bIBM\b/i.test(text));
+  if (ibm) {
+    const receipt = lineMatch(text, /^You have successfully submitted your IBM job application\s*[-–]\s*(\d{4,10})\s*[-–]\s*(.{2,100})$/i);
+    const ref = text.match(/\bRef:\s*(\d{4,10})\s*[-–]\s*([^\n]{2,120}?)(?=\s+(?:Dear|Hello|Hi)\b|$|\n)/i);
+    const assessment = lineMatch(text, /^Action Required:\s*IBM\s+.*?\s[-–]\s*(\d{4,10})(?:\s*[-–]\s*|\s+)(.{2,90})$/i);
+    const item = receipt ?? ref ?? assessment;
+    if (item) return { company: "IBM", role: cleanLabel(item[2]), reference: item[1] };
+    if (lineMatch(text, /^Your IBM Application\b|^Action Required:\s*IBM\b/i)) return { company: "IBM", role: "" };
+  }
+  const capgemini = onDomain(sender, ["capgemini.com", "joinsuperset.com"]) || onDomain(origin, ["capgemini.com", "joinsuperset.com"]) || (forwarded && /\bCapgemini\b/i.test(text));
+  if (capgemini) {
+    const receipt = lineMatch(text, /^Application submitted:\s*Capgemini['’]s\s*(.+?)(?:\s*\|\||$)/i);
+    if (receipt) return { company: "Capgemini", role: cleanLabel(receipt[1]) };
+    if (lineMatch(text, /^Capgemini\s*\|\|/i)) return { company: "Capgemini", role: "" };
   }
 
+  const generic = genericIdentity(text);
+  if (generic.company) return generic;
+  const named = NAMED_EMPLOYERS.filter((item) =>
+    onDomain(sender, item.domains) ||
+    onDomain(origin, item.domains) ||
+    (item.fromSubject && forwarded && item.pattern.test(subject))
+  );
+  const narrowed = named.filter((item) => {
+    if (item.company !== "Capgemini") return true;
+    return /\bCapgemini\b/i.test(text) || onDomain(sender, ["capgemini.com"]) || onDomain(origin, ["capgemini.com"]);
+  });
+  const employers = narrowed.filter((item) => !["HackerRank", "HackerEarth", "SHL", "Superset"].includes(item.company));
+  const chosen = employers.length === 1 ? employers : narrowed;
+  if (chosen.length === 1) return { company: chosen[0].company, role: generic.role };
+  return generic;
+}
+
+function genericIdentity(text: string) {
   const atPattern = new RegExp(`\\b(${CAPITALIZED}) (?:role|position) at (${COMPANY})`, "g");
   const atMatches = [...text.matchAll(atPattern)];
   const at = atMatches.at(-1);
@@ -227,9 +305,9 @@ export function planRecruitingUpdate(text: string, applications: TrackedApplicat
       role: "",
     };
   }
-  const identity = extractExplicitIdentity(text,sender);
+  const identity = extractExplicitIdentity(text, sender);
   const company = identity.company || "Unknown company";
-  let match = identity.company && classified.confidence >= 80
+  let match: { id: string } | null = identity.company && classified.confidence >= 80
     ? uniqueCompanyRoleMatch(
         applications.map((application) => ({
           id: application.id,
@@ -240,6 +318,15 @@ export function planRecruitingUpdate(text: string, applications: TrackedApplicat
         identity.role,
       )
     : null;
+  // An empty role still links when this company has exactly one application.
+  // Two applications at that company stay unmatched. uniqueCompanyRoleMatch
+  // already returns null in that case.
+  if (!match && identity.reference && identity.company && classified.confidence >= 80) {
+    const referenced = applications.filter((row) =>
+      companiesMatch(row.company, identity.company) && row.notes.includes("Recruiting reference: " + identity.reference)
+    );
+    if (referenced.length === 1) match = referenced[0];
+  }
   if (identity.reference && match) {
     const current=applications.find(row=>row.id===match?.id);
     const known=current?.notes.match(/\bRecruiting reference: (\d+)\b/)?.[1];

@@ -15,6 +15,27 @@ function timing(due: number, now: number) {
   return label + " · " + clock.format(due) + " IST" + (due <= now ? " · Time reached" : "");
 }
 
+function countdown(due: number, now: number) {
+  const left = due - now;
+  if (left <= 0) return "Time reached";
+  const minutes = Math.floor(left / 60000);
+  if (minutes < 1) return "Under 1 minute";
+  if (minutes < 60) return minutes + "m";
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours < 48) return hours + "h " + rest + "m";
+  return Math.floor(hours / 24) + "d";
+}
+
+function reminderBadge(due: number, now: number) {
+  const left = due - now;
+  if (left <= 0) return null;
+  if (left <= 15 * 60000) return "15 minutes";
+  if (left <= 60 * 60000) return "1 hour";
+  if (left <= 24 * 3600000) return "24 hours";
+  return null;
+}
+
 export function MailReminders({mode="overview"}:{mode?:"overview"|"settings"}) {
   const [state, setState] = useState<{ items: ReturnType<typeof mailReminders>; now: number }>();
   const [failed, setFailed] = useState(false);
@@ -52,17 +73,19 @@ export function MailReminders({mode="overview"}:{mode?:"overview"|"settings"}) {
   }, []);
 
   const items=(state?.items??[]).filter(item=>mode!=="settings"||item.kind!=="applied");
-  if(mode==="overview"&&!items.length&&!failed)return null;
+  const reviewCount=items.filter(item=>item.review).length;
   return (
-    <aside aria-label="Gmail reminders" className={mode==="settings"?"min-w-0 rounded-xl border border-rule bg-card p-4":"order-first min-w-0 rounded-xl border border-primary/30 bg-card p-4 lg:order-last lg:w-80 lg:shrink-0"}>
+    <aside aria-label={mode==="settings"?"Gmail reminders":"Today's Schedule"} className={mode==="settings"?"min-w-0 rounded-xl border border-rule bg-card p-4":"order-first min-w-0 rounded-xl border border-primary/30 bg-card p-4 lg:order-last lg:w-80 lg:shrink-0"}>
       <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-        <BellRing size={17} className="text-primary" aria-hidden /> {mode==="settings"?"Automatic from Gmail":"Gmail reminders"}
+        <BellRing size={17} className="text-primary" aria-hidden /> {mode==="settings"?"Automatic from Gmail":"Today's Schedule"}
         {state&&<span className="ml-auto text-xs text-primary">{items.length}</span>}
       </h2>
       {mode==="settings"&&<p className="mt-2 text-sm text-muted">Recruiter and campus placement assessment/interview emails create reminders automatically. No manual entry needed. Times in IST; uncertain invitations stay visible for review.</p>}
+      {mode==="overview"&&<p className="mt-2 text-sm text-muted">Upcoming recruitment events from Gmail. A missing time stays blank.</p>}
       {!state&&!failed&&<p role="status" className="mt-3 text-sm text-muted">Checking recruitment reminders…</p>}
       {failed&&<p role="status" className="mt-2 text-sm text-muted">Couldn’t refresh. Check Gmail for changes.</p>}
-      {state&&!items.length&&!failed&&<p className="mt-3 text-sm text-muted">No upcoming assessment or interview emails detected yet. Once Gmail syncs, new schedules appear here.</p>}
+      {state&&!items.length&&!failed&&<p className="mt-3 text-sm text-muted">{mode==="overview"?"No upcoming events.":"No upcoming assessment or interview emails detected yet. Once Gmail syncs, new schedules appear here."}</p>}
+      {reviewCount>0&&<Link prefetch={false} href="/dashboard/tracker" className="mt-2 inline-block text-xs font-medium text-primary underline">Review {reviewCount} uncertain {reviewCount===1?"item":"items"}</Link>}
       <ul aria-live="polite" className={mode==="settings"?"mt-2 divide-y divide-rule":"mt-2 max-h-56 divide-y divide-rule overflow-y-auto"}>
         {items.map(item=>(
           <li key={item.id} className="py-3 text-sm [overflow-wrap:anywhere]">
@@ -70,11 +93,13 @@ export function MailReminders({mode="overview"}:{mode?:"overview"|"settings"}) {
             <p className="text-muted">{item.title}</p>
             {item.due!==null&&state&&<div className="mt-1 flex flex-wrap items-center gap-2">
               <time className="font-semibold text-primary" dateTime={new Date(item.due).toISOString()}>{timing(item.due,state.now)}</time>
-              {item.due>state.now&&item.due-state.now<=86400000&&<span className="rounded bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">Within 24h</span>}
+              <span className="text-xs font-medium text-ink">{countdown(item.due,state.now)}</span>
+              {reminderBadge(item.due,state.now)&&<span className="rounded bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">{reminderBadge(item.due,state.now)}</span>}
             </div>}
             {item.due===null&&item.scheduledDate&&!item.changed&&<p className="mt-1 text-sm font-medium text-ink">{day.format(new Date(item.scheduledDate+"T12:00:00+05:30"))} · time not confirmed</p>}
             {item.assumedIst&&<p className="text-xs text-muted">IST inferred from Indian campus mail; verify original.</p>}
             {(item.changed||item.checkTime)&&<p className="text-xs text-muted">{item.changed?"Schedule changed. Previous time removed.":"Check Gmail for the latest time"}</p>}
+            {item.link&&<a className="mt-1 block text-xs font-medium text-primary underline" href={item.link} rel="noopener noreferrer" target="_blank">Open {linkHost(item.link)}</a>}
             {item.review&&<Link prefetch={false} className="block text-xs font-medium text-primary underline" href="/dashboard/settings#background-tracking">Review match</Link>}
           </li>
         ))}
@@ -82,4 +107,12 @@ export function MailReminders({mode="overview"}:{mode?:"overview"|"settings"}) {
       <Link prefetch={false} href="/dashboard/mail-agents" className="mt-2 block text-xs font-semibold text-primary">View email tracking →</Link>
     </aside>
   );
+}
+
+function linkHost(value: string) {
+  try {
+    return new URL(value).hostname;
+  } catch {
+    return "link";
+  }
 }

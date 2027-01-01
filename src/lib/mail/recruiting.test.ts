@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assessIngestAuth, parseIngestRequest } from "./ingest-auth.ts";
 import { openSecret, sealSecret, signBody } from "./integration-secret.ts";
-import { safeRecruitingExcerpt } from "./schedule-excerpt.ts";
+import { safeRecruitingExcerpt, validatedScheduleLink } from "./schedule-excerpt.ts";
 import { RECRUITING_RULES, confirmReviewedEvent, planRecruitingUpdate } from "./recruiting.ts";
 import type { TrackedApplication } from "./recruiting.ts";
 
@@ -435,6 +435,81 @@ describe("Gmail dashboard reminders", () => {
     assert.equal(correct.applicationId,old.id);assert.equal(correct.nextStatus,"rejected");
     const spoof=planRecruitingUpdate("Application submitted: Capgemini's Software Engineer || Graduate Hiring",[],"unrelated@example.invalid");
     assert.notEqual(spoof.company,"Capgemini");
+    const incomplete=planRecruitingUpdate("Your IBM Application\nThank you.",[],"talent@ibm.com");
+    assert.equal(incomplete.company,"IBM");
+    assert.equal(incomplete.role,"");
+    assert.equal(incomplete.stage,"applied");
+    assert.equal(incomplete.disposition,"review");
+    assert.equal(incomplete.nextStatus,null);
+    const capRole=planRecruitingUpdate("Capgemini || Communication Assessment Test\nStart Date & Time: 2027 January, 6, 04:00 PM IST",[],"notifications@joinsuperset.com");
+    assert.equal(capRole.company,"Capgemini");
+    assert.equal(capRole.role,"");
+    assert.equal(capRole.nextStatus,null);
+  });
+
+  it("keeps campus forwards, same-company requisitions, and uncertain mail apart", () => {
+    const forwarded = "Fwd: You have successfully submitted your IBM job application - 654321 - Associate System Engineer\n---------- Forwarded message ---------\nFrom: Talent <talent@ibm.com>\nThank you for applying.";
+    const ibm = planRecruitingUpdate(forwarded, [], "placements@college.ac.in");
+    assert.equal(ibm.company, "IBM");
+    assert.equal(ibm.role, "Associate System Engineer");
+    assert.equal(ibm.reference, "654321");
+    assert.equal(ibm.disposition, "review");
+    assert.equal(ibm.nextStatus, null);
+    const cap = planRecruitingUpdate("Fwd: Application submitted: Capgemini's Analyst || 2027\n---------- Forwarded message ---------\nFrom: Superset <notifications@joinsuperset.com>", [], "coordinator@college.ac.in");
+    assert.equal(cap.company, "Capgemini");
+    assert.equal(cap.role, "Analyst");
+    const unlabeled = planRecruitingUpdate("Fwd: Campus placement update\n---------- Forwarded message ---------\nPlease check the notice.", [], "placements@college.ac.in");
+    assert.equal(unlabeled.company, "Unknown company");
+    assert.equal(unlabeled.disposition, "review");
+    assert.equal(unlabeled.nextStatus, null);
+    const first = { id: "tcs-1", company: "TCS", title: "Systems Engineer", status: "applied" as const, notes: "" };
+    const second = { id: "tcs-2", company: "TCS", title: "Digital Engineer", status: "interview" as const, notes: "" };
+    const tcs = planRecruitingUpdate("Application received for the Systems Engineer role at TCS.", [first, second], "careers@tcs.com");
+    assert.equal(tcs.applicationId, "tcs-1");
+    assert.notEqual(tcs.applicationId, "tcs-2");
+    const other = planRecruitingUpdate("Application received for the Digital Engineer role at TCS.", [first, second], "careers@tcs.com");
+    assert.equal(other.applicationId, "tcs-2");
+    const missingRole = planRecruitingUpdate("Application received\nThank you for applying.", [first, second], "careers@tcs.com");
+    assert.equal(missingRole.company, "TCS");
+    assert.equal(missingRole.role, "");
+    assert.equal(missingRole.applicationId, null);
+    assert.equal(missingRole.nextStatus, null);
+    for (const [sender, company] of [
+      ["talent@infosys.com", "Infosys"],
+      ["jobs@zohocorp.com", "Zoho"],
+      ["campus@accenture.com", "Accenture"],
+      ["hiring@cognizant.com", "Cognizant"],
+      ["tests@hackerrank.com", "HackerRank"],
+      ["tests@hackerearth.com", "HackerEarth"],
+      ["assessments@shl.com", "SHL"],
+    ] as const) {
+      const plan = planRecruitingUpdate("Your coding assessment is ready. Complete the online assessment.", [], sender);
+      assert.equal(plan.company, company, sender);
+      assert.equal(plan.stage, "assessment");
+      assert.equal(plan.nextStatus, null);
+    }
+    const shortlist = planRecruitingUpdate("You have been shortlisted for the Analyst role at Infosys.", [], "placements@college.edu.in");
+    assert.equal(shortlist.company, "Infosys");
+    assert.equal(shortlist.category, "shortlist");
+    assert.equal(shortlist.nextStatus, null);
+    const documents = planRecruitingUpdate("Please submit your documents by 6 January 2027, 5:00 PM IST.", [], "hr@example.com");
+    assert.equal(documents.category, "document_request");
+    assert.equal(documents.nextStatus, null);
+    assert.equal(roundTime("Please submit your documents by 6 January 2027, 5:00 PM IST.", "2027-01-01T10:00:00Z", "hr@example.com"), "2027-01-06T11:30:00.000Z");
+    const moved = planRecruitingUpdate("Your interview was rescheduled to 8 January 2027 at 11:00 AM IST.", [first], "careers@tcs.com");
+    assert.equal(moved.category, "reschedule");
+    assert.equal(moved.applicationId, first.id);
+    assert.equal(moved.nextStatus, "interview");
+    assert.equal(roundTime("Your interview was rescheduled to 8 January 2027 at 11:00 AM IST.", "2027-01-01T10:00:00Z", "careers@tcs.com"), "2027-01-08T05:30:00.000Z");
+    const cancelled = planRecruitingUpdate("The coding test scheduled for 6 January 2027 at 10:00 AM IST is cancelled.", [], "tests@hackerrank.com");
+    assert.equal(cancelled.nextStatus, null);
+    assert.equal(roundTime("The coding test scheduled for 6 January 2027 at 10:00 AM IST is cancelled.", "2027-01-01T10:00:00Z", "tests@hackerrank.com"), null);
+    const excerpt = safeRecruitingExcerpt("Fwd: assessment\n---------- Forwarded message ---------\nFrom: Talent <talent@ibm.com>\nInterview link https://meet.google.com/abc-defg-hij\nPassword: secret-fixture\nhttps://evil.example/private");
+    assert.match(excerpt, /meet\.google\.com\/abc-defg-hij/);
+    assert.doesNotMatch(excerpt, /secret-fixture|evil\.example/);
+    assert.equal(validatedScheduleLink(excerpt), "https://meet.google.com/abc-defg-hij");
+    assert.equal(validatedScheduleLink("https://meet.google.com/a https://zoom.us/j/1"), null);
+    assert.equal(roundTime("Interview soon", "2027-01-01T10:00:00Z"), null);
   });
 
   it("finds late schedule lines in a bounded excerpt and never retains credentials or links",()=>{

@@ -1,6 +1,7 @@
 import { backgroundSyncFreshness } from "@/lib/mail/sync-health";
 import { Suspense } from "react";
 import Link from "next/link";
+import { GmailConnection } from "@/components/gmail-connection";
 import { MailConsole } from "@/components/mail-console";
 import { MailRefresh } from "@/components/mail-refresh";
 import { PageHeader } from "@/components/page-header";
@@ -13,6 +14,7 @@ export default function MailAgentsPage() {
   return <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
     <PageHeader title="Email tracking" description="Recruitment emails and matching applications are tracked automatically." />
     <div className="mt-6 space-y-5">
+      <GmailConnection configuredHint={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)} />
       <Suspense fallback={<ConnectionSkeleton/>}><ConnectionStatus/></Suspense>
       <Suspense fallback={<EventsSkeleton/>}><RecentMail/></Suspense>
     </div>
@@ -33,7 +35,7 @@ async function ConnectionStatus() {
     {error?<p className="mt-2 text-sm text-muted">Connection status is temporarily unavailable.</p>:
       active&&data.last_success_at?<p className="mt-2 text-sm text-muted">Last successful background sync: {new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"}).format(new Date(data.last_success_at))} IST.{freshness==="stale"&&<span className="mt-1 block text-warn">No successful sync in the last 45 minutes. Check your Apps Script trigger and use the latest script; new recruiting mail may be missing.</span>}</p>:
       active?<p className="mt-2 text-sm text-muted">Background credential is active. Waiting for the first confirmed mailbox sync.</p>:
-      <p className="mt-2 text-sm text-muted">Background email tracking is available in Settings. Direct Gmail connection is currently in private preview.</p>}
+      <p className="mt-2 text-sm text-muted">Background email tracking is available in Settings. Direct Gmail is optional, read-only, and separate from Apps Script.</p>}
     <Link prefetch={false} href="/dashboard/settings#background-tracking" className="mt-3 inline-block text-sm font-medium text-primary">Manage background tracking →</Link>
     <MailRefresh active={active}/>
   </section>;

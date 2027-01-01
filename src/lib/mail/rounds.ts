@@ -1,3 +1,5 @@
+import { validatedScheduleLink } from "./schedule-excerpt.ts";
+
 const months = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
 const month = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
 const ordinal = "\\d{1,2}(?:st|nd|rd|th)?";
@@ -131,21 +133,25 @@ export function mailReminders(events:RoundEvent[],now:number) {
     const round=meta.round||roundName(e.subject);
     const stage=e.classified_stage;
     const meeting=stage==="assessment"||stage==="interview";
-    if(!meeting&&!meta.cancelled&&stage!=="applied")continue;
+    const documentDue=meta.category==="document_request";
+    const shortlist=meta.category==="shortlist";
+    if(!meeting&&!meta.cancelled&&stage!=="applied"&&!documentDue&&!shortlist)continue;
     const key=app?app+"/"+(round||stage):e.id;
     if(seen.has(key))continue;
     seen.add(key);
     if(app&&(meta.cancelled||meta.category==="reschedule")&&!round)stopped.add(app);
     // Recover date/time from already-synced snippets without reading Gmail again
     // or duplicating manual reminder rows. Stored exact legacy times remain valid.
-    const schedule=meeting&&!meta.cancelled?roundSchedule(e.subject+"\n"+(e.raw_snippet??""),meta.received_at||e.created_at,e.sender??""):emptySchedule;
+    const evidence=e.subject+"\n"+(e.raw_snippet??"");
+    const schedule=(meeting||documentDue||shortlist)&&!meta.cancelled?roundSchedule(evidence,meta.received_at||e.created_at,e.sender??""):emptySchedule;
     const stored=e.deadline_at&&!meta.cancelled?Date.parse(e.deadline_at):NaN;
     const due=schedule.due?Date.parse(schedule.due):Number.isFinite(stored)?stored:null;
     if(due!==null?due<now-60*60000:schedule.date?Date.parse(schedule.date+"T23:59:59+05:30")<now:received(e)<now-7*dayMs)continue;
-    const title=meta.cancelled?"Schedule changed":stage==="applied"?"Application received":[round,stage==="assessment"?"Assessment":"Interview"].filter(Boolean).join(" · ");
+    const title=meta.cancelled?"Schedule changed":stage==="applied"?"Application received":documentDue?"Document deadline":shortlist?[round,"Shortlisted"].filter(Boolean).join(" · "):[round,stage==="assessment"?"Assessment":"Interview"].filter(Boolean).join(" · ");
+    const link=validatedScheduleLink(evidence);
     results.push({id:e.id,title,company:e.detected_company==="Unknown company"?e.subject:e.detected_company,
       due,scheduledDate:schedule.date,assumedIst:!!(schedule.assumedIst&&schedule.due),kind:stage,
-      review:!e.application_id,checkTime:meeting&&due===null,changed:!!meta.cancelled});
+      review:!e.application_id,checkTime:(meeting||documentDue)&&due===null,changed:!!meta.cancelled,link});
   }
   return results.sort((a,b)=>(a.due??(a.scheduledDate?Date.parse(a.scheduledDate):Infinity))-(b.due??(b.scheduledDate?Date.parse(b.scheduledDate):Infinity)));
 }

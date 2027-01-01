@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { createReminder, reconcileStoredReminders, setReminderEmailPreference, signOut, updateReminder } from "@/app/dashboard/actions";
 import { emailScheduleLabel } from "@/lib/reminder-sync";
 import { AccountDeletion } from "@/components/account-deletion";
+import { GmailConnection } from "@/components/gmail-connection";
 import { AppsScriptSettings } from "@/components/apps-script-settings";
 import { MailReminders } from "@/components/mail-reminders";
 import { ThemeChoiceControl } from "@/components/theme-choice";
@@ -104,7 +105,8 @@ async function Settings({
       </section>
       <section>
         <h2 className="text-lg font-semibold">Connected accounts</h2>
-        <p className="mt-2 text-sm text-muted">Direct Gmail authorization is available in the private preview. Background tracking status is below.</p>
+        <div className="mt-3"><GmailConnection configuredHint={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)} /></div>
+        <p className="mt-2 text-sm text-muted">Apps Script background tracking stays below and is independent of Connect Gmail.</p>
       </section>
       <AppsScriptSettings
         origin={`${proto}://${host}`}
