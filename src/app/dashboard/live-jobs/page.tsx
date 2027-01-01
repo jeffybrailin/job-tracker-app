@@ -99,6 +99,19 @@ async function LiveJobs({
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
       <ExploreIntro storedToday={storedToday} />
+      <div className="mt-6">
+        <LiveJobsBoard
+          jobs={jobs}
+          total={result.total}
+          page={result.page}
+          filters={filters}
+          now={now}
+          tracked={statuses}
+          applicationIds={applicationIds}
+          reasons={reasons}
+          forYouReady={guided || Boolean(filters.q)}
+        />
+      </div>
       <details className="mt-4 rounded-xl border border-rule bg-card px-4 py-3 text-sm">
         <summary className="cursor-pointer font-medium text-ink">Job source connections</summary>
         <p className="mt-2 text-muted">Registry health from your catalog. A healthy board does not guarantee every role is still open.</p>
@@ -116,19 +129,6 @@ async function LiveJobs({
       <p className="mt-3 text-sm">
         <Link href="/dashboard/organizations" className="text-primary">Organizations</Link>
       </p>
-      <div className="mt-6">
-        <LiveJobsBoard
-          jobs={jobs}
-          total={result.total}
-          page={result.page}
-          filters={filters}
-          now={now}
-          tracked={statuses}
-          applicationIds={applicationIds}
-          reasons={reasons}
-          forYouReady={guided || Boolean(filters.q)}
-        />
-      </div>
     </div>
   );
 }

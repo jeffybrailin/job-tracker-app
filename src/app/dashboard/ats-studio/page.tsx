@@ -34,8 +34,8 @@ async function Studio({ searchParams }: { searchParams: Promise<{ job?: string }
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
       <PageHeader
-        title="Resume studio"
-        description="Compare your stored resume with a role. The match is an estimate, not an employer score."
+        title="Resume checker"
+        description="Upload your resume and choose a job to see matching skills and gaps."
       />
       <div className="mt-6">
         <AtsStudio

@@ -168,12 +168,12 @@ describe("interface state", () => {
   it("keeps the mobile destinations and isolates another user's record", () => {
     assert.deepEqual(NAV_ITEMS.map((item) => item.label), [
       "Overview",
-      "Explore",
+      "Find jobs",
       "Internships",
       "Startups",
       "Applications",
-      "Copilot",
-      "Resume studio",
+      "Career coach",
+      "Resume checker",
       "Email tracking",
       "Job alerts",
       "My profile",

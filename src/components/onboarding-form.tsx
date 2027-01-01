@@ -87,7 +87,7 @@ export function OnboardingForm({ initial }: { initial: StudentProfile | null }) 
         <legend className="text-lg font-semibold">Resume</legend>
         <p className="text-sm text-muted">Optional. Import a PDF here or continue without one. Onboarding does not send the PDF or its text to AI services.</p>
         <ResumeUpload onImported={() => setImported(true)} />
-        {imported ? <a href="/dashboard/ats-studio" className="text-sm text-primary">Review in Resume Studio</a> : null}
+        {imported ? <a href="/dashboard/ats-studio" className="text-sm text-primary">Review in Resume checker</a> : null}
       </fieldset>
       <fieldset className={step === 5 ? "grid gap-2" : "hidden"}>
         <legend className="text-lg font-semibold">See opportunities</legend>

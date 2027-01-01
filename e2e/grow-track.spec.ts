@@ -144,7 +144,7 @@ test("reminder lifecycle, duplicate protection, themes, sidebar and mobile overf
   await expect(page.getByRole("button", { name: "Expand sidebar", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Open menu", exact: true }).click();
-  await expect(page.getByRole("link", { name: "Explore", exact: true }).last()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Find jobs", exact: true }).last()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
@@ -223,6 +223,7 @@ test("IT-first Explore exposes source health and filters across the stored catal
   await expect(page.getByText("Software Sales Executive", { exact: true })).toHaveCount(0);
   await page.getByText("Job source connections", { exact: true }).click();
   await expect(page.getByText("1 healthy / 1 enabled boards", { exact: true })).toBeVisible();
+  await page.getByText("More filters", { exact: true }).click();
   await page.getByLabel("IT specialization").selectOption("security");
   await page.getByRole("combobox", { name: "Source", exact: true }).selectOption("lever");
   await page.getByRole("combobox", { name: "Availability", exact: true }).selectOption("confirmed");
@@ -277,4 +278,17 @@ test("beta routes fit 360, 390, 768, 1024 and 1440 in both themes", async ({ pag
       }
     }
   }
+});
+
+test("mobile shortcuts open the resume picker and dashboard search carries the query", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  const nav = page.getByRole("navigation", { name: "Quick navigation" });
+  await nav.getByRole("link", { name: "Resume" }).click();
+  await expect(page.getByLabel("Resume file", { exact: true })).toBeInViewport();
+  await nav.getByRole("link", { name: "Home" }).click();
+  await page.getByLabel("Job title, skill or company").fill("Platform");
+  await page.getByRole("button", { name: "Search jobs" }).click();
+  await expect(page).toHaveURL(/q=Platform/);
+  await expect(page.getByText("Platform Engineer", { exact: true }).first()).toBeVisible();
 });

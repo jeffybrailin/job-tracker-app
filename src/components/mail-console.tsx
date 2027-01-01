@@ -137,8 +137,8 @@ export function MailConsole({
           </ul>
         )}
       </section>
-      <section className="rounded-[10px] border border-rule bg-card p-5">
-        <h2 className="text-lg font-semibold text-ink">Advanced setup</h2>
+      <details className="rounded-xl border border-rule bg-card p-5">
+        <summary className="cursor-pointer font-semibold">Advanced setup</summary>
         <p className="mt-1 text-sm text-muted">For someone who already forwards mail with a script. Leave this closed if you only paste emails.</p>
         <Button type="button" variant="outline" size="sm" className="mt-3" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((value) => !value)}>
           {showAdvanced ? "Hide setup" : "Show setup"}
@@ -153,7 +153,7 @@ export function MailConsole({
             {showSecret ? <p className="break-all rounded-[9px] bg-paper px-3 py-2 font-mono text-xs">{token}</p> : null}
           </div>
         ) : null}
-      </section>
+      </details>
     </div>
   );
 }

@@ -38,7 +38,7 @@ async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
       <PageHeader title={job.title} description={`${job.company}${job.country ? ` · ${job.country}` : ""} · ${job.city}`} />
       <p className="mt-3 text-sm text-muted">
-        <Link href="/dashboard/live-jobs?category=research" className="text-primary">Back to Explore</Link>
+        <Link href="/dashboard/live-jobs?category=all" className="text-primary">Back to jobs</Link>
       </p>
       <div className="mt-6 flex flex-wrap gap-3">
         <TrackButtons
@@ -48,16 +48,19 @@ async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
           applyUrl={job.apply_url} availability={job.availability_state} listingStatus={job.listing_status}
           actionLabel={actionLabel(job.opportunity_type as OpportunityType)}
         />
+        <Link href={`/dashboard/ats-studio?job=${job.id}`} className="inline-flex h-10 items-center rounded-xl bg-primary-soft px-4 text-sm font-semibold text-primary hover:underline">
+          Check my resume
+        </Link>
         <a href={job.apply_url} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center text-sm font-medium text-primary">
           Official application
         </a>
       </div>
       <div className="mt-8 space-y-8 text-sm leading-6 text-ink">
-        <Section title="Program overview">
+        <Section title="About this role">
           <p>{job.description_snippet || "No summary is stored."}</p>
           <p className="text-muted">This is a short factual extract. Read the official page before you apply.</p>
         </Section>
-        <Section title="Institution">
+        <Section title="Organization">
           <p>{job.company}</p>
           <p>{job.organization_type ? `Organization type: ${job.organization_type.replaceAll("_", " ")}.` : "Organization type is not stored."}</p>
           <p>{job.city}{job.country ? `, ${job.country}` : ""}</p>

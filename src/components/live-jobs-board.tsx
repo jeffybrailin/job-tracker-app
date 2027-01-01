@@ -78,12 +78,12 @@ export function LiveJobsBoard({
   const pages = Math.max(1, Math.ceil(total / 40));
   const open = jobs.find((job) => job.id === openId) ?? null;
   const category = filters.category || "it";
-  const primaryCategories = EXPLORE_CATEGORIES.filter((item) => ["it", "for-you", "all", "internships", "startups", "remote", "international", "research"].includes(item.id));
+  const primaryCategories = EXPLORE_CATEGORIES.filter((item) => ["it", "for-you", "all", "internships", "remote"].includes(item.id));
   const moreCategories = EXPLORE_CATEGORIES.filter((item) => !primaryCategories.includes(item));
 
   return (
     <div>
-      <nav aria-label="Opportunity categories" className="flex flex-wrap gap-2 pb-3">
+      <nav aria-label="Opportunity categories" className="flex flex-wrap gap-2 pb-2">
         {primaryCategories.map((item) => {
           const active = category === item.id;
           return (
@@ -91,7 +91,7 @@ export function LiveJobsBoard({
               key={item.id}
               href={pageHref({ ...filters, category: item.id, city: filters.city === defaultCityForCategory(category) ? "" : filters.city, itFamily: "", itLevel: "" }, 1)}
               aria-current={active ? "page" : undefined}
-              className={`shrink-0 rounded-[9px] px-3 py-1.5 text-sm ${active ? "bg-primary text-on-primary" : "bg-surface text-ink hover:bg-card"}`}
+              className={`shrink-0 rounded-[9px] px-3 py-1.5 text-sm ${active ? "bg-primary text-on-primary" : "border border-rule bg-card text-ink hover:border-primary"}`}
             >
               {item.label}
             </Link>
@@ -107,28 +107,33 @@ export function LiveJobsBoard({
           ))}
         </div>
       </details>
-      <nav aria-label="Quick filters" className="mb-3 flex flex-wrap gap-2">
-        {QUICK_FILTERS.map((item) => {
-          const active = quickActive(filters, item.patch);
-          return (
-            <Link
-              key={item.label}
-              href={quickHref(filters, item.patch)}
-              aria-current={active ? "page" : undefined}
-              className={`rounded-[9px] px-3 py-1.5 text-sm ${active ? "bg-primary text-on-primary" : "bg-surface text-ink hover:bg-card"}`}
-            >
-              {item.label}
-            </Link>
-          );
-        })}
-      </nav>
       {category === "for-you" ? (
-        <h2 className="mb-3 text-base font-semibold text-ink">Research opportunities for you</h2>
+        <h2 className="mb-3 text-base font-semibold text-ink">Recommended for you</h2>
       ) : null}
-      <form key={JSON.stringify(filters)} method="get" className="grid grid-cols-2 gap-3 rounded-[10px] border border-rule bg-card p-4 xl:grid-cols-4">
+      <form key={JSON.stringify(filters)} method="get" className="grid grid-cols-2 gap-3 rounded-2xl border border-rule bg-card p-4 md:grid-cols-[1fr_1fr_1fr_auto]">
         <input type="hidden" name="category" value={category} />
         {filters.paid === "yes" ? <input type="hidden" name="paid" value="yes" /> : null}
         {filters.outside === "India" ? <input type="hidden" name="outside" value="India" /> : null}
+        <label className="order-first col-span-2 min-w-0 text-sm text-ink">Search
+          <input name="q" defaultValue={filters.q} placeholder="Title, company, skill, or place" list="explore-suggestions" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
+          <datalist id="explore-suggestions">
+            {[...new Set(jobs.flatMap((job) => [job.company, job.title]))].slice(0, 12).map((item) => <option key={item} value={item} />)}
+          </datalist>
+        </label>
+        <label className="min-w-0 text-sm text-ink max-[380px]:col-span-full">Location
+          <select name="city" defaultValue={filters.city || defaultCityForCategory(category)} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+            <option value="india">India</option>
+            <option value="all">All stored locations</option>
+            {INDIA_CITIES.map((city) => <option key={city} value={city}>{city}</option>)}
+          </select>
+        </label>
+        <div className="flex items-end gap-2 max-[380px]:col-span-full">
+          <Button type="submit" className="min-w-0 flex-1 px-2">Search</Button>
+          <Link href="/dashboard/live-jobs" className="inline-flex h-10 shrink-0 items-center rounded-lg border border-rule px-3 text-sm text-muted">Reset</Link>
+        </div>
+        <details className="col-span-full border-t border-rule pt-3" open={Boolean(filters.itFamily || filters.itLevel || filters.experience || filters.freshness !== "active" || filters.sort !== "published" || filters.provider || filters.availability || filters.country || filters.field || filters.funding || filters.eligibility || filters.degree || filters.duration || filters.stipend || filters.arrangement || filters.deadline || filters.starts) || undefined}>
+          <summary className="cursor-pointer text-sm font-medium text-muted">More filters</summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {category === "it" ? <>
           <label className="min-w-0 text-sm text-ink">IT specialization
             <select name="itFamily" defaultValue={filters.itFamily} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
@@ -144,19 +149,6 @@ export function LiveJobsBoard({
             </select>
           </label>
         </> : null}
-        <label className="order-first col-span-2 min-w-0 text-sm text-ink">Search
-          <input name="q" defaultValue={filters.q} placeholder="Title, company, skill, or place" list="explore-suggestions" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
-          <datalist id="explore-suggestions">
-            {[...new Set(jobs.flatMap((job) => [job.company, job.title]))].slice(0, 12).map((item) => <option key={item} value={item} />)}
-          </datalist>
-        </label>
-        <label className="min-w-0 text-sm text-ink">Location
-          <select name="city" defaultValue={filters.city || defaultCityForCategory(category)} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
-            <option value="india">India</option>
-            <option value="all">All stored locations</option>
-            {INDIA_CITIES.map((city) => <option key={city} value={city}>{city}</option>)}
-          </select>
-        </label>
         <label className="min-w-0 text-sm text-ink">Experience
           <select name="experience" defaultValue={filters.experience} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
             <option value="">Any</option>
@@ -204,13 +196,6 @@ export function LiveJobsBoard({
             <option value="removed">Removed</option>
           </select>
         </label>
-        <div className="col-span-2 flex items-end gap-2 xl:col-span-1">
-          <Button type="submit" className="w-full">Search</Button>
-          <Link href="/dashboard/live-jobs" className="inline-flex h-10 shrink-0 items-center rounded-lg border border-rule px-3 text-sm text-muted">Reset</Link>
-        </div>
-        <details className="rounded-lg border border-rule p-3 col-span-2 xl:col-span-4" open={Boolean(filters.country || filters.field || filters.funding || filters.eligibility || filters.degree || filters.duration || filters.stipend || filters.arrangement || filters.deadline || filters.starts) || undefined}>
-          <summary className="cursor-pointer text-sm font-medium text-muted">Advanced filters</summary>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <label className="min-w-0 text-sm text-ink">Country
           <input name="country" defaultValue={filters.country} placeholder="e.g. Switzerland" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
         </label>
@@ -267,7 +252,25 @@ export function LiveJobsBoard({
           </div>
         </details>
       </form>
-      <p className="mt-3 text-[13px] text-muted">{total} matching opportunities. Page {page} of {pages}.</p>
+      <nav aria-label="Quick filters" className="my-4 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap">
+        {QUICK_FILTERS.map((item) => {
+          const active = quickActive(filters, item.patch);
+          return (
+            <Link
+              key={item.label}
+              href={quickHref(filters, item.patch)}
+              aria-current={active ? "page" : undefined}
+              className={`shrink-0 rounded-full px-3 py-2 text-xs font-medium ${active ? "bg-primary text-on-primary" : "border border-rule bg-card text-muted hover:border-primary"}`}
+            >
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="mt-4 flex items-center justify-between">
+        <h2 className="text-lg font-bold">{total.toLocaleString("en-IN")} {total === 1 ? "opportunity" : "opportunities"}</h2>
+        {pages > 1 && <span className="text-sm text-muted">Page {page} of {pages}</span>}
+      </div>
       {category === "for-you" && !forYouReady ? (
         <p className="mt-3 rounded-[10px] border border-rule bg-card px-4 py-4 text-sm text-muted">
           Add skills, research interests, or preferred roles on your profile. For you only uses details you choose to enter.
@@ -275,14 +278,14 @@ export function LiveJobsBoard({
       ) : null}
       <ul className={`mt-3 grid gap-3 sm:grid-cols-2 ${visible.length === 0 ? "hidden" : ""}`}>
         {visible.map((job) => (
-          <li key={job.id} className="flex min-w-0 flex-col rounded-xl border border-rule bg-card transition-colors hover:border-primary">
+          <li key={job.id} className="flex min-w-0 flex-col rounded-2xl border border-rule bg-card transition hover:border-primary/60 hover:shadow-md">
             <button
               type="button"
               onClick={() => setOpenId(job.id)}
-              className="flex min-w-0 flex-1 flex-col gap-3 px-4 py-4 text-left sm:flex-row sm:items-baseline sm:justify-between"
+              className="flex min-w-0 flex-1 flex-col gap-3 px-4 py-4 text-left"
             >
               <span>
-                <span className="block text-[15px] font-semibold leading-snug text-ink">{job.title}</span>
+                <span className="block text-base font-bold leading-snug text-ink">{job.title}</span>
                 <span className="mt-1 block text-xs text-muted">
                   {job.company} · {job.city}{job.country ? ` · ${job.country}` : ""} · {job.experience_band}
                 </span>
@@ -292,7 +295,7 @@ export function LiveJobsBoard({
                   <span key={reason} className="mt-1 block text-xs text-muted">{reason}</span>
                 ))}
               </span>
-              <span className="shrink-0 sm:text-right">
+              <span className="mt-auto flex w-full flex-wrap items-center gap-x-3 text-left">
                 <span className="block text-xs text-ink">
                   {platformLabel(job.source_portal)}
                 </span>
@@ -301,7 +304,7 @@ export function LiveJobsBoard({
               </span>
             </button>
             <Link href={`/dashboard/live-jobs/${job.id}`} className="flex shrink-0 items-center justify-between border-t border-rule px-4 py-3 text-sm font-medium text-primary">
-              View role and apply <span aria-hidden="true">↗</span>
+              View job details <span aria-hidden="true">→</span>
             </Link>
           </li>
         ))}
@@ -343,7 +346,7 @@ export function LiveJobsBoard({
                 View posting
               </a>
               <Link href={`/dashboard/ats-studio?job=${open.id}`} className="text-sm font-medium text-primary">
-                Check the estimated resume match
+                Check my resume
               </Link>
             </div>
           </aside>

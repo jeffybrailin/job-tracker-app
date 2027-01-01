@@ -3,9 +3,9 @@
 import { useState } from "react";
 
 const tabs = [
-  { id: "ats", label: "ATS match" },
-  { id: "mail", label: "Mail parser" },
-  { id: "india", label: "India feed" },
+  { id: "ats", label: "Resume" },
+  { id: "mail", label: "Email" },
+  { id: "india", label: "Jobs" },
 ] as const;
 
 type TabId = (typeof tabs)[number]["id"];
@@ -14,7 +14,8 @@ export function LandingPreview() {
   const [tab, setTab] = useState<TabId>("ats");
 
   return (
-    <div className="mt-10 border border-rule bg-card">
+    <div className="mt-5 overflow-hidden rounded-xl border border-rule bg-card">
+      <p className="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Product preview · Sample data</p>
       <div className="flex border-b border-rule" role="tablist" aria-label="Product preview">
         {tabs.map((item) => (
           <button
@@ -24,7 +25,7 @@ export function LandingPreview() {
             aria-selected={tab === item.id}
             onClick={() => setTab(item.id)}
             className={`h-10 flex-1 px-3 text-sm font-medium ${
-              tab === item.id ? "bg-surface text-ink" : "text-muted"
+              tab === item.id ? "bg-primary-soft text-primary" : "text-muted"
             }`}
           >
             {item.label}
@@ -45,7 +46,7 @@ function AtsPreview() {
     <div>
       <div className="flex items-end justify-between gap-4">
         <div>
-          <p className="text-sm text-muted">Sample only · not a stored resume</p>
+          <p className="text-sm text-muted">Skills comparison</p>
           <p className="mt-2 text-2xl font-semibold text-ink">Estimated match</p>
         </div>
         <p className="max-w-40 text-right text-xs leading-5 text-muted">Keyword 78 · Experience 84 · Proof 86</p>
@@ -53,11 +54,11 @@ function AtsPreview() {
       <div className="mt-4 h-px bg-rule" />
       <div className="mt-4 flex flex-wrap gap-2">
         {["typescript", "postgres", "payments"].map((word) => (
-          <span key={word} className="border border-fresh px-2 py-0.5 font-mono text-[0.68rem] text-fresh">
+          <span key={word} className="rounded-lg bg-surface px-2 py-0.5 text-xs text-ink">
             {word}
           </span>
         ))}
-        <span className="border border-warn px-2 py-0.5 font-mono text-[0.68rem] text-warn">kafka</span>
+        <span className="rounded-lg bg-surface px-2 py-0.5 text-xs text-warn">kafka</span>
       </div>
     </div>
   );
@@ -94,7 +95,7 @@ function IndiaPreview() {
           <span>
             {company} <span className="text-muted">· {role}</span>
           </span>
-          <span className="font-mono text-[0.68rem] text-muted">
+          <span className="text-xs text-muted">
             {city} · {source} · {age}
           </span>
         </li>
