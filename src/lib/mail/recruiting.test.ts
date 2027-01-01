@@ -1,3 +1,5 @@
+import { runInNewContext } from "node:vm";
+import { mailReminders, roundName, roundTime, type RoundEvent } from "./rounds.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -369,5 +371,73 @@ describe("Apps Script source", () => {
     assert.doesNotMatch(hosts[1], /grow-track-go\.vercel\.app/);
     assert.doesNotMatch(hosts[1], /grow-track-git-main-/);
     assert.doesNotMatch(script, /GROW_TRACK_VERCEL_BYPASS"\s*,\s*"[A-Za-z0-9_-]{16,}"/);
+  });
+});
+
+describe("Gmail dashboard reminders", () => {
+  const received = "2027-01-04T19:00:00.000Z";
+  const base: RoundEvent = {
+    id: "1", subject: "IBM Round 1", detected_company: "Unknown company", application_id: null,
+    created_at: received, classified_stage: "assessment", deadline_at: "2027-01-05T09:30:00.000Z",
+    agent_trace_json: { source: "apps_script", thread_id: "abcd1234" },
+  };
+
+  it("anchors relative dates to the received instant in the mail zone", () => {
+    for (const date of ["today", "January 5, 2027", "5th Jan 2027", "2027-01-05"]) {
+      assert.equal(roundTime("Round 1 " + date + " at 3 PM IST", received), base.deadline_at);
+    }
+    assert.equal(roundTime("tomorrow 09:30 UTC", received), base.deadline_at);
+    assert.equal(roundTime("Today 12:00 AM IST", received), "2027-01-04T18:30:00.000Z");
+    assert.equal(roundName("First round"), "Round 1");
+  });
+
+  it("leaves uncertain dates and postponed meetings untimed", () => {
+    for (const text of ["31 February 2027 5 PM IST", "today 4 PM", "tomorrow at 3 PM UTC+8",
+      "tomorrow 27:00 IST", "today 3 PM to 4 PM IST", "today 3 PM IST postponed", "today or tomorrow 3 PM IST"]) {
+      assert.equal(roundTime(text, received), null, text);
+    }
+  });
+
+  it("shows untracked invites and receipts without creating an application", () => {
+    const plan = planRecruitingUpdate("IBM Round 1 invitation. Please attend today at 3 PM IST", []);
+    assert.equal(plan.disposition, "review");
+    assert.equal(plan.nextStatus, null);
+    const [item] = mailReminders([base], Date.parse(received));
+    assert.equal(item.title, "Round 1 · Assessment");
+    assert.equal(item.review, true);
+    assert.equal(item.company, "IBM Round 1");
+    assert.equal(mailReminders([{ ...base, classified_stage: "applied", deadline_at: null }], Date.parse(received))[0].title, "Application received");
+  });
+
+  it("hides superseded times in a thread and drops past rounds", () => {
+    const later = { ...base, id: "2", created_at: "2027-01-05T01:00:00Z", agent_trace_json: { ...base.agent_trace_json, cancelled: true } };
+    const items = mailReminders([base, later], Date.parse(later.created_at));
+    assert.equal(items.length, 1);
+    assert.equal(items[0].due, null);
+    assert.equal(mailReminders([base], Date.parse("2027-01-06T00:00Z")).length, 0);
+    assert.equal(mailReminders([{ ...base, agent_trace_json: null }], Date.parse(received)).length, 0);
+  });
+
+  it("reads inbound candidates individually, skips processed messages and sends bounded snippets", () => {
+    const script = readFileSync(new URL("../../../integrations/google-apps-script/Code.gs", import.meta.url), "utf8");
+    const saved = new Map([["GROW_TRACK_ENABLED","true"], ["GROW_TRACK_SECRET","test"]]);
+    const sent: IngestMessageForTest[] = [];
+    type IngestMessageForTest = { subject: string; snippet: string; thread_id: string };
+    const context = {
+      Gmail: { Users: { Messages: {
+        list: () => ({ messages: [{ id: "12345678" }] }),
+        get: () => ({ threadId: "abcd1234", internalDate: Date.now(), payload: { headers: [
+          { name: "Subject", value: "IBM Round 1 invitation" }, { name: "From", value: "jobs@example.org" },
+        ] }, snippet: "Please attend today 3 PM IST " + "x".repeat(500) }),
+      } } },
+      Logger: { log() {} }, Session: { getScriptTimeZone: () => "Asia/Kolkata" }, Utilities: { formatDate: () => "2027/01/01" },
+      LockService: { getUserLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+      PropertiesService: { getUserProperties: () => ({ getProperty: saved.get.bind(saved), setProperty: saved.set.bind(saved) }) },
+      capture: (payload: { messages: IngestMessageForTest[] }) => { sent.push(...payload.messages); return { code: 200 }; },
+    };
+    runInNewContext(script + "\npostJson_ = capture; syncRecruitingMail(); syncRecruitingMail();", context);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].snippet.length, 400);
+    assert.equal(sent[0].thread_id, "abcd1234");
   });
 });

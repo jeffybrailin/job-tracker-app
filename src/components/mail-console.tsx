@@ -129,7 +129,7 @@ export function MailConsole({
                   </div>
                   <div className="text-[13px] text-muted sm:text-right">
                     <p>{uncertain ? "Needs review" : event.stage}</p>
-                    {event.deadline ? <p>Due {event.deadline.slice(0, 10)}</p> : null}
+                    {event.deadline ? <p>{event.fromGmail ? "Mail time" : "Due"} · {new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(event.deadline))} IST</p> : null}
                   </div>
                 </li>
               );

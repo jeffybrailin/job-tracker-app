@@ -292,3 +292,21 @@ test("mobile shortcuts open the resume picker and dashboard search carries the q
   await expect(page).toHaveURL(/q=Platform/);
   await expect(page.getByText("Platform Engineer", { exact: true }).first()).toBeVisible();
 });
+
+test("Gmail round reminder is visible on mobile and desktop and opens review", async ({ page }) => {
+  await page.route("**/api/mail-reminders", route => route.fulfill({ json: [
+    { id: "mock", company: "IBM", title: "Round 1 · Assessment", due: Date.now() + 1800000, review: true },
+  ] }));
+  await signIn(page);
+  const card = page.getByRole("complementary", { name: "Gmail reminders" });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    await expect(card).toContainText("IBM");
+    await expect(card).toContainText("Round 1 · Assessment");
+    await expect(card).toContainText("IST");
+    await expect(card).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await card.getByText("Review match").click();
+  await expect(page).toHaveURL(/dashboard\/settings/);
+});

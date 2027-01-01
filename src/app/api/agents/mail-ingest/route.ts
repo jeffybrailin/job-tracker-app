@@ -1,3 +1,4 @@
+import { cancelled, roundName, roundTime } from "@/lib/mail/rounds";
 import { NextResponse } from "next/server";
 import { assessIngestAuth, integrationIdOk, MAIL_INGEST_LIMITS, parseIngestRequest } from "@/lib/mail/ingest-auth";
 import { openSecret } from "@/lib/mail/integration-secret";
@@ -131,7 +132,7 @@ export async function POST(request: Request) {
   const tracked = (applications ?? []).map(toTracked);
 
   const results: { message_id: string; disposition: string }[] = [];
-  for (const message of parsed.messages) {
+  for (const message of [...parsed.messages].sort((a, b) => a.received_at.localeCompare(b.received_at))) {
     const text = `${message.subject}\n${message.snippet}`;
     const plan = planRecruitingUpdate(text, tracked);
     if (plan.disposition === "ignored") {
@@ -151,10 +152,14 @@ export async function POST(request: Request) {
         detected_role: plan.role,
         classified_stage: plan.stage,
         action_required: plan.action,
-        deadline_at: null,
+        deadline_at: ["assessment", "interview"].includes(plan.stage) ? roundTime(text, message.received_at) : null,
         confidence_score: plan.confidence,
         agent_trace_json: {
           source: "apps_script",
+          received_at: message.received_at,
+          thread_id: message.thread_id,
+          round: roundName(text),
+          cancelled: cancelled(text),
           category: plan.category,
           disposition: plan.disposition,
           model: "local",

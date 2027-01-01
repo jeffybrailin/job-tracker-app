@@ -416,6 +416,7 @@ export type DeskCard = {
 };
 
 export type MailRow = {
+  fromGmail?: boolean;
   id: string;
   subject: string;
   company: string;
@@ -455,7 +456,7 @@ export async function loadDesk(userId: string) {
     supabase
       .from("email_events")
       .select(
-        "id, application_id, subject, detected_company, detected_role, classified_stage, action_required, deadline_at, confidence_score, created_at",
+        "id, application_id, agent_trace_json, subject, detected_company, detected_role, classified_stage, action_required, deadline_at, confidence_score, created_at",
       )
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
@@ -534,6 +535,7 @@ export async function loadDesk(userId: string) {
 
   const mail: MailRow[] = (events.data ?? []).map((row) => ({
     id: row.id,
+    fromGmail: row.agent_trace_json?.source === "apps_script",
     subject: row.subject,
     company: row.detected_company,
     role: row.detected_role,

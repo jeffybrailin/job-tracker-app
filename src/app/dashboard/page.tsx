@@ -1,3 +1,4 @@
+import { MailReminders } from "@/components/mail-reminders";
 import { Contours } from "@/components/contours";
 import { ArrowUpRight, ArrowRight, Bell, BriefcaseBusiness, ChevronRight, FileCheck2, GraduationCap, MapPin, Rocket, Search, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
@@ -49,6 +50,7 @@ async function Overview() {
         .slice(0, 4)
     : [];
   const deadlines = desk.mail.filter((row) => {
+    if (row.fromGmail) return false;
     const due = row.deadline ? Date.parse(row.deadline) : Number.NaN;
     return !Number.isNaN(due) && due >= now;
   }).slice(0, 4);
@@ -70,7 +72,8 @@ async function Overview() {
   return (
     <div className="mx-auto w-full max-w-6xl space-y-5 px-4 py-5 sm:px-6 sm:py-7">
       <h1 className="sr-only">Overview</h1>
-      <section className="search-panel">
+      <div className="flex flex-col gap-4 lg:flex-row">
+      <section className="search-panel min-w-0 flex-1">
         <Contours />
         <h2 className="text-2xl leading-tight font-semibold tracking-tight sm:text-3xl">Find your next role</h2>
         <p className="mt-2 text-sm text-muted sm:max-w-[58%]">
@@ -91,6 +94,8 @@ async function Overview() {
           <Link className="hover:underline" href="/dashboard/live-jobs?category=research&city=all">Research <ArrowUpRight className="inline" size={14} aria-hidden /></Link>
         </div>
       </section>
+      <MailReminders />
+      </div>
       <nav aria-label="Career shortcuts" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-rule bg-rule md:grid-cols-4">
         {shortcuts.map(({ href, title, hint, icon: Icon }) => (
           <Link key={href} href={href} className="group flex min-w-0 flex-col gap-2 bg-card p-4 transition-colors hover:bg-primary-soft focus-visible:-outline-offset-2 xl:flex-row xl:items-center xl:gap-3 xl:px-5">

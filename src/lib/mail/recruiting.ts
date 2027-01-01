@@ -1,3 +1,4 @@
+import { cancelled, roundName } from "./rounds.ts";
 import { emailStatusTransition, uniqueCompanyRoleMatch } from "../application-status.ts";
 import type { ApplicationStatus, MailStage } from "../types/database.ts";
 
@@ -50,6 +51,7 @@ export const RECRUITING_RULES = [
     action: "Application confirmation saved.",
     changesStatus: true,
     phrases: [
+      "application confirmation",
       "application received",
       "thank you for applying",
       "received your application",
@@ -107,13 +109,19 @@ const COMPANY = "[A-Z][A-Za-z0-9&'’\\-]{1,40}(?: [A-Z][A-Za-z0-9&'’\\-]{1,40
 export function classifyRecruiting(text: string): ClassifiedRecruiting | null {
   const lower = text.toLowerCase();
   const hits = RECRUITING_RULES.filter((rule) => rule.phrases.some((phrase) => lower.includes(phrase)));
+  if (cancelled(text) && (hits.length || roundName(text))) {
+    return { category: "reschedule", stage: "general_update", action: "Check the cancellation or new schedule in Gmail.", confidence: 60 };
+  }
+  if (!hits.length && roundName(text) && /\b(?:invited|invitation|attend|shortlisted|assessment|test|scheduled|aptitude|recruitment|hiring|selection)\b/i.test(text)) {
+    return { category: "assessment", stage: "assessment", action: "Check this round in Gmail.", confidence: 60 };
+  }
   const chosen = hits.find((rule) => rule.changesStatus) ?? hits[0];
   if (!chosen) {
     return null;
   }
   return {
     category: chosen.category,
-    stage: chosen.stage,
+    stage: chosen.category === "reschedule" && /assessment|aptitude test/i.test(text) ? "assessment" : chosen.stage,
     action: chosen.action,
     confidence: RECRUITING_CONFIDENCE,
   };
@@ -196,7 +204,7 @@ export function planRecruitingUpdate(text: string, applications: TrackedApplicat
   }
   const identity = extractExplicitIdentity(text);
   const company = identity.company || "Unknown company";
-  const match = identity.company
+  const match = identity.company && classified.confidence >= 80
     ? uniqueCompanyRoleMatch(
         applications.map((application) => ({
           id: application.id,
