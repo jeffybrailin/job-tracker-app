@@ -19,8 +19,8 @@ migration, paid service, Gmail sending permission or external AI is required.
    If choosing a different custom preview alias, set `GMAIL_OAUTH_REDIRECT_URI`
    to that exact HTTPS callback URL, not a generic or wildcard origin, then redeploy.
 4. Sign into Grow Track normally. In Email tracking or Settings, click Connect Gmail
-   and complete Google's consent yourself. Check email address, Sync now and the
-   Overview reminders. Existing Apps Script sync also deduplicates using the
+   and complete Google's consent yourself. Check the connected email address, then wait for the automatic first sync and
+   Overview reminders. No email paste or import button is required. Existing Apps Script sync also deduplicates using the
    user id and Gmail message id. Verify with two separate test accounts before
    expanding access.
 
@@ -37,7 +37,7 @@ the local grant and attempts Google revocation; manual revocation is possible
 at https://myaccount.google.com/connections if that request fails.
 
 The dashboard starts a bounded sync when visible and at 15-minute intervals;
-manual sync is throttled to one attempt per minute. A fixed recruitment-focused
+the retry control is shown only if automatic sync fails, and is throttled to one attempt per minute. A fixed recruitment-focused
 Gmail search over the recent 30 days retrieves at most 10 candidates per page,
 continuing on later syncs; after a complete scan later windows overlap by two days to capture delayed mail. Existing message IDs deduplicate across Apps Script
 and direct OAuth. Only sender, subject, timestamp, identifiers and a short snippet

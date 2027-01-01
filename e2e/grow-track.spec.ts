@@ -148,17 +148,18 @@ test("reminder lifecycle, duplicate protection, themes, sidebar and mobile overf
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test("pasted recruitment email saves for review without changing an application by default", async ({ page }) => {
+test("email tracking is automatic only and has no paste or import workflow", async ({ page }) => {
   await signIn(page);
   await page.goto("/dashboard/mail-agents");
-  await expect(page.getByText("Gmail OAuth is not configured on this build.", { exact: false })).toBeVisible();
-  await page.getByLabel("Sender").fill("recruiting@example.invalid");
-  await page.getByLabel("Subject").fill("Application update");
-  await page.getByLabel("Email", { exact: true }).fill("Company: Example Labs\nRole: Platform Engineer\nPlease schedule an interview for your application.");
-  await page.getByRole("button", { name: "Import email" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Email saved. No application status was changed." })).toBeVisible();
+  await expect(page.getByText("Gmail OAuth is not configured on this build.",{exact:false})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Recruitment updates"})).toBeVisible();
+  await expect(page.getByText("No recruitment updates yet")).toBeVisible();
+  await expect(page.getByText("Paste a recruitment email")).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Import email"})).toHaveCount(0);
+  await expect(page.getByText("Reveal token")).toHaveCount(0);
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
-
 
 test("internships, startups, copilot, resume versions, and match explanations", async ({ page }) => {
   await signIn(page);
@@ -335,8 +336,10 @@ test("Gmail preview panel connects, syncs and disconnects through mocked provide
   await page.getByRole("button",{name:"Connect Gmail",exact:true}).click();
   await expect(page.getByText("alex@example.invalid",{exact:true}).last()).toBeVisible();
   await expect.poll(()=>syncs).toBeGreaterThan(0);
-  // Auto sync can share a lock with manual sync, so wait until its visible result.
-  await expect(page.getByText("1 recruiting updates imported.",{exact:true})).toBeVisible();
+  // The first update arrives without a click on a sync or import button.
+  await expect(page.getByRole("button",{name:"Sync now"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Import email"})).toHaveCount(0);
+  await expect(page.getByText("1 recruitment update received automatically.",{exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Disconnect Gmail",exact:true}).click();
   await expect(page.getByRole("button",{name:"Connect Gmail",exact:true})).toBeVisible();
   await expect(page.getByText("Gmail disconnected.",{exact:false})).toBeVisible();

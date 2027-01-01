@@ -95,11 +95,11 @@ export function AppsScriptSettings({
   }
 
   return (
-    <section>
-      <h2 className="text-lg font-semibold">Recruitment email (Apps Script)</h2>
+    <section id="background-tracking">
+      <h2 className="text-lg font-semibold">Background tracking (Apps Script)</h2>
       <p className="mt-2 text-sm leading-6 text-muted">
         Optional and free. The script runs in your Google account, reads recruiting mail only, and sends a short subject and snippet.
-        Gmail OAuth is not connected. A credential by itself does not connect Gmail.
+        This is separate from direct Gmail authorization. A credential by itself does not verify a mailbox sync.
       </p>
       {!storageReady ? <p className="mt-2 text-sm text-warn">Recruitment email storage is not ready yet.</p> : null}
       <div className="mt-3 space-y-2 text-sm">
@@ -108,7 +108,7 @@ export function AppsScriptSettings({
         {lastSuccess ? (
           <p>Last successful synchronization: {lastSuccess}.</p>
         ) : (
-          <p>No authorized mailbox sync has succeeded, so Gmail is not connected.</p>
+          <p>No authorized background mailbox sync has succeeded yet.</p>
         )}
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -144,7 +144,7 @@ export function AppsScriptSettings({
       <div className="mt-4">
         <h3 className="text-sm font-semibold">Review pending updates</h3>
         {pending.length === 0 ? (
-          <p className="mt-2 text-sm text-muted">No Apps Script updates are waiting for review.</p>
+          <p className="mt-2 text-sm text-muted">No recruitment updates are waiting for review.</p>
         ) : (
           <ul className="mt-2 divide-y divide-rule border border-rule">
             {pending.map((item) => (

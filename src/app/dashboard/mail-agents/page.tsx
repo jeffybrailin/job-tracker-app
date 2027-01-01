@@ -1,9 +1,7 @@
-import { headers } from "next/headers";
 import { Suspense } from "react";
 import { MailConsole } from "@/components/mail-console";
 import { PageHeader } from "@/components/page-header";
-import { loadDesk, requestTime, requireUser } from "@/lib/dashboard-data";
-import { mailWebhookToken } from "@/lib/mail/token";
+import { requestTime, requireUser, type MailRow } from "@/lib/dashboard-data";
 
 export default function MailAgentsPage() {
   return (
@@ -14,32 +12,33 @@ export default function MailAgentsPage() {
 }
 
 async function MailAgents() {
-  const { user } = await requireUser();
-  const desk = await loadDesk(user.id);
-  const headerStore = await headers();
-  const host = headerStore.get("x-forwarded-host") ?? headerStore.get("host") ?? "localhost:3000";
-  const proto = headerStore.get("x-forwarded-proto") ?? "http";
-  let token = "";
-  try {
-    token = mailWebhookToken(user.id);
-  } catch {
-    token = "";
-  }
+  const { user, supabase } = await requireUser();
+  // Only load the user's recent mail events and existing integration status.
+  // No raw mail, legacy webhook token or large dashboard queries sent to this view.
+  const [events, integration, now] = await Promise.all([
+    supabase.from("email_events")
+      .select("id,application_id,agent_trace_json,subject,detected_company,detected_role,classified_stage,action_required,deadline_at,confidence_score,created_at")
+      .eq("user_id", user.id).order("created_at",{ascending:false}).limit(50),
+    supabase.from("mail_integrations").select("status,last_success_at")
+      .eq("user_id",user.id).in("status",["active","paused"]).maybeSingle(),
+    requestTime(),
+  ]);
+  const mail: MailRow[] = (events.data ?? []).map(row=>({
+    id:row.id, fromGmail:["apps_script","gmail_oauth"].includes(row.agent_trace_json?.source??""),
+    subject:row.subject, company:row.detected_company, role:row.detected_role,
+    stage:row.classified_stage, action:row.action_required, deadline:row.deadline_at,
+    confidence:row.confidence_score, created_at:row.created_at, applicationId:row.application_id,
+  }));
+  const background = !integration.error && integration.data &&
+    (integration.data.status==="active" || integration.data.status==="paused")
+    ? {status:integration.data.status as "active"|"paused",lastSuccess:integration.data.last_success_at as string|null} : null;
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-      <PageHeader
-        title="Email tracking"
-        description="See whether Gmail is connected, then paste a recruitment email when you want Grow Track to read it."
-      />
+      <PageHeader title="Email tracking" description="Connect Gmail once. Grow Track automatically tracks recruitment emails and updates your matching applications." />
       <div className="mt-6">
-        <MailConsole
-          events={desk.mail}
-          endpoint={`${proto}://${host}/api/agents/mail-webhook`}
-          token={token || "Set SUPABASE_SERVICE_ROLE_KEY to mint a webhook token."}
-          gmailConfigured={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)}
-          now={await requestTime()}
-        />
+        {events.error && <p role="status" className="mb-3 text-sm text-muted">Recruitment updates are temporarily unavailable. The next refresh will try again.</p>}
+        <MailConsole events={mail} gmailConfigured={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)} now={now} background={background} />
       </div>
     </div>
   );
