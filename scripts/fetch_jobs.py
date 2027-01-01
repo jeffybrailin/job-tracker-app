@@ -708,43 +708,69 @@ def _smartrecruiters_posting_id(row: dict) -> str | None:
     return posting
 
 
+def _committed_detail_cursor(source: dict, rows: list[dict], accepted: int) -> str | None:
+    """Latest stored posting that is still before any unresolved detail failure.
+
+    Rows collected after a failed detail stay in `rows`, but they must not
+    become the resume cursor. The uncommitted tail is excluded as well.
+    """
+    if accepted <= 0:
+        return None
+    unresolved = source.get("unresolved_detail_id")
+    end = accepted
+    if isinstance(unresolved, str) and unresolved:
+        fetched = source.get("fetched_detail_resume_id")
+        fetched = fetched if isinstance(fetched, str) and fetched else None
+        end = 0
+        if fetched:
+            matched = None
+            for index, row in enumerate(rows):
+                if _smartrecruiters_posting_id(row) == fetched:
+                    matched = index
+                    break
+            if matched is None:
+                # The last resolved posting has no stored row. Do not guess
+                # that a later accepted row is still in front of the hole.
+                end = 0
+            elif matched >= accepted:
+                end = accepted
+            else:
+                end = matched + 1
+    if end <= 0:
+        return None
+    return _smartrecruiters_posting_id(rows[end - 1])
+
+
 def commit_resume_cursors(source: dict, rows: list[dict], written: int) -> None:
     """Move durable cursors only across rows the database has accepted.
 
-    Fetched cursors stay off the checkpoint until then. A partial batch leaves
-    the uncommitted tail to be fetched and upserted again. Upserts merge on
-    external_id, so the replay does not create a second listing.
+    The cursor stops at the earlier of the first unresolved detail failure
+    and the first uncommitted row. Later rows that were stored after a hole
+    are upserted again on resume. Merge-on-external_id keeps that to one listing.
     """
     accepted = written if written > 0 else 0
     if accepted > len(rows):
         accepted = len(rows)
     full = accepted == len(rows)
-    if not full:
-        source.pop("fetched_detail_resume_id", None)
-        source.pop("fetched_resume_offset", None)
-        source.pop("fetched_resume_url", None)
-        source.pop("clear_detail_resume", None)
-        source.pop("clear_resume_offset", None)
-        source.pop("clear_resume_url", None)
-        if accepted:
-            posting = _smartrecruiters_posting_id(rows[accepted - 1])
-            if posting:
-                source["detail_resume_id"] = posting
-        return
-    fetched_detail = source.pop("fetched_detail_resume_id", None)
-    clear_detail = source.pop("clear_detail_resume", None)
-    if isinstance(fetched_detail, str) and fetched_detail:
-        source["detail_resume_id"] = fetched_detail
-    elif clear_detail:
-        source.pop("detail_resume_id", None)
+    unresolved = isinstance(source.get("unresolved_detail_id"), str) and bool(source.get("unresolved_detail_id"))
+    posting = _committed_detail_cursor(source, rows, accepted)
     fetched_offset = source.pop("fetched_resume_offset", None)
     clear_offset = source.pop("clear_resume_offset", None)
+    fetched_url = source.pop("fetched_resume_url", None)
+    clear_url = source.pop("clear_resume_url", None)
+    clear_detail = source.pop("clear_detail_resume", None)
+    source.pop("fetched_detail_resume_id", None)
+    source.pop("unresolved_detail_id", None)
+    if full and clear_detail and not unresolved:
+        source.pop("detail_resume_id", None)
+    elif posting:
+        source["detail_resume_id"] = posting
+    if not full or unresolved:
+        return
     if isinstance(fetched_offset, int):
         source["resume_offset"] = fetched_offset
     elif clear_offset:
         source.pop("resume_offset", None)
-    fetched_url = source.pop("fetched_resume_url", None)
-    clear_url = source.pop("clear_resume_url", None)
     if isinstance(fetched_url, str) and fetched_url:
         source["resume_url"] = fetched_url
     elif clear_url:

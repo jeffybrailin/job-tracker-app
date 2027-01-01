@@ -524,10 +524,14 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
             complete = False
             break
         except (json.JSONDecodeError, OSError, ValueError, TimeoutError, RuntimeError):
+            if not hole:
+                source["unresolved_detail_id"] = posting_id
             hole = True
             complete = False
             continue
         if not isinstance(detail, dict):
+            if not hole:
+                source["unresolved_detail_id"] = posting_id
             hole = True
             complete = False
             continue
@@ -578,6 +582,7 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
         if complete:
             source["clear_detail_resume"] = True
             source.pop("fetched_detail_resume_id", None)
+            source.pop("unresolved_detail_id", None)
     return rows, ids, complete
 
 
