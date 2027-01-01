@@ -2,7 +2,6 @@ import Link from "next/link";
 import { Contours } from "@/components/contours";
 import { Sprout } from "lucide-react";
 import { Suspense } from "react";
-import { LandingPreview } from "@/components/landing-preview";
 import { SignInPanel } from "@/components/sign-in-panel";
 import { supabaseConfigured } from "@/lib/supabase/env";
 
@@ -30,7 +29,6 @@ export default function HomePage() {
             )}
           </Suspense>
         </div>
-        <LandingPreview />
         <nav aria-label="Policies" className="mt-5 flex flex-wrap justify-center gap-4 text-xs text-muted"><Link href="/privacy" className="hover:text-primary">Privacy</Link><Link href="/terms" className="hover:text-primary">Terms</Link></nav>
       </section>
     </main>
