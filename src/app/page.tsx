@@ -1,7 +1,6 @@
 import { Contours } from "@/components/contours";
 import { Sprout } from "lucide-react";
 import { Suspense } from "react";
-import { LandingPreview } from "@/components/landing-preview";
 import { SignInPanel } from "@/components/sign-in-panel";
 import { supabaseConfigured } from "@/lib/supabase/env";
 
@@ -29,7 +28,6 @@ export default function HomePage() {
             )}
           </Suspense>
         </div>
-        <LandingPreview />
       </section>
     </main>
   );
