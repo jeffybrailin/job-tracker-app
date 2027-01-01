@@ -13,6 +13,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from typing import Callable
 
+from ingest.budget import SourceBudgetExceeded
 from ingest.normalize import (
     classify_location,
     fingerprint,
@@ -297,7 +298,7 @@ def lever_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tupl
         url = f"https://api.lever.co/v0/postings/{token}?mode=json&limit={LEVER_PAGE}&skip={skip}"
         try:
             payload = json.loads(fetch(url))
-        except (json.JSONDecodeError, OSError, ValueError, TimeoutError, RuntimeError):
+        except (json.JSONDecodeError, OSError, ValueError, TimeoutError, RuntimeError, SourceBudgetExceeded):
             failed_at = skip
             complete = False
             break
@@ -456,7 +457,7 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
         )
         try:
             payload = json.loads(fetch(url))
-        except (json.JSONDecodeError, OSError, ValueError, TimeoutError, RuntimeError):
+        except (json.JSONDecodeError, OSError, ValueError, TimeoutError, RuntimeError, SourceBudgetExceeded):
             failed_at = offset
             complete = False
             break
@@ -493,6 +494,10 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
     rows = []
     ids = []
     student_only = "student_programs" in (source.get("categories") or [])
+    resume_id = source.get("detail_resume_id") if isinstance(source.get("detail_resume_id"), str) else None
+    present_ids = {str(item.get("id") or "") for item in collected if isinstance(item, dict)}
+    skipping = bool(resume_id) and resume_id in present_ids
+    last_done = resume_id if skipping else None
     for item in collected:
         posting_id = str(item.get("id"))
         list_title = item.get("name") if isinstance(item.get("name"), str) else ""
@@ -504,10 +509,18 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
             continue
         external_id = f"smartrecruiters:{token}:{posting_id}"
         ids.append(external_id)
+        if skipping:
+            if posting_id == resume_id:
+                skipping = False
+            continue
         if not title_in_scope(source, list_title):
             continue
         try:
             detail = json.loads(fetch(f"https://api.smartrecruiters.com/v1/companies/{token}/postings/{posting_id}"))
+        except SourceBudgetExceeded:
+            source["detail_resume_id"] = last_done
+            complete = False
+            break
         except (json.JSONDecodeError, OSError, ValueError):
             continue
         if not isinstance(detail, dict):
@@ -553,6 +566,11 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
             row = annotate_listing(row, f"{row.get('title', '')}\n{job_ad_text(detail)}", now)
         if row:
             rows.append(row)
+        last_done = posting_id
+        source["detail_resume_id"] = posting_id
+    else:
+        if complete:
+            source.pop("detail_resume_id", None)
     return rows, ids, complete
 
 

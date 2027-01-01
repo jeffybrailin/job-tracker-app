@@ -1039,5 +1039,193 @@ class DiscoveryPipelineTests(unittest.TestCase):
         self.assertNotIn("application_deadline", row)
 
 
+class IngestTimeoutTests(unittest.TestCase):
+    def test_stale_running_row_is_failed_without_touching_listings(self):
+        from fetch_jobs import release_stale_runs
+        from ingest.budget import heartbeat_live, interrupted_run_body
+
+        self.assertFalse(heartbeat_live({}, NOW))
+        self.assertFalse(heartbeat_live({"heartbeat": (NOW - timedelta(minutes=3)).isoformat()}, NOW))
+        self.assertTrue(heartbeat_live({"heartbeat": NOW.isoformat()}, NOW))
+        body = interrupted_run_body({"detail_resume_id": "posting-9", "complete": False}, NOW)
+        self.assertEqual(body["status"], "failed")
+        self.assertEqual(body["error"], "interrupted")
+        self.assertEqual(body["checkpoint"]["detail_resume_id"], "posting-9")
+        self.assertTrue(body["checkpoint"]["interrupted"])
+        self.assertNotIn("heartbeat", body["checkpoint"])
+        self.assertNotIn("listing_status", json.dumps(body))
+
+        calls = []
+
+        def fake(url, key, method, path, payload=None, timeout=60, prefer="return=representation"):
+            calls.append((method, path, payload))
+            if method == "GET":
+                return 200, [{"id": "run-1", "checkpoint": {"detail_resume_id": "posting-9", "complete": False}}]
+            return 204, None
+
+        with patch("fetch_jobs.rest_json", fake):
+            released = release_stale_runs("https://example.supabase.co", "service-key", "source-1", NOW)
+        self.assertEqual(released, 1)
+        self.assertEqual(calls[1][0], "PATCH")
+        self.assertTrue(calls[1][1].startswith("/rest/v1/source_runs?id=eq.run-1"))
+        self.assertNotIn("/jobs", calls[1][1])
+        self.assertEqual(calls[1][2]["checkpoint"]["detail_resume_id"], "posting-9")
+        self.assertNotIn("listing_status", calls[1][2])
+
+        def live_get(url, key, method, path, payload=None, timeout=60, prefer="return=representation"):
+            calls.append((method, path, payload))
+            return 200, [{"id": "run-live", "checkpoint": {"heartbeat": NOW.isoformat()}}]
+
+        with patch("fetch_jobs.rest_json", live_get):
+            self.assertEqual(release_stale_runs("https://example.supabase.co", "service-key", "source-1", NOW), 0)
+
+    def test_rest_retries_gateway_errors_and_stops_on_other_client_errors(self):
+        import io
+        import urllib.error
+        import urllib.request
+
+        from ingest.registry import rest_json, retryable_status
+
+        self.assertTrue(retryable_status(503))
+        self.assertTrue(retryable_status(429))
+        self.assertFalse(retryable_status(422))
+        sleeps = []
+
+        class Response:
+            status = 201
+
+            def read(self):
+                return b"[]"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        calls = {"n": 0}
+
+        def open_then_ok(request, timeout=60):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise urllib.error.HTTPError(
+                    request.full_url,
+                    503,
+                    "busy",
+                    urllib.request.Request(request.full_url).headers,
+                    io.BytesIO(b'{"message":"busy"}'),
+                )
+            return Response()
+
+        with patch("ingest.registry.urllib.request.urlopen", open_then_ok), patch("ingest.registry.time.sleep", sleeps.append):
+            status, payload = rest_json("https://example.supabase.co", "k", "POST", "/rest/v1/jobs", {"ok": True})
+        self.assertEqual(status, 201)
+        self.assertEqual(payload, [])
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(sleeps, [1.0])
+
+        def open_rejected(request, timeout=60):
+            raise urllib.error.HTTPError(
+                request.full_url,
+                422,
+                "bad",
+                urllib.request.Request(request.full_url).headers,
+                io.BytesIO(b'{"message":"bad row"}'),
+            )
+
+        with patch("ingest.registry.urllib.request.urlopen", open_rejected), patch("ingest.registry.time.sleep", sleeps.append):
+            with self.assertRaises(RuntimeError) as caught:
+                rest_json("https://example.supabase.co", "k", "POST", "/rest/v1/jobs", {"ok": True})
+        self.assertIn("422", str(caught.exception))
+        self.assertEqual(sleeps, [1.0])
+
+    def test_bulk_upsert_is_idempotent_and_reports_accepted_rows(self):
+        from fetch_jobs import UPSERT_CHUNK, upsert_rows
+
+        calls = []
+
+        def fake(url, key, method, path, payload=None, timeout=60, prefer="return=representation"):
+            calls.append((method, path, payload, prefer))
+            return 201, None
+
+        rows = [{"external_id": f"greenhouse:acme:{index}", "title": "Engineer"} for index in range(UPSERT_CHUNK + 1)]
+        with patch("fetch_jobs.rest_json", fake):
+            first = upsert_rows("https://example.supabase.co", "k", rows)
+            second = upsert_rows("https://example.supabase.co", "k", rows)
+        self.assertEqual(first, UPSERT_CHUNK + 1)
+        self.assertEqual(second, first)
+        self.assertEqual(len(calls), 4)
+        self.assertIn("on_conflict=external_id", calls[0][1])
+        self.assertIn("return=minimal", calls[0][3])
+        self.assertEqual(len(calls[0][2]), UPSERT_CHUNK)
+        self.assertEqual(calls[0][2], calls[2][2])
+        self.assertEqual(calls[1][2], calls[3][2])
+
+    def test_partial_board_and_shrink_do_not_mass_remove(self):
+        from ingest.budget import SourceBudgetExceeded
+
+        self.assertEqual(missing_listing_ids(["old"], ["new"], False), [])
+        self.assertEqual(removal_blocked(30, 400), "suspicious_shrink")
+        self.assertIsNone(removal_blocked(283, 322))
+        source = {"provider": "smartrecruiters", "external_key": "acme", "company": "Acme", "company_type": "Product Company"}
+
+        def fetch(url: str) -> str:
+            if url.endswith("/1"):
+                return json.dumps(
+                    {
+                        "name": "Analyst",
+                        "postingUrl": "https://jobs.smartrecruiters.com/acme/1",
+                        "location": {"city": "Bengaluru", "country": "in", "fullLocation": "Bengaluru, India"},
+                    }
+                )
+            if url.endswith("/2"):
+                raise SourceBudgetExceeded()
+            return json.dumps({"totalFound": 2, "content": [{"id": "1", "name": "Analyst"}, {"id": "2", "name": "Engineer"}]})
+
+        rows, ids, complete = smartrecruiters_rows(fetch, source, NOW)
+        self.assertFalse(complete)
+        self.assertEqual(ids, ["smartrecruiters:acme:1", "smartrecruiters:acme:2"])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(source.get("detail_resume_id"), "1")
+        self.assertEqual(missing_listing_ids(["smartrecruiters:acme:9"], ids, complete), [])
+
+        source["detail_resume_id"] = "1"
+        seen = []
+
+        def resume(url: str) -> str:
+            seen.append(url)
+            if url.endswith("/1"):
+                raise AssertionError("completed detail was requested again")
+            if url.endswith("/2"):
+                return json.dumps(
+                    {
+                        "name": "Engineer",
+                        "postingUrl": "https://jobs.smartrecruiters.com/acme/2",
+                        "location": {"city": "Bengaluru", "country": "in", "fullLocation": "Bengaluru, India"},
+                    }
+                )
+            return json.dumps({"totalFound": 2, "content": [{"id": "1", "name": "Analyst"}, {"id": "2", "name": "Engineer"}]})
+
+        rows, ids, complete = smartrecruiters_rows(resume, source, NOW)
+        self.assertTrue(complete)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["external_id"], "smartrecruiters:acme:2")
+        self.assertNotIn("detail_resume_id", source)
+        self.assertTrue(any(url.endswith("/2") for url in seen))
+
+    def test_budget_does_not_start_sources_after_the_deadline(self):
+        from ingest.pacing import run_guarded
+
+        started = []
+
+        def worker(item: int) -> int:
+            started.append(item)
+            return item
+
+        results = run_guarded([1, 2, 3, 4], worker, 1, lambda: len(started) < 2)
+        self.assertEqual(results, [1, 2, None, None])
+        self.assertEqual(started, [1, 2])
+
+
 if __name__ == "__main__":
     unittest.main()
