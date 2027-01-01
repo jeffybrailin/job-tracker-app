@@ -27,7 +27,8 @@ export function MailConsole({events,now}:{events:MailRow[];now:number}) {
           const uncertain=!event.applicationId||event.confidence<80;
           return <li key={event.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 [overflow-wrap:anywhere]"><p className="text-sm font-medium text-ink">{event.company||"Unknown company"}{event.role?" · "+event.role:""}</p>
-              <p className="mt-1 text-sm text-muted">{event.action||event.subject}</p></div>
+              <p className="mt-1 text-sm text-muted">{event.action||event.subject}</p>
+              <p className="mt-1 text-xs text-muted">{new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeZone:"Asia/Kolkata"}).format(new Date(event.created_at))}</p></div>
             <div className="shrink-0 text-[13px] text-muted sm:text-right"><p>{uncertain?"Needs review":event.stage}</p>
               {event.deadline&&<p>{event.fromGmail?"Mail time":"Due"} · {new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"}).format(new Date(event.deadline))} IST</p>}
             </div>

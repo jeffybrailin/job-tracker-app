@@ -5,6 +5,7 @@ import { createReminder, reconcileStoredReminders, setReminderEmailPreference, s
 import { emailScheduleLabel } from "@/lib/reminder-sync";
 import { GmailConnection } from "@/components/gmail-connection";
 import { AppsScriptSettings } from "@/components/apps-script-settings";
+import { MailReminders } from "@/components/mail-reminders";
 import { ThemeChoiceControl } from "@/components/theme-choice";
 import { loadProfile, requireUser } from "@/lib/dashboard-data";
 import { PROPOSED_STATUS_LABEL } from "@/lib/mail/recruiting";
@@ -31,12 +32,9 @@ async function Settings({
   const params = await searchParams;
   const notice = Array.isArray(params.notice) ? params.notice[0] : params.notice;
   const { supabase, user } = await requireUser();
-  const profile = await loadProfile(user.id);
-  const mailSetup = await loadMailSetup(supabase, user.id);
-  const headerStore = await headers();
+  const [profile,mailSetup,headerStore,reconciled] = await Promise.all([loadProfile(user.id),loadMailSetup(supabase,user.id),headers(),reconcileStoredReminders()]);
   const host = headerStore.get("x-forwarded-host") ?? headerStore.get("host") ?? "localhost:3000";
   const proto = headerStore.get("x-forwarded-proto") ?? "http";
-  const reconciled = await reconcileStoredReminders();
   const student = reconciled ?? profile?.student_profile_json;
   const reminders = student?.reminders ?? [];
   return (
@@ -131,8 +129,11 @@ async function Settings({
         <h2 className="text-lg font-semibold">Resume</h2>
         <Link href="/dashboard/ats-studio" className="mt-2 inline-block text-sm text-primary">Resume checker</Link>
       </section>
-      <section>
+      <section id="reminders">
         <h2 className="text-lg font-semibold">Reminders</h2>
+        <div className="mt-3"><MailReminders mode="settings" /></div>
+        <details className="mt-4 rounded-lg border border-rule bg-card p-3">
+          <summary className="cursor-pointer text-sm font-medium text-ink">Add a personal reminder (optional)</summary>
         <form action={createReminder} className="mt-3 grid gap-3 sm:grid-cols-2">
           <label className="text-sm sm:col-span-2">Title
             <input name="title" required className="mt-1 h-10 w-full border border-rule bg-paper px-3 text-sm" />
@@ -160,8 +161,10 @@ async function Settings({
           </label>
           <button type="submit" className="h-9 bg-primary px-3 text-sm text-on-primary sm:col-span-2 sm:w-fit">Add reminder</button>
         </form>
+        </details>
+        {reminders.length>0&&<h3 className="mt-4 text-sm font-semibold">Personal reminders</h3>}
         <ul className="mt-4 divide-y divide-rule border border-rule">
-          {reminders.length === 0 ? <li className="px-4 py-3 text-sm text-muted">No reminders yet.</li> : null}
+          {reminders.length === 0 ? <li className="px-4 py-3 text-sm text-muted">No personal reminders.</li> : null}
           {reminders.map((reminder) => (
             <li key={reminder.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div>

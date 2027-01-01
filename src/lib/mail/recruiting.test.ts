@@ -1,5 +1,5 @@
 import { runInNewContext } from "node:vm";
-import { mailReminders, roundName, roundTime, type RoundEvent } from "./rounds.ts";
+import { mailReminders, roundName, roundSchedule, roundTime, type RoundEvent } from "./rounds.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assessIngestAuth, parseIngestRequest } from "./ingest-auth.ts";
 import { openSecret, sealSecret, signBody } from "./integration-secret.ts";
+import { safeRecruitingExcerpt } from "./schedule-excerpt.ts";
 import { RECRUITING_RULES, confirmReviewedEvent, planRecruitingUpdate } from "./recruiting.ts";
 import type { TrackedApplication } from "./recruiting.ts";
 
@@ -396,6 +397,75 @@ describe("Gmail dashboard reminders", () => {
       "tomorrow 27:00 IST", "today 3 PM to 4 PM IST", "today 3 PM IST postponed", "today or tomorrow 3 PM IST"]) {
       assert.equal(roundTime(text, received), null, text);
     }
+  });
+
+  it("parses Indian placement coordinator dates, explicit recruiter times, and named-date rollover",()=>{
+    const sent="2026-12-30T08:00:00.000Z";
+    const sender="placements@college.ac.in";
+    for(const text of ["Technical round 2: 06/01/2027 at 10 AM","Campus placement: 06.01.27 10:00 AM","Interview on 6th January at 10 AM","Recruitment: Jan 6 at 10 AM"]){
+      const result=roundSchedule(text,sent,sender);
+      assert.equal(result.due,"2027-01-06T04:30:00.000Z",text);
+      assert.equal(result.assumedIst,true);
+    }
+    assert.equal(roundTime("Interview: 06 Jan 2027 14:00 IST",sent,"hr@example.com"),"2027-01-06T08:30:00.000Z");
+    assert.equal(roundTime("Group discussion 06/01/2027 at 10 AM IST",sent), "2027-01-06T04:30:00.000Z");
+    assert.equal(roundTime("Interview 06/01/2027 at 10 AM UTC",sent),null);
+    assert.equal(roundTime("Interview 6 January 2027 10 AM",sent,"hr@example.com"),null);
+    assert.equal(roundSchedule("Interview 6 Jan 2027",sent,sender).date,"2027-01-06");
+    assert.equal(roundSchedule("Interview 6 Jan 2027 10 AM PST",sent,sender).due,null);
+    assert.equal(roundTime("Campus placement on 6 Jan 2027 and 7 Jan 2027 at 10 AM",sent,sender),null);
+    assert.equal(roundTime("Campus placement 6 Jan 2027 at 10 AM or 11 AM",sent,sender),null);
+    assert.equal(roundTime("Interview 6 Jan 2027 postponed",sent,sender),null);
+    assert.equal(planRecruitingUpdate("Campus placement: Online aptitude test shortlisted candidates",[]).stage,"assessment");
+    assert.equal(planRecruitingUpdate("HR round scheduled",[]).stage,"interview");
+  });
+
+  it("recognizes provider-specific IBM and Superset application receipts and avoids mismatched requisitions",()=>{
+    const ibm=planRecruitingUpdate("You have successfully submitted your IBM job application - 654321 - Associate System Engineer\nThank you for applying.",[],"talent@ibm.com");
+    assert.equal(ibm.stage,"applied");assert.equal(ibm.company,"IBM");assert.equal(ibm.role,"Associate System Engineer");assert.equal(ibm.reference,"654321");
+    const cap=planRecruitingUpdate("Application submitted: Capgemini's Software Engineer || Graduate Hiring\nYour application has been submitted successfully.",[],"notifications@joinsuperset.com");
+    assert.equal(cap.stage,"applied");assert.equal(cap.company,"Capgemini");assert.equal(cap.role,"Software Engineer");
+    const test=planRecruitingUpdate("Capgemini || Communication Assessment Test || Login Credentials\nStart Date & Time: 2027 January, 6, 04:00 PM IST",[],"notifications@joinsuperset.com");
+    assert.equal(test.stage,"assessment");assert.equal(test.company,"Capgemini");
+    assert.equal(roundTime("Start Date & Time: 2027 January, 6, 04:00 PM IST","2027-01-01T10:00:00Z","notifications@joinsuperset.com"),"2027-01-06T10:30:00.000Z");
+    const old={id:"ibm-old",company:"IBM",title:"Associate System Engineer",status:"applied" as const,notes:"Recruiting reference: 123456"};
+    const rejected=planRecruitingUpdate("Your IBM Application Status\nRef: 654321 - Associate System Engineer Dear candidate, We regret to inform you.",[old],"talent@ibm.com");
+    assert.equal(rejected.applicationId,null);assert.equal(rejected.nextStatus,null);
+    const correct=planRecruitingUpdate("Your IBM Application Status\nRef: 123456 - Associate System Engineer Dear candidate, We regret to inform you.",[old],"talent@ibm.com");
+    assert.equal(correct.applicationId,old.id);assert.equal(correct.nextStatus,"rejected");
+    const spoof=planRecruitingUpdate("Application submitted: Capgemini's Software Engineer || Graduate Hiring",[],"unrelated@example.invalid");
+    assert.notEqual(spoof.company,"Capgemini");
+  });
+
+  it("finds late schedule lines in a bounded excerpt and never retains credentials or links",()=>{
+    const raw="Communication assessment details\n"+"General information ".repeat(50)+"\n<div>Start Date &amp; Time: 2027 January, 6, 04:00 PM IST</div>\nPassword: secret-fixture\nLogin ID: test-fixture\nhttps://example.invalid/private";
+    const excerpt=safeRecruitingExcerpt(raw);
+    assert.ok(excerpt.length<=400);assert.doesNotMatch(excerpt,/secret-fixture|test-fixture|https:\/\//);
+    assert.match(excerpt,/Start Date & Time/);
+    assert.equal(roundTime(excerpt,"2027-01-01T10:00:00Z","notifications@joinsuperset.com"),"2027-01-06T10:30:00.000Z");
+  });
+
+  it("backfills schedules from old saved snippets, for both Gmail sources, without application matching",()=>{
+    const sent="2027-01-01T10:00:00.000Z";
+    const messages:RoundEvent[]=[
+      {...base,id:"a",deadline_at:null,created_at:sent,sender:"placements@college.ac.in",subject:"IBM Round 2 Technical interview",
+        raw_snippet:"6 Jan at 10 AM",agent_trace_json:{source:"apps_script",received_at:sent,thread_id:"threadabc"}},
+      {...base,id:"b",deadline_at:null,created_at:sent,sender:"hr@example.com",subject:"Other recruiter assessment",
+        raw_snippet:"7 Jan 2027 09:30 UTC",agent_trace_json:{source:"gmail_oauth",received_at:sent,thread_id:"threadddd"}},
+      {...base,id:"c",deadline_at:null,created_at:sent,subject:"Date only interview",raw_snippet:"8 January 2027",
+        agent_trace_json:{source:"gmail_oauth",received_at:sent,thread_id:"threadeee"}}
+    ];
+    const items=mailReminders(messages,Date.parse(sent));
+    assert.equal(items[0].due,Date.parse("2027-01-06T04:30:00.000Z"));
+    assert.equal(items[0].assumedIst,true);
+    assert.equal(items[1].due,Date.parse("2027-01-07T09:30:00.000Z"));
+    assert.equal(items[2].due,null);assert.equal(items[2].scheduledDate,"2027-01-08");
+    assert.ok(items.every(i=>i.review));
+    const later={...messages[0],id:"rescheduled",deadline_at:null,created_at:"2027-01-02T00:00:00Z",raw_snippet:"7 Jan at 11 AM",agent_trace_json:{source:"apps_script",received_at:"2027-01-02T00:00:00Z",thread_id:"threadabc",category:"reschedule"}};
+    const updated=mailReminders([messages[0],later],Date.parse(sent));
+    assert.equal(updated.length,1);assert.equal(updated[0].due,Date.parse("2027-01-07T05:30:00.000Z"));
+    const cancelled={...later,id:"cancelled",agent_trace_json:{...later.agent_trace_json,cancelled:true}};
+    assert.equal(mailReminders([messages[0],cancelled],Date.parse(sent))[0].due,null);
   });
 
   it("shows untracked invites and receipts without creating an application", () => {

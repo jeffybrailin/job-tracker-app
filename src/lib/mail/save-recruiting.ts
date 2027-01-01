@@ -1,3 +1,4 @@
+import { safeRecruitingExcerpt } from "./schedule-excerpt";
 import { cancelled, roundName, roundTime } from "./rounds";
 import { planRecruitingUpdate, type TrackedApplication } from "./recruiting";
 import type { IngestMessage } from "./ingest-auth";
@@ -20,8 +21,9 @@ export async function saveRecruitingMessages(admin: ReturnType<typeof createAdmi
 
   const results: { message_id: string; disposition: string }[] = [];
   for (const message of [...messages].sort((a, b) => a.received_at.localeCompare(b.received_at))) {
-    const text = `${message.subject}\n${message.snippet}`;
-    const plan = planRecruitingUpdate(text, tracked);
+    const snippet=safeRecruitingExcerpt(message.snippet);
+    const text = `${message.subject}\n${snippet}`;
+    const plan = planRecruitingUpdate(text, tracked, message.sender);
     if (plan.disposition === "ignored") {
       results.push({ message_id: message.message_id, disposition: "ignored" });
       continue;
@@ -34,12 +36,12 @@ export async function saveRecruitingMessages(admin: ReturnType<typeof createAdmi
         external_message_id: message.message_id,
         sender: message.sender,
         subject: message.subject || "Recruitment email",
-        raw_snippet: message.snippet.slice(0, 400),
+        raw_snippet: snippet,
         detected_company: plan.company || "Unknown company",
         detected_role: plan.role,
         classified_stage: plan.stage,
         action_required: plan.action,
-        deadline_at: ["assessment", "interview"].includes(plan.stage) ? roundTime(text, message.received_at) : null,
+        deadline_at: ["assessment", "interview"].includes(plan.stage) ? roundTime(text, message.received_at, message.sender) : null,
         confidence_score: plan.confidence,
         agent_trace_json: {
           source,
@@ -48,15 +50,41 @@ export async function saveRecruitingMessages(admin: ReturnType<typeof createAdmi
           round: roundName(text),
           cancelled: cancelled(text),
           category: plan.category,
+          ...(plan.reference?{requisition:plan.reference}:{}),
           disposition: plan.disposition,
           model: "local",
+          parser_version: 2,
+          direct_text_checked:source==="gmail_oauth",
         },
       })
       .select("id")
       .single();
     if (eventError) {
       if (eventError.code === "23505") {
-        results.push({ message_id: message.message_id, disposition: "duplicate" });
+        // The one-time parser backfill updates existing evidence but never
+        // replays transitions or changes a user's established application link.
+        const {data:old,error:readError}=await admin.from("email_events")
+          .select("id,application_id,detected_company,detected_role,classified_stage,deadline_at,agent_trace_json")
+          .eq("user_id",userId).eq("external_message_id",message.message_id).maybeSingle();
+        if(readError)throw new Error("Could not review saved recruitment event.");
+        if(old&&(old.agent_trace_json?.parser_version!==2||source==="gmail_oauth"&&!old.agent_trace_json?.direct_text_checked)){
+          const meta=old.agent_trace_json??{};
+          const stage=old.application_id?old.classified_stage:plan.stage;
+          const due=["assessment","interview"].includes(stage)?roundTime(text,message.received_at,message.sender):null;
+          const update={
+            raw_snippet:snippet,
+            detected_company:old.detected_company&&old.detected_company!=="Unknown company"?old.detected_company:plan.company||"Unknown company",
+            detected_role:old.detected_role||plan.role,classified_stage:stage,
+            deadline_at:cancelled(text)?null:due??old.deadline_at,
+            ...(!old.application_id?{action_required:plan.action,confidence_score:plan.confidence}:{}),
+            agent_trace_json:{...meta,source:meta.source==="apps_script"?"apps_script":source,parser_version:2,direct_text_checked:source==="gmail_oauth"||Boolean(meta.direct_text_checked),
+              received_at:message.received_at,thread_id:message.thread_id,round:roundName(text),cancelled:cancelled(text),
+              ...(plan.reference?{requisition:plan.reference}:{}),category:old.application_id?meta.category:plan.category}
+          };
+          const {error:refreshError}=await admin.from("email_events").update(update).eq("user_id",userId).eq("id",old.id);
+          if(refreshError)throw new Error("Could not update saved recruitment evidence.");
+          results.push({message_id:message.message_id,disposition:"refreshed"});
+        }else results.push({message_id:message.message_id,disposition:"duplicate"});
         continue;
       }
       throw new Error("The update could not be saved.");
@@ -96,7 +124,8 @@ export async function saveRecruitingMessages(admin: ReturnType<typeof createAdmi
       const current = tracked.find((item) => item.id === plan.applicationId);
       const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
       const line = `[${stamp}] ${plan.category}: ${message.subject}`.slice(0, 240);
-      const notes = `${current?.notes ?? ""}\n${line}`.trim().slice(-4000);
+      const reference=plan.reference&&!current?.notes.includes("Recruiting reference: "+plan.reference)?"Recruiting reference: "+plan.reference+"\n":"";
+      const notes = `${reference}${current?.notes ?? ""}\n${line}`.trim().slice(-4000);
       await admin.from("applications").update({ notes }).eq("id", plan.applicationId).eq("user_id", userId);
       if (current) {
         current.notes = notes;

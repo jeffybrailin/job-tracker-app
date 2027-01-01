@@ -538,7 +538,7 @@ export async function loadDesk(userId: string) {
 
   const mail: MailRow[] = (events.data ?? []).map((row) => ({
     id: row.id,
-    fromGmail: ["apps_script", "gmail_oauth"].includes(row.agent_trace_json?.source ?? ""),
+    fromGmail: ["apps_script","gmail_oauth"].includes(row.agent_trace_json?.source??""),
     subject: row.subject,
     company: row.detected_company,
     role: row.detected_role,

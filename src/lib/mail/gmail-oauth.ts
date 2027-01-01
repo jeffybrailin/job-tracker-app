@@ -7,12 +7,13 @@ export const STATE_COOKIE = "gt_gmail_state";
 export const GRANT_COOKIE = "gt_gmail_grant";
 export const AUTO_SYNC_MS = 15 * 60 * 1000;
 export const MANUAL_SYNC_MS = 60 * 1000;
+export const GMAIL_SCAN_VERSION = 2;
 const STATE_MS = 10 * 60 * 1000;
 const GRANT_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type GmailConfig = { clientId: string; clientSecret: string; redirectUri: string; origin: string; key: string };
 type OAuthState = { userId: string; state: string; verifier: string; redirectUri: string; expires: number };
-export type GmailGrant = { userId: string; email: string; refreshToken: string; expires: number; lastAttempt: number; lastSuccess: number; pageToken?: string; scanAfter?: number; scanBefore?: number; scanWatermark?: number };
+export type GmailGrant = { userId: string; email: string; refreshToken: string; expires: number; lastAttempt: number; lastSuccess: number; pageToken?: string; scanAfter?: number; scanBefore?: number; scanWatermark?: number; scanVersion?: number };
 
 export function gmailConfig(origin: string, env: NodeJS.ProcessEnv = process.env): GmailConfig | null {
   // Preview credentials must never silently enable this unverified restricted-scope integration in production.
@@ -82,7 +83,7 @@ export function decodeGrant(cfg: GmailConfig, encoded: string | undefined, userI
     typeof g.email === "string" && Number.isFinite(g.lastAttempt) && Number.isFinite(g.lastSuccess) ? g : null;
 }
 export function syncDue(grant: GmailGrant, manual: boolean, now = Date.now()) {
-  return now - grant.lastAttempt >= (manual ? MANUAL_SYNC_MS : AUTO_SYNC_MS);
+  return now - grant.lastAttempt >= (manual || grant.pageToken ? MANUAL_SYNC_MS : AUTO_SYNC_MS);
 }
 export function cookieOptions(cfg: GmailConfig, expires: number) {
   return { httpOnly: true, secure: cfg.origin.startsWith("https:"), sameSite: "lax" as const, path: "/api/gmail", expires: new Date(expires) };

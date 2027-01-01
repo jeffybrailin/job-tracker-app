@@ -1,4 +1,5 @@
 import { GMAIL_SCOPE, type GmailConfig } from "./gmail-oauth.ts";
+import { safeRecruitingExcerpt } from "./schedule-excerpt.ts";
 import { MAIL_INGEST_LIMITS, parseIngestRequest, type IngestMessage } from "./ingest-auth.ts";
 
 type Fetcher = typeof fetch;
@@ -40,13 +41,22 @@ export async function revokeGrant(refreshToken: string, http: Fetcher = fetch) {
   }
 }
 
-async function gmailGet(path: string, token: string, params: URLSearchParams, http: Fetcher) {
+async function gmailGet(path: string, token: string, params: URLSearchParams, http: Fetcher, maxBytes = 0) {
   const res = await http(GMAIL_API + path + "?" + params.toString(), {
     headers: { Authorization: "Bearer " + token }, cache: "no-store", redirect: "error",
     signal: AbortSignal.timeout(7000)
   });
   if (!res.ok) throw new GmailApiError(res.status === 401);
-  return res.json();
+  if(!maxBytes)return res.json();
+  if(Number(res.headers.get("content-length")||0)>maxBytes)throw new GmailApiError();
+  const reader=res.body?.getReader();if(!reader)throw new GmailApiError();
+  const chunks:Uint8Array[]=[];let size=0;
+  try{
+    while(true){const next=await reader.read();if(next.done)break;size+=next.value.length;
+      if(size>maxBytes){await reader.cancel();throw new GmailApiError();}
+      chunks.push(next.value);}
+  }finally{reader.releaseLock();}
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
 export async function fetchMailboxEmail(token: string, http: Fetcher = fetch) {
@@ -55,9 +65,10 @@ export async function fetchMailboxEmail(token: string, http: Fetcher = fetch) {
   return data.emailAddress;
 }
 
-// The Gmail API searches on the provider. We never request attachments, a full body,
-// unrelated folders, or unrestricted mail listing. The classifier runs locally.
-export const GMAIL_SEARCH = '-in:spam -in:trash -in:sent -in:drafts {"application confirmation" "application received" "thank you for applying" "received your application" "online assessment" "coding challenge" "assessment link" "technical round" "interview invitation" "job interview" "interview scheduled" "interview rescheduled" "offer letter" "application was unsuccessful" "regret to inform" "not moving forward" "recruitment" "campus placement"}';
+// Search recruitment candidates on the provider. Only a bounded text excerpt of
+// scheduling messages is retained; attachment downloads are never requested.
+export const GMAIL_SEARCH = '-in:spam -in:trash -in:sent -in:drafts {subject:assessment subject:interview subject:aptitude subject:round subject:placement subject:"job application" subject:"application submitted" subject:"application status" subject:"application: next steps" subject:"group discussion" subject:"coding test" "application confirmation" "application received" "thank you for applying" "received your application" "coding challenge" "assessment link" "technical round" "offer letter" "application was unsuccessful" "regret to inform" "not moving forward" "campus placement"}';
+
 
 export async function listRecruitingIds(token: string, range: {after:number;before:number;pageToken?:string}, http: Fetcher = fetch) {
   const params = new URLSearchParams({
@@ -80,10 +91,45 @@ export async function getRecruitingMessage(token: string, id: string, now = Date
   const headers: { name?: string; value?: string }[] = Array.isArray(data.payload?.headers) ? data.payload.headers : [];
   const header = (name: string) => headers.find(h => h.name?.toLowerCase() === name)?.value ?? "";
   const time = Number(data.internalDate);
-  if (!Number.isFinite(time) || time < now - 30 * 86400000 || time > now + 300000) return null;
+  if (!Number.isFinite(time) || time < now - MAIL_INGEST_LIMITS.receivedAgeDays * 86400000 || time > now + 300000) return null;
+  const subject=header("subject").slice(0,MAIL_INGEST_LIMITS.subject);
+  let snippet=safeRecruitingExcerpt(typeof data.snippet==="string"?data.snippet:"");
+  if(/\b(?:assessment|interview|placement|round|aptitude|coding test|written test|group discussion)\b/i.test(subject+" "+snippet)){
+    try {
+      const full=await gmailGet("/messages/"+encodeURIComponent(id),token,new URLSearchParams({
+        format:"full",fields:"id,payload(mimeType,filename,body(data),parts(mimeType,filename,body(data),parts(mimeType,filename,body(data),parts(mimeType,filename,body(data)))))"
+      }),http,512_000);
+      if(full.id!==id)throw new GmailApiError();
+      const text=extractMessageText(full.payload);
+      if(text)snippet=safeRecruitingExcerpt(text);
+    }catch(e){
+      if(e instanceof GmailApiError&&e.reconnect)throw e;
+      // The provider excerpt is still usable; an incomplete scheduling body
+      // must not turn a truncated set of dates into an exact appointment.
+      const marker=" [Schedule details incomplete; check email]";
+      snippet=snippet.slice(0,400-marker.length)+marker;
+    }
+  }
   const message = { message_id: id, ...(typeof data.threadId === "string" && ID.test(data.threadId) ? {thread_id:data.threadId} : {}),
     received_at: new Date(time).toISOString(), sender: header("from").slice(0,240),
-    subject: header("subject").slice(0,MAIL_INGEST_LIMITS.subject), snippet: typeof data.snippet === "string" ? data.snippet.slice(0,MAIL_INGEST_LIMITS.snippet) : "" };
+    subject, snippet };
   const parsed = parseIngestRequest(JSON.stringify({kind:"sync",messages:[message]}), now);
   return parsed.ok ? parsed.messages[0] ?? null : null;
+}
+
+
+type ReadablePart={mimeType?:string;filename?:string;body?:{data?:string};parts?:ReadablePart[]};
+function extractMessageText(part:ReadablePart|undefined):string {
+  if(!part||part.filename||part.mimeType==="message/rfc822")return "";
+  const plain:string[]=[],html:string[]=[];
+  function scan(p:ReadablePart,depth:number){
+    if(depth>4||p.filename||p.mimeType==="message/rfc822")return;
+    if(typeof p.body?.data==="string"&&p.body.data.length<=350_000){
+      if(p.mimeType==="text/plain")plain.push(Buffer.from(p.body.data,"base64url").toString("utf8"));
+      if(p.mimeType==="text/html")html.push(Buffer.from(p.body.data,"base64url").toString("utf8"));
+    }
+    for(const child of p.parts??[])scan(child,depth+1);
+  }
+  scan(part,0);
+  return (plain.length?plain:html).join("\n");
 }

@@ -27,9 +27,13 @@ export function GmailAutoSync() {
   const router=useRouter();
   useEffect(()=>{
     let pending=false, stopped=false;
+    let timer:number|undefined;
+    const schedule=(delay:number)=>{if(timer!==undefined)window.clearTimeout(timer);if(!stopped)timer=window.setTimeout(run,delay);};
     async function run() {
-      if (pending || document.hidden || stopped) return;
+      if(pending||stopped)return;
+      if(document.hidden){schedule(60000);return;}
       pending=true;
+      let nextDelay=15*60*1000;
       let wasConnected=false;
       try {
         const status=await fetch("/api/gmail/status",{cache:"no-store"}).then(res=>res.json()) as Status;
@@ -37,17 +41,17 @@ export function GmailAutoSync() {
         wasConnected=true;
         const result=await sync(false);
         if (stopped || !result) return;
+        if(result.more)nextDelay=60000;
         window.dispatchEvent(new CustomEvent(SYNC_EVENT,{detail:result}));
         if (result.imported) router.refresh();
       } catch {
         if (wasConnected && !stopped) window.dispatchEvent(new CustomEvent(SYNC_EVENT,{detail:{connected:true,error:"Automatic sync is temporarily unavailable. It will retry."}}));
       }
-      finally { pending=false; }
+      finally { pending=false;schedule(nextDelay); }
     }
-    const timer=window.setInterval(run,15*60*1000);
     document.addEventListener("visibilitychange",run);
     void run();
-    return ()=>{ stopped=true; window.clearInterval(timer); document.removeEventListener("visibilitychange",run); };
+    return ()=>{ stopped=true; if(timer!==undefined)window.clearTimeout(timer); document.removeEventListener("visibilitychange",run); };
   },[router]);
   return null;
 }
@@ -131,9 +135,9 @@ export function GmailConnection({configuredHint}:{configuredHint:boolean}) {
     {status?.connected ? <><p className="mt-2 text-sm text-ink break-all">{status.email}</p>
       <p className="mt-1 text-sm text-muted">{status.lastSuccess?"Last sync: "+new Date(status.lastSuccess).toLocaleString():"Automatic sync is starting…"}</p>
       <div className="mt-4 flex flex-wrap gap-2">{syncFailed&&<Button type="button" loading={pending} onClick={manualSync}>Retry sync</Button>}<Button type="button" variant="outline" disabled={pending} onClick={disconnect}>Disconnect Gmail</Button></div></> :
-      <><p className="mt-2 text-sm leading-6 text-muted">Connect once to automatically track application receipts, assessments, interviews and offers. Read-only access; no sending or deleting mail.</p>
+      <><p className="mt-2 text-sm leading-6 text-muted">Connect once to track recruiting emails automatically, including older receipts. Read-only: relevant scheduling text is checked, short safe excerpts retained; no attachments downloaded, sending or deleting mail.</p>
       {status ? (status.configured?<Button type="button" className="mt-4" loading={pending} onClick={connect}>Connect Gmail</Button>:<p className="mt-3 text-sm text-muted">{configuredHint?"Use the authorized preview URL to connect.":"Gmail OAuth is not configured on this build. Use the authorized preview."}</p>) : null}</>}
-    {status?.configured&&<p className="mt-3 text-xs text-muted">Automatic sync every 15 minutes while the dashboard is open. Private preview connections expire within 7 days.</p>}
+    {status?.configured&&<p className="mt-3 text-xs text-muted">Historical recruiting mail syncs in bounded batches while the dashboard is open, then every 15 minutes. Private preview connections expire within 7 days.</p>}
     {status?.configured&&<Link prefetch={false} href="/dashboard/settings#background-tracking" className="mt-2 inline-block text-xs text-muted underline">Background tracking settings</Link>}
     {notice&&<p role="status" className="mt-3 text-sm text-ink">{notice}</p>}
   </section>;

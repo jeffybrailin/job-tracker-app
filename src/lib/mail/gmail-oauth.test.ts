@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { beginOAuth, verifyOAuth, gmailConfig, GMAIL_SCOPE, makeGrant, encodeGrant, decodeGrant, syncDue, sameOrigin } from "./gmail-oauth.ts";
 import { exchangeCode, getRecruitingMessage, listRecruitingIds, refreshAccess, revokeGrant } from "./gmail-api.ts";
-import { mailReminders } from "./rounds.ts";
+import { roundTime, mailReminders } from "./rounds.ts";
 
 const origin="https://grow-track-preview.vercel.app";
 const env={VERCEL_ENV:"preview",VERCEL_BRANCH_URL:"grow-track-preview.vercel.app",GOOGLE_CLIENT_ID:"fixture-client",GOOGLE_CLIENT_SECRET:"fixture-secret",SUPABASE_SERVICE_ROLE_KEY:"fixture-service-key"};
@@ -42,6 +42,7 @@ test("grant is opaque, user and origin-bound, expires and throttles sync",()=>{
   assert.equal(syncDue(grant,true,now+59000),false);
   assert.equal(syncDue(grant,false,now+14*60000),false);
   assert.equal(syncDue(grant,false,now+15*60000),true);
+  grant.pageToken="next";assert.equal(syncDue(grant,false,now+60000),true);
 });
 function mock(body:unknown, assertRequest?:(url:string,init:RequestInit|undefined)=>void, status=200):typeof fetch {
   return (async(input:URL|Request|string,init?:RequestInit)=>{
@@ -66,6 +67,7 @@ test("mail candidates bounded, page token carried, only selected metadata/snippe
     assert.equal(parsed.searchParams.get("pageToken"),"page2");
     assert.equal(parsed.searchParams.get("maxResults"),"10");
     assert.match(parsed.searchParams.get("q")!,/after:\d+ before:\d+/);
+    assert.match(parsed.searchParams.get("q")!,/subject:assessment/);
     assert.equal((init?.headers as Record<string,string>).Authorization,"Bearer access");
   }));
   assert.deepEqual(ids,{ids:["abcd1234"],nextPageToken:"page3"});
@@ -82,4 +84,23 @@ test("mail candidates bounded, page token carried, only selected metadata/snippe
 test("both Gmail sources appear in round reminders",()=>{
   const event={id:"id1",application_id:null,subject:"Round 2 interview",detected_company:"Fixture",classified_stage:"interview",deadline_at:new Date(now+86400000).toISOString(),created_at:new Date(now).toISOString()};
   for(const source of ["apps_script","gmail_oauth"]) assert.equal(mailReminders([{...event,agent_trace_json:{source}}],now).length,1);
+});
+
+
+test("older Capgemini recruitment candidate obtains a bounded safe schedule excerpt beyond snippet",async()=>{
+  const received=now-45*86400000;
+  let calls=0;
+  const fake=async(input:URL|Request|string)=>{
+    const url=new URL(String(input));calls++;
+    assert.equal(url.pathname,"/gmail/v1/users/me/messages/fixture123");
+    if(calls===1)return new Response(JSON.stringify({id:"fixture123",threadId:"fixtureThread",internalDate:String(received),snippet:"We are excited to invite you",payload:{headers:[{name:"Subject",value:"Capgemini || Communication Assessment Test"},{name:"From",value:"notifications@joinsuperset.com"}]}}));
+    const html="<p>"+("Context ".repeat(95))+"</p><div>Start Date &amp; Time: 2027 January, 6, 04:00 PM IST</div><div>Password: fake-secret-value</div><div>Login ID: fake-user</div>";
+    assert.match(url.searchParams.get("fields")!,/body\(data\)/);
+    return new Response(JSON.stringify({id:"fixture123",payload:{parts:[{mimeType:"text/html",body:{data:Buffer.from(html).toString("base64url")}},{mimeType:"application/pdf",filename:"attachment.pdf",body:{data:"never-decode"}}]}}));
+  };
+  const result=await getRecruitingMessage("token","fixture123",now,fake as typeof fetch);
+  assert.equal(calls,2);assert.ok(result);
+  assert.ok(result.snippet.length<=400);
+  assert.doesNotMatch(result.snippet,/fake-secret-value|fake-user|never-decode/);
+  assert.equal(roundTime(result.subject+"\n"+result.snippet,result.received_at,result.sender),"2027-01-06T10:30:00.000Z");
 });

@@ -38,11 +38,9 @@ at https://myaccount.google.com/connections if that request fails.
 
 The dashboard starts a bounded sync when visible and at 15-minute intervals;
 the retry control is shown only if automatic sync fails, and is throttled to one attempt per minute. A fixed recruitment-focused
-Gmail search over the recent 30 days retrieves at most 10 candidates per page,
-continuing on later syncs; after a complete scan later windows overlap by two days to capture delayed mail. Existing message IDs deduplicate across Apps Script
-and direct OAuth. Only sender, subject, timestamp, identifiers and a short snippet
-are requested for classification and stored for relevant events. No message body,
-attachment, sending, labeling, deletion, or Gemini/Groq transfer. Uncertain
+Gmail search over the recent 119 days on the first versioned scan retrieves at most 10 candidates per page,
+continuing automatically in bounded one-minute pages while visible; after a complete scan later windows overlap by two days to capture delayed mail. Existing message IDs deduplicate across Apps Script
+and direct OAuth. Only sender, subject, timestamp, identifiers and a short redacted recruitment excerpt are stored. Relevant scheduling messages may be read locally using a bounded MIME text projection to find details beyond the Gmail snippet; no attachment downloads, email sending, labeling, deletion, or Gemini/Groq transfer. Uncertain
 matches stay in review; only uniquely matched, eligible transitions update status.
 Date-time uncertainty stays visible as a review item. Closing the app stops this
 direct flow; existing configured Apps Script remains the independent background option.
