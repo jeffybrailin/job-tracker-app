@@ -14,7 +14,7 @@ export function LandingPreview() {
   const [tab, setTab] = useState<TabId>("ats");
 
   return (
-    <div className="mt-5 overflow-hidden rounded-2xl border border-rule bg-card">
+    <div className="mt-5 overflow-hidden rounded-xl border border-rule bg-card">
       <p className="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Product preview · Sample data</p>
       <div className="flex border-b border-rule" role="tablist" aria-label="Product preview">
         {tabs.map((item) => (
@@ -54,11 +54,11 @@ function AtsPreview() {
       <div className="mt-4 h-px bg-rule" />
       <div className="mt-4 flex flex-wrap gap-2">
         {["typescript", "postgres", "payments"].map((word) => (
-          <span key={word} className="rounded-lg bg-surface px-2 py-0.5 font-mono text-[0.68rem] text-fresh">
+          <span key={word} className="rounded-lg bg-surface px-2 py-0.5 text-xs text-ink">
             {word}
           </span>
         ))}
-        <span className="rounded-lg bg-surface px-2 py-0.5 font-mono text-[0.68rem] text-warn">kafka</span>
+        <span className="rounded-lg bg-surface px-2 py-0.5 text-xs text-warn">kafka</span>
       </div>
     </div>
   );
@@ -95,7 +95,7 @@ function IndiaPreview() {
           <span>
             {company} <span className="text-muted">· {role}</span>
           </span>
-          <span className="font-mono text-[0.68rem] text-muted">
+          <span className="text-xs text-muted">
             {city} · {source} · {age}
           </span>
         </li>

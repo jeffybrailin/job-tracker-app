@@ -59,8 +59,8 @@ export function SignInPanel() {
   }
 
   return (
-    <section className="rounded-3xl border border-rule bg-card p-6 shadow-sm sm:p-8">
-      <h2 className="text-2xl font-bold text-ink">Sign in to Grow Track</h2>
+    <section className="rounded-xl border border-rule bg-card p-6 sm:p-8">
+      <h2 className="text-2xl font-semibold tracking-tight text-ink">Sign in to Grow Track</h2>
       <p className="mt-2 text-[15px] leading-6 text-muted">We’ll email you a sign-in link. No password needed.</p>
 
       <form onSubmit={sendMagicLink} className="mt-6 space-y-4">

@@ -198,8 +198,8 @@ export function DashboardFrame({
       >
         <div className={`flex h-16 shrink-0 items-center ${collapsed ? "justify-center" : "px-4"}`}>
           <Link href="/dashboard" aria-label="Grow Track" className="flex min-w-0 items-center gap-2.5">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#214fdd] text-white"><Sprout className="size-6" aria-hidden /></span>
-            {collapsed ? null : <span className="truncate font-wordmark text-xl font-extrabold tracking-tight">Grow Track</span>}
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary"><Sprout className="size-6" aria-hidden /></span>
+            {collapsed ? null : <span className="truncate font-wordmark text-lg font-semibold tracking-tight">Grow Track</span>}
           </Link>
         </div>
         <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3" aria-label="Dashboard navigation">
@@ -226,7 +226,7 @@ export function DashboardFrame({
           <button type="button" className="absolute inset-0 bg-ink/40" tabIndex={-1} aria-label="Close navigation" onClick={() => setDrawer(false)} />
           <aside ref={drawerRef} role="dialog" aria-modal="true" aria-label="Navigation" className="relative flex h-full w-[min(86vw,280px)] flex-col border-r border-rule bg-card">
             <div className="flex h-16 shrink-0 items-center justify-between px-4">
-              <span className="font-wordmark text-xl font-extrabold tracking-tight">Grow Track</span>
+              <span className="font-wordmark text-lg font-semibold tracking-tight">Grow Track</span>
               <Button variant="icon" aria-label="Close navigation" icon={<X className="size-4" />} onClick={() => setDrawer(false)}>
                 Close
               </Button>
@@ -278,7 +278,7 @@ export function DashboardFrame({
               aria-expanded={accountOpen}
               aria-label="Account"
               onClick={() => setAccountOpen((value) => !value)}
-              className="flex size-10 items-center justify-center rounded-full bg-primary-soft text-sm font-bold text-primary"
+              className="flex size-10 items-center justify-center rounded-full bg-primary-soft text-sm font-medium text-primary"
             >
               {initials}
             </button>
@@ -359,7 +359,7 @@ function NavLink({
       aria-label={collapsed ? label : undefined}
       title={collapsed ? label : undefined}
       aria-current={active ? "page" : undefined}
-      className={`flex h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${collapsed ? "justify-center" : ""} ${active ? "bg-primary text-on-primary shadow-sm" : "text-muted hover:bg-surface hover:text-ink"}`}
+      className={`flex h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${collapsed ? "justify-center" : ""} ${active ? "bg-primary-soft text-primary" : "text-muted hover:bg-surface hover:text-ink"}`}
     >
       <Icon className="size-5 shrink-0" strokeWidth={1.75} />
       {collapsed ? null : <span className="truncate">{label}</span>}

@@ -1,3 +1,4 @@
+import { Contours } from "@/components/contours";
 import { ArrowUpRight, ArrowRight, Bell, BriefcaseBusiness, ChevronRight, FileCheck2, GraduationCap, MapPin, Rocket, Search, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -61,38 +62,39 @@ async function Overview() {
   const skills = skillOverlap(student?.skills ?? [], profile?.parsed_resume_json.skills ?? []);
 
   const shortcuts = [
-    { href: "/dashboard/internships", title: "Internships", hint: "Research & industry", icon: GraduationCap, tone: "bg-[#e5eaff] text-[#3645be]" },
-    { href: "/dashboard/startups", title: "Startups", hint: "See who’s hiring", icon: Rocket, tone: "bg-[#ffead6] text-[#aa490f]" },
-    { href: "/dashboard/ats-studio", title: "Resume checker", hint: "Match a job", icon: FileCheck2, tone: "bg-[#d3f7ec] text-[#006a58]" },
-    { href: "/dashboard/tracker", title: "Applications", hint: desk.active ? `${desk.active} in your tracker` : "Track progress", icon: BriefcaseBusiness, tone: "bg-[#f1e6ff] text-[#7635bd]" },
+    { href: "/dashboard/internships", title: "Internships", hint: "Research & industry", icon: GraduationCap },
+    { href: "/dashboard/startups", title: "Startups", hint: "See who’s hiring", icon: Rocket },
+    { href: "/dashboard/ats-studio", title: "Resume checker", hint: "Match a job", icon: FileCheck2 },
+    { href: "/dashboard/tracker", title: "Applications", hint: desk.active ? `${desk.active} in your tracker` : "Track progress", icon: BriefcaseBusiness },
   ];
   return (
     <div className="mx-auto w-full max-w-6xl space-y-5 px-4 py-5 sm:px-6 sm:py-7">
       <h1 className="sr-only">Overview</h1>
-      <section className="flight-panel">
-        <h2 className="font-wordmark text-[26px] leading-tight font-extrabold tracking-tight sm:text-[34px]">Find your next role</h2>
-        <p className="mt-2 text-sm text-blue-50 sm:max-w-[58%]">
+      <section className="search-panel">
+        <Contours />
+        <h2 className="text-2xl leading-tight font-semibold tracking-tight sm:text-3xl">Find your next role</h2>
+        <p className="mt-2 text-sm text-muted sm:max-w-[58%]">
           {arrivals?.all ? `${arrivals.all.toLocaleString("en-IN")} verified openings added in 24 hours · ${arrivals.india} in India` : "Explore jobs and internships in India and beyond."}
         </p>
-        <form action="/dashboard/live-jobs" className="mt-5 flex items-center gap-2 rounded-xl bg-white p-1.5 pl-3 text-[#142243] shadow-sm sm:max-w-[62%]">
-          <Search size={19} aria-hidden className="shrink-0 text-[#526384]" />
+        <form action="/dashboard/live-jobs" className="mt-5 flex items-center gap-2 rounded-xl border border-rule bg-paper p-1.5 pl-4 text-ink focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 sm:max-w-[64%]">
+          <Search size={19} aria-hidden className="shrink-0 text-muted" />
           <input type="hidden" name="category" value="all" />
           <input type="hidden" name="city" value="all" />
           <input name="q" aria-label="Job title, skill or company" placeholder="Job title, skill or company" className="min-w-0 flex-1 text-sm" />
-          <button className="flex h-10 items-center gap-2 rounded-lg bg-[#102558] px-3 text-sm font-semibold text-white transition hover:bg-[#1346be] sm:px-5" aria-label="Search jobs">
+          <button className="flex h-10 items-center gap-2 rounded-lg bg-primary px-3 text-sm font-medium text-on-primary transition hover:brightness-110 sm:px-5" aria-label="Search jobs">
             <span className="hidden sm:inline">Search</span><ArrowRight size={18} aria-hidden />
           </button>
         </form>
-        <div className="mt-4 flex flex-wrap gap-x-3 gap-y-2 text-xs sm:gap-x-5 sm:text-[13px] font-medium">
+        <div className="mt-4 flex flex-wrap gap-x-3 gap-y-2 text-xs sm:gap-x-5 sm:text-[13px] font-medium text-primary">
           <Link className="hover:underline" href="/dashboard/live-jobs?category=remote&city=all">Remote jobs <ArrowUpRight className="inline" size={14} aria-hidden /></Link>
           <Link className="hover:underline" href="/dashboard/live-jobs?category=all&experience=Fresher%20%2F%200-1%20yr">Fresher jobs <ArrowUpRight className="inline" size={14} aria-hidden /></Link>
           <Link className="hover:underline" href="/dashboard/live-jobs?category=research&city=all">Research <ArrowUpRight className="inline" size={14} aria-hidden /></Link>
         </div>
       </section>
-      <nav aria-label="Career shortcuts" className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {shortcuts.map(({ href, title, hint, icon: Icon, tone }) => (
-          <Link key={href} href={href} className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-rule bg-card p-3 transition hover:border-primary/50 hover:shadow-md motion-safe:hover:-translate-y-0.5 xl:flex-row xl:items-center xl:gap-3 xl:p-4">
-            <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${tone}`}><Icon aria-hidden size={22} /></span>
+      <nav aria-label="Career shortcuts" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-rule bg-rule md:grid-cols-4">
+        {shortcuts.map(({ href, title, hint, icon: Icon }) => (
+          <Link key={href} href={href} className="group flex min-w-0 flex-col gap-2 bg-card p-4 transition-colors hover:bg-primary-soft focus-visible:-outline-offset-2 xl:flex-row xl:items-center xl:gap-3 xl:px-5">
+            <Icon aria-hidden className="shrink-0 text-primary" size={21} strokeWidth={1.7} />
             <span className="text-sm font-semibold group-hover:text-primary">{title}<span className="mt-0.5 block text-xs font-normal text-muted">{hint}</span></span>
           </Link>
         ))}
@@ -105,7 +107,7 @@ async function Overview() {
               <h2 className="text-lg font-semibold text-ink">Recommended for you</h2>
               <Link href="/dashboard/live-jobs?category=for-you" className="text-sm text-primary">Explore</Link>
             </div>
-            <ul className="divide-y divide-rule rounded-2xl border border-rule bg-card">
+            <ul className="divide-y divide-rule rounded-xl border border-rule bg-card">
               {recommended.map(({ job, score }) => (
                 <li key={job.id} className="px-4 py-3">
                   <Link href={`/dashboard/live-jobs/${job.id}`} className="text-[15px] font-medium text-ink">{job.title}</Link>
@@ -125,7 +127,7 @@ async function Overview() {
         {queues.closing.length > 0 ? (
           <section>
             <h2 className="mb-3 text-lg font-semibold text-ink">Saved roles closing soon</h2>
-            <ul className="divide-y divide-rule rounded-2xl border border-rule bg-card">
+            <ul className="divide-y divide-rule rounded-xl border border-rule bg-card">
               {queues.closing.map((row) => (
                 <li key={row.applicationId} className="px-4 py-3">
                   <Link href={`/dashboard/live-jobs/${row.jobId}`} className="text-[15px] font-medium text-ink">{row.title}</Link>
@@ -138,7 +140,7 @@ async function Overview() {
         {queues.followed.length > 0 ? (
           <section>
             <h2 className="mb-3 text-lg font-semibold text-ink">Followed organizations</h2>
-            <ul className="divide-y divide-rule rounded-2xl border border-rule bg-card">
+            <ul className="divide-y divide-rule rounded-xl border border-rule bg-card">
               {queues.followed.map((row) => (
                 <li key={row.id} className="px-4 py-3">
                   <Link href={row.href} className="text-[15px] font-medium text-ink">{row.title}</Link>
@@ -154,7 +156,7 @@ async function Overview() {
               <h2 className="text-lg font-semibold text-ink">Reminders</h2>
               <Link href="/dashboard/settings" className="text-sm text-primary">Settings</Link>
             </div>
-            <ul className="divide-y divide-rule rounded-2xl border border-rule bg-card">
+            <ul className="divide-y divide-rule rounded-xl border border-rule bg-card">
               {dueReminders.map((row) => (
                 <li key={row.id} className="px-4 py-3 text-sm">{row.title} · <time dateTime={new Date(row.due).toISOString()}>{new Intl.DateTimeFormat("en-IN", { timeZone: row.timezone ?? "UTC", dateStyle: "medium", timeStyle: "short" }).format(row.due)}</time> · {row.timezone ?? "UTC"}</li>
               ))}
@@ -164,7 +166,7 @@ async function Overview() {
         {deadlines.length > 0 ? (
           <section>
             <h2 className="mb-3 text-lg font-semibold text-ink">Upcoming deadlines</h2>
-            <ul className="divide-y divide-rule rounded-2xl border border-rule bg-card">
+            <ul className="divide-y divide-rule rounded-xl border border-rule bg-card">
               {deadlines.map((row) => (
                 <li key={row.id} className="px-4 py-3 text-sm">{row.company} · {row.role} · {row.deadline?.slice(0, 10)}</li>
               ))}
@@ -195,16 +197,16 @@ async function Overview() {
             </ul>
           )}
         </section> : null}
-          <section className="overflow-hidden rounded-2xl border border-rule bg-card">
+          <section className="overflow-hidden rounded-xl border border-rule bg-card">
             <header className="flex items-center justify-between gap-2 px-4 py-4 sm:px-5">
-              <h2 className="text-lg font-bold">Recent jobs</h2>
+              <h2 className="text-lg font-semibold tracking-tight">Recent jobs</h2>
               <Link href="/dashboard/live-jobs?category=all&city=all" className="flex items-center gap-1 text-sm font-medium text-primary hover:underline">View all <ArrowRight size={15} /></Link>
             </header>
             <ul>
               {drops.map((job) => (
                 <li key={job.id}>
                   <Link href={`/dashboard/live-jobs/${job.id}`} className="group flex items-center gap-3 border-t border-rule/60 px-4 py-4 hover:bg-primary-soft sm:px-5">
-                    <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-surface font-wordmark text-sm font-bold text-primary">{job.company.slice(0,2).toUpperCase()}</span>
+                    <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-surface text-sm font-medium text-muted">{job.company.slice(0,2).toUpperCase()}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[15px] font-semibold group-hover:text-primary">{job.title}</span>
                       <span className="mt-1 flex flex-wrap items-center gap-x-2 text-[13px] text-muted">{job.company}
@@ -221,14 +223,14 @@ async function Overview() {
           </section>
         </div>
         <aside className="min-w-0 space-y-4">
-          {showSetup && <section className="rounded-2xl border border-primary/10 bg-primary-soft p-5">
+          {showSetup && <section className="rounded-xl border border-rule bg-card p-5">
             <SlidersHorizontal className="text-primary" aria-hidden size={22} />
-            <h2 className="mt-3 text-lg font-bold">Personalize your jobs</h2>
+            <h2 className="mt-3 text-lg font-semibold tracking-tight">Personalize your jobs</h2>
             <p className="mt-1 text-sm text-muted">Choose your skills and preferred roles to get recommendations.</p>
             <Link href="/dashboard/onboarding" className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-on-primary hover:brightness-110">Set preferences <ArrowRight size={16} /></Link>
           </section>}
-          <section className="rounded-2xl border border-rule bg-card p-5">
-            <h2 className="text-lg font-bold">My activity</h2>
+          <section className="rounded-xl border border-rule bg-card p-5">
+            <h2 className="text-lg font-semibold tracking-tight">My activity</h2>
             <dl className="my-3 space-y-2 text-sm">
               {([["Saved jobs", outcomes.saved], ["Offers", outcomes.offer], ["Rejections", outcomes.rejected]] as const).map(([label,count]) =>
                 <div key={label} className="flex items-center justify-between"><dt className="text-muted">{label}</dt><dd className="font-semibold">{count}</dd></div>)}
