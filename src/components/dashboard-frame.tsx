@@ -197,7 +197,7 @@ export function DashboardFrame({
         className={`hidden h-dvh shrink-0 flex-col border-r border-rule bg-card transition-[width] duration-200 ease-out motion-reduce:transition-none lg:flex ${collapsed ? "w-[68px]" : "w-[240px]"}`}
       >
         <div className={`flex h-16 shrink-0 items-center ${collapsed ? "justify-center" : "px-4"}`}>
-          <Link href="/dashboard" aria-label="Grow Track" className="flex min-w-0 items-center gap-2.5">
+          <Link href="/dashboard" prefetch={false} aria-label="Grow Track" className="flex min-w-0 items-center gap-2.5">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary"><Sprout className="size-6" aria-hidden /></span>
             {collapsed ? null : <span className="truncate font-wordmark text-lg font-semibold tracking-tight">Grow Track</span>}
           </Link>
@@ -302,7 +302,7 @@ export function DashboardFrame({
           {shortcuts.map(({href, label}) => {
             const Icon = icons[href];
             const active = isNavActive(pathname, href);
-            return <Link key={href} href={href} aria-current={active ? "page" : undefined}
+            return <Link key={href} href={href} prefetch={false} aria-current={active ? "page" : undefined}
               className={`flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium ${active ? "text-primary bg-primary-soft" : "text-muted"}`}>
               <Icon aria-hidden size={21} />{label}
             </Link>;
@@ -355,6 +355,7 @@ function NavLink({
   return (
     <Link
       href={href}
+      prefetch={false}
       onClick={onNavigate}
       aria-label={collapsed ? label : undefined}
       title={collapsed ? label : undefined}
