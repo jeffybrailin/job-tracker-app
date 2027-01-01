@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
 import type { GitHubData } from "@/lib/types/database";
 
 export function GitHubSync({ initial }: { initial: GitHubData }) {
@@ -28,25 +29,19 @@ export function GitHubSync({ initial }: { initial: GitHubData }) {
     <section className="border border-rule bg-card p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="text-[0.7rem] uppercase tracking-[0.22em] text-muted">GitHub</p>
-          <h2 className="mt-2 font-display text-3xl tracking-tight">Proof of work, live.</h2>
+          <h2 className="text-lg font-semibold text-ink">GitHub</h2>
           <p className="mt-2 max-w-xl text-sm leading-6 text-muted">
             {data.username
               ? `${data.username} · ${data.public_repos} public repos · ${data.followers} followers`
               : "Sync pulls the public profile and the six strongest non-fork repositories."}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={sync}
-          disabled={pending}
-          className="bg-ink px-4 py-2 text-sm text-paper disabled:opacity-60"
-        >
-          {pending ? "Syncing…" : "Sync GitHub now"}
-        </button>
+        <Button type="button" variant="outline" loading={pending} onClick={sync}>
+          Sync GitHub
+        </Button>
       </div>
       {error ? (
-        <p className="mt-4 text-sm text-accent" role="alert">
+        <p className="mt-4 text-sm text-stale" role="alert">
           {error}
         </p>
       ) : null}
@@ -61,13 +56,11 @@ export function GitHubSync({ initial }: { initial: GitHubData }) {
             className="border border-rule bg-paper p-4"
           >
             <div className="flex items-baseline justify-between gap-3">
-              <h3 className="font-display text-xl tracking-tight">{repo.name}</h3>
+              <h3 className="text-base font-medium text-ink">{repo.name}</h3>
               <span className="font-mono text-xs text-muted">{repo.stars} stars</span>
             </div>
             <p className="mt-2 text-sm leading-6 text-muted">{repo.description || "No description."}</p>
-            <p className="mt-3 text-xs uppercase tracking-[0.14em] text-ink">
-              {repo.language || "Language unset"}
-            </p>
+            <p className="mt-3 text-xs text-muted">{repo.language || "Language not set"}</p>
           </a>
         ))}
       </div>

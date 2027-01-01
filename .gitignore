@@ -38,6 +38,13 @@ yarn-error.log*
 
 # typescript
 *.tsbuildinfo
+
+# verifier resume file
+scripts/.verify-checkpoint.json
+scripts/.ingest.lock
+scripts/.orchestrate-checkpoint.json
+scripts/.orchestrate-checkpoint.json.tmp
+scripts/.fetch-progress.json
 next-env.d.ts
 
 .vercel
@@ -49,3 +56,8 @@ next-env.d.ts
 # python
 __pycache__/
 *.pyc
+
+/playwright-report/
+/test-results/
+
+!.env.example

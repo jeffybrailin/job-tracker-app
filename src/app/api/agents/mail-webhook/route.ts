@@ -36,7 +36,7 @@ export async function POST(request: Request) {
       sender: body?.sender || body?.from,
       subject: body?.subject,
       text,
-    });
+    }, { applyStatus: true });
     revalidatePath("/dashboard");
     revalidatePath("/dashboard/mail-agents");
     return NextResponse.json({ ok: true, stage: result.event.classified_stage });

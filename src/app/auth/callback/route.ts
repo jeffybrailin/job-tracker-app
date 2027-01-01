@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import type { EmailOtpType } from "@supabase/supabase-js";
+import { authCallbackTarget } from "@/lib/account-isolation";
+import { supabaseConfigured } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
 const OTP_TYPES = new Set<EmailOtpType>([
@@ -11,18 +13,26 @@ const OTP_TYPES = new Set<EmailOtpType>([
   "email",
 ]);
 
+// A relative Location preserves the browser origin and its newly issued session
+// cookie even when a proxy rewrites the request URL to an internal host.
+function redirectWithinApp(location: "/" | "/dashboard" | "/?error=auth_callback_failed") {
+  return new NextResponse(null, { status: 303, headers: { Location: location } });
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
+  if (!supabaseConfigured()) {
+    return redirectWithinApp(authCallbackTarget({ configured: false, codeAccepted: false, otpAccepted: false }));
+  }
   const code = url.searchParams.get("code");
   const tokenHash = url.searchParams.get("token_hash");
   const type = url.searchParams.get("type");
   const supabase = await createClient();
-  const destination = new URL("/dashboard", url.origin);
 
   if (code) {
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
-      return NextResponse.redirect(destination);
+      return redirectWithinApp(authCallbackTarget({ configured: true, codeAccepted: true, otpAccepted: false }));
     }
   }
 
@@ -32,11 +42,9 @@ export async function GET(request: Request) {
       type: type as EmailOtpType,
     });
     if (!error) {
-      return NextResponse.redirect(destination);
+      return redirectWithinApp(authCallbackTarget({ configured: true, codeAccepted: false, otpAccepted: true }));
     }
   }
 
-  const failed = new URL("/", url.origin);
-  failed.searchParams.set("error", "auth_callback_failed");
-  return NextResponse.redirect(failed);
+  return redirectWithinApp(authCallbackTarget({ configured: true, codeAccepted: false, otpAccepted: false }));
 }

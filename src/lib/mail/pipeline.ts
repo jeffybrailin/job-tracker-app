@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { emailStatusTransition, uniqueCompanyRoleMatch } from "@/lib/application-status";
 import { geminiJson } from "@/lib/gemini";
 import type { ApplicationStatus, MailStage } from "@/lib/types/database";
 
@@ -60,6 +61,7 @@ export async function runMailPipeline(
   supabase: SupabaseClient,
   userId: string,
   input: MailInput,
+  options: { applyStatus?: boolean; useAi?: boolean } = {},
 ) {
   const raw = [input.subject, input.sender, input.text].filter(Boolean).join("\n").slice(0, 12000);
   if (raw.trim().length < 20) {
@@ -67,23 +69,24 @@ export async function runMailPipeline(
   }
 
   const steps: AgentStep[] = [];
-  const extracted = await step("Extractor", () => extractEntities(raw, input));
+  const extracted = await step("Extractor", () => extractEntities(raw, input, options.useAi === true));
   steps.push(extracted.trace);
 
-  const classified = await step("Classifier", () => classifyEmail(raw, extracted.value));
+  const classified = await step("Classifier", () => classifyEmail(raw, extracted.value, options.useAi === true));
   steps.push(classified.trace);
 
   const synced = await step("Pipeline Sync", () =>
-    reconcile(supabase, userId, input, extracted.value, classified.value),
+    planMailSync(supabase, userId, input, extracted.value, classified.value, options.applyStatus === true),
   );
   steps.push(synced.trace);
 
+  const plan = synced.value;
   const snippet = raw.replace(/\s+/g, " ").trim().slice(0, 500);
   const { data, error } = await supabase
     .from("email_events")
     .insert({
       user_id: userId,
-      application_id: synced.value.applicationId,
+      application_id: plan.applicationId,
       sender: extracted.value.recruiter_or_sender,
       subject: (input.subject || raw.split("\n")[0] || "Job email").slice(0, 180),
       raw_snippet: snippet,
@@ -94,7 +97,7 @@ export async function runMailPipeline(
       deadline_at: classified.value.deadline_at,
       confidence_score: classified.value.confidence,
       agent_trace_json: {
-        model: process.env.GEMINI_API_KEY ? "gemini-2.5-flash" : "local",
+        model: options.useAi && process.env.GEMINI_API_KEY ? "local_with_ai_optional" : "local",
         steps,
       },
     })
@@ -105,14 +108,68 @@ export async function runMailPipeline(
     throw new Error(error.message);
   }
 
+  let applicationId = plan.applicationId;
+  let status = plan.currentStatus;
+  let created = false;
+  let changed = false;
+
+  if (plan.nextStatus) {
+    const { data: transitionId, error: transitionError } = await supabase.rpc(
+      "apply_application_transition",
+      {
+        p_user_id: userId,
+        p_application_id: plan.applicationId,
+        p_job_id: plan.jobId,
+        p_new_status: plan.nextStatus,
+        p_source: "email_confirmation",
+        p_email_event_id: data.id,
+        p_confidence: classified.value.confidence,
+        p_evidence: plan.evidence,
+        p_clear_applied_at: false,
+        p_allow_same_status_event: false,
+      },
+    );
+    if (transitionError) {
+      throw new Error(transitionError.message);
+    }
+    applicationId = typeof transitionId === "string" ? transitionId : applicationId;
+    status = plan.nextStatus;
+    created = plan.applicationId === null;
+    changed = true;
+    if (created && applicationId) {
+      const { error: linkError } = await supabase
+        .from("email_events")
+        .update({ application_id: applicationId })
+        .eq("id", data.id)
+        .eq("user_id", userId);
+      if (linkError) {
+        throw new Error(linkError.message);
+      }
+    }
+  }
+
+  if (applicationId && plan.notes) {
+    const { error: notesError } = await supabase
+      .from("applications")
+      .update({ notes: plan.notes })
+      .eq("id", applicationId)
+      .eq("user_id", userId);
+    if (notesError) {
+      throw new Error(notesError.message);
+    }
+  }
+
   return {
     steps,
     event: data,
-    application: {
-      id: synced.value.applicationId,
-      status: synced.value.status,
-      created: synced.value.created,
-    },
+    application: applicationId
+      ? {
+          id: applicationId,
+          status: status ?? "saved",
+          created,
+          changed,
+        }
+      : null,
   };
 }
 
@@ -133,14 +190,14 @@ async function step<T extends { confidence: number; summary: string }>(
   };
 }
 
-async function extractEntities(raw: string, input: MailInput): Promise<Extracted & { confidence: number; summary: string }> {
+async function extractEntities(raw: string, input: MailInput, useAi: boolean): Promise<Extracted & { confidence: number; summary: string }> {
   const local = localExtract(raw, input);
   try {
-    const parsed = await geminiJson(
+    const parsed = useAi ? await geminiJson(
       `Extract JSON with keys company, role_title, recruiter_or_sender, received_date.
 Use empty strings when unknown. received_date must be ISO-8601 or empty. Do not invent a company that is not in the email.`,
       raw,
-    );
+    ) : null;
     if (parsed) {
       const company = text(parsed.company) || local.company;
       const role = text(parsed.role_title) || local.role_title;
@@ -187,15 +244,16 @@ function localExtract(raw: string, input: MailInput): Extracted {
 async function classifyEmail(
   raw: string,
   extracted: Extracted,
+  useAi: boolean,
 ): Promise<Classified & { summary: string }> {
   const local = localClassify(raw);
   try {
-    const parsed = await geminiJson(
+    const parsed = useAi ? await geminiJson(
       `Classify this recruiting email. Return JSON:
 {"stage":"applied|assessment|interview|offer|rejected|general_update","action_required":"","deadline_at":"","confidence":90}
 applied = application received. assessment = OA, HackerRank, or Codility. interview = scheduling a round. offer = an offer. rejected = a rejection. deadline_at is ISO-8601 or empty. Do not invent a deadline that is not stated.`,
       raw,
-    );
+    ) : null;
     if (parsed) {
       const stage = STAGES.has(parsed.stage as MailStage) ? (parsed.stage as MailStage) : local.stage;
       const deadline = text(parsed.deadline_at);
@@ -233,7 +291,7 @@ function localClassify(raw: string): Classified {
 
   let action = "";
   if (stage === "assessment") {
-    action = /48/.test(lower) ? "Complete HackerRank within 48h" : "Complete the assessment before it expires.";
+    action = "Check the assessment deadline in the original email.";
   } else if (stage === "interview") {
     action = "Reply with times for the technical round.";
   } else if (stage === "offer") {
@@ -242,28 +300,24 @@ function localClassify(raw: string): Classified {
     action = "No reply required.";
   }
 
-  const within = lower.match(/within\s+(\d+)\s*h(?:ours?)?/);
-  const deadline_at = within
-    ? new Date(Date.now() + Number(within[1]) * 3_600_000).toISOString()
-    : /48\s*h|48 hours/.test(lower)
-      ? new Date(Date.now() + 48 * 3_600_000).toISOString()
-      : null;
-
+  const deadline_at = null;
   return { stage, action_required: action, deadline_at, confidence: 86 };
 }
 
-async function reconcile(
+async function planMailSync(
   supabase: SupabaseClient,
   userId: string,
   input: MailInput,
   extracted: Extracted,
   classified: Classified,
+  applyStatus: boolean,
 ) {
+  const company = extracted.company.replace(/[%_]/g, "");
   const [{ data: applications, error: appError }, { data: events, error: eventError }, { data: jobs, error: jobError }] =
     await Promise.all([
       supabase
         .from("applications")
-        .select("id, status, notes, applied_at, job_id, jobs ( company, title )")
+        .select("id, status, notes, job_id, jobs ( company, title )")
         .eq("user_id", userId),
       supabase
         .from("email_events")
@@ -276,9 +330,9 @@ async function reconcile(
         : supabase
             .from("jobs")
             .select("id, company, title")
-            .ilike("company", `%${extracted.company.replace(/[%_]/g, "")}%`)
+            .ilike("company", `%${company}%`)
             .neq("source_ats", "mail")
-            .limit(8),
+            .limit(25),
     ]);
 
   const error = appError ?? eventError ?? jobError;
@@ -296,81 +350,80 @@ async function reconcile(
     }
   }
 
-  const existing = (applications ?? []).find((row) => {
+  const applicationRows = (applications ?? []).map((row) => {
     const job = firstRecord(row.jobs);
     const memory = prior.get(row.id);
-    return (
-      companyMatch(extracted.company, job?.company ?? "") ||
-      companyMatch(extracted.company, memory?.company ?? "")
-    );
+    return {
+      id: row.id as string,
+      status: row.status as ApplicationStatus,
+      notes: String(row.notes ?? ""),
+      company: job?.company || memory?.company || "",
+      title: job?.title || memory?.role || "",
+    };
   });
-
+  const matchedApplication = uniqueCompanyRoleMatch(applicationRows, extracted.company, extracted.role_title);
+  const jobRows = (jobs ?? []).map((row) => ({
+    id: String(row.id),
+    company: String(row.company ?? ""),
+    title: String(row.title ?? ""),
+  }));
+  const matchedJob =
+    jobRows.length >= 25 ? null : uniqueCompanyRoleMatch(jobRows, extracted.company, extracted.role_title);
+  const nextStatus = applyStatus ? emailStatusTransition(
+    matchedApplication?.status ?? null,
+    classified.stage,
+    classified.confidence,
+  ) : null;
+  const canCreate = !matchedApplication && nextStatus !== null && matchedJob !== null;
   const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
   const subject = (input.subject || "Job email").slice(0, 140);
   const line = `[${stamp}] ${classified.stage}: ${subject}${classified.action_required ? ` — ${classified.action_required}` : ""}`;
-  const nextStatus: ApplicationStatus =
-    classified.stage === "general_update" ? "saved" : classified.stage;
+  const notes = matchedApplication ? `${matchedApplication.notes}\n${line}`.trim().slice(-4000) : line;
+  const evidence = {
+    company: extracted.company,
+    role: extracted.role_title,
+    stage: classified.stage,
+    subject,
+  };
 
-  if (existing) {
-    const status = classified.stage === "general_update" ? existing.status : nextStatus;
-    const notes = `${existing.notes ?? ""}\n${line}`.trim().slice(-4000);
-    const { error: updateError } = await supabase
-      .from("applications")
-      .update({
-        status,
-        notes,
-        applied_at:
-          status === "applied" && !existing.applied_at ? new Date().toISOString() : existing.applied_at,
-      })
-      .eq("id", existing.id)
-      .eq("user_id", userId);
-    if (updateError) {
-      throw new Error(updateError.message);
-    }
+  if (matchedApplication) {
     return {
-      applicationId: existing.id as string,
-      status: status as ApplicationStatus,
-      created: false,
-      confidence: 91,
-      summary: `Updated ${extracted.company} to ${status}.`,
+      applicationId: matchedApplication.id,
+      jobId: null as string | null,
+      currentStatus: matchedApplication.status,
+      nextStatus: nextStatus === matchedApplication.status ? null : nextStatus,
+      notes: applyStatus ? notes : null,
+      evidence,
+      confidence: classified.confidence,
+      summary: nextStatus
+        ? `Matched ${extracted.company} and moved it to ${nextStatus}.`
+        : `Matched ${extracted.company}. The application status was left as it is.`,
     };
   }
 
-  const job = (jobs ?? []).find((row) => companyMatch(extracted.company, row.company ?? "")) ?? jobs?.[0];
-  const { data: createdRow, error: insertError } = await supabase
-    .from("applications")
-    .insert({
-      user_id: userId,
-      job_id: job?.id ?? null,
-      status: nextStatus,
-      notes: line,
-      applied_at: nextStatus === "applied" ? new Date().toISOString() : null,
-    })
-    .select("id, status")
-    .single();
-  if (insertError) {
-    throw new Error(insertError.message);
+  if (canCreate && matchedJob && nextStatus) {
+    return {
+      applicationId: null,
+      jobId: matchedJob.id,
+      currentStatus: null,
+      nextStatus,
+      notes,
+      evidence,
+      confidence: classified.confidence,
+      summary: `Matched one ${extracted.company} role and recorded ${nextStatus}.`,
+    };
   }
+
   return {
-    applicationId: createdRow.id as string,
-    status: createdRow.status as ApplicationStatus,
-    created: true,
-    confidence: 88,
-    summary: `Opened a ${nextStatus} card for ${extracted.company}.`,
+    applicationId: null,
+    jobId: null,
+    currentStatus: null,
+    nextStatus: null,
+    notes: null,
+    evidence,
+    confidence: classified.confidence,
+    summary: `Saved the email for ${extracted.company}. It did not match one application, so no status changed.`,
   };
-}
-
-function companyMatch(left: string, right: string) {
-  const a = normalize(left);
-  const b = normalize(right);
-  if (!a || !b || a === "unknown company" || b === "unknown company") {
-    return false;
-  }
-  return a === b || a.includes(b) || b.includes(a);
-}
-
-function normalize(value: string) {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
 function firstRecord(value: unknown): { company?: string; title?: string } | null {

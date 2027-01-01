@@ -1,5 +1,7 @@
 import type {
   AlertPreferences,
+  AlertRule,
+  Job,
   FreshnessStatus,
   GitHubData,
   GitHubRepo,
@@ -32,6 +34,7 @@ export const defaultAlertPreferences = (): AlertPreferences => ({
   experience: [],
   locations: [],
   enabled: true,
+  rules: [],
 });
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -158,12 +161,150 @@ export function parseAlertPreferences(value: unknown): AlertPreferences {
   if (!source) {
     return defaultAlertPreferences();
   }
-  return {
+  const legacy = {
     roles: stringList(source.roles),
     experience: stringList(source.experience),
     locations: stringList(source.locations),
     enabled: source.enabled !== false,
   };
+  const parsedRules = Array.isArray(source.rules)
+    ? source.rules.map(parseAlertRule).filter((rule): rule is AlertRule => rule !== null)
+    : [];
+  const rules =
+    parsedRules.length > 0
+      ? parsedRules
+      : legacy.roles.length || legacy.experience.length || legacy.locations.length
+        ? [
+            {
+              id: "primary",
+              name: "Job alerts",
+              roles: legacy.roles,
+              experience: legacy.experience,
+              locations: legacy.locations,
+              categories: [],
+              paused: !legacy.enabled,
+            },
+          ]
+        : [];
+  return normalizeAlertPreferences(rules);
+}
+
+export function normalizeAlertPreferences(rules: AlertRule[]): AlertPreferences {
+  const active = rules.filter((rule) => !rule.paused);
+  return {
+    roles: unique(active.flatMap((rule) => rule.roles)),
+    experience: unique(active.flatMap((rule) => rule.experience)),
+    locations: unique(active.flatMap((rule) => rule.locations)),
+    enabled: active.length > 0,
+    rules,
+  };
+}
+
+export function upsertAlertRule(rules: AlertRule[], next: AlertRule) {
+  const index = rules.findIndex((rule) => rule.id === next.id);
+  const copy = rules.slice();
+  if (index === -1) {
+    copy.push(next);
+  } else {
+    copy[index] = next;
+  }
+  return normalizeAlertPreferences(copy);
+}
+
+export function setAlertRulePaused(rules: AlertRule[], id: string, paused: boolean) {
+  return normalizeAlertPreferences(rules.map((rule) => (rule.id === id ? { ...rule, paused } : rule)));
+}
+
+export function deleteAlertRule(rules: AlertRule[], id: string) {
+  return normalizeAlertPreferences(rules.filter((rule) => rule.id !== id));
+}
+
+export function jobMatchesPreferences(job: Job, preferences: AlertPreferences, now: number) {
+  if (job.is_stale) {
+    return false;
+  }
+  const age = now - new Date(job.posted_at).getTime();
+  const recent = age >= 0 && age <= 7 * 24 * 3_600_000;
+  if (!recent) {
+    return false;
+  }
+  const rules = preferences.rules.filter((rule) => !rule.paused);
+  const active =
+    rules.length > 0
+      ? rules
+      : preferences.enabled
+        ? [
+            {
+              id: "legacy",
+              name: "Job alerts",
+              roles: preferences.roles,
+              experience: preferences.experience,
+              locations: preferences.locations,
+              categories: [],
+              paused: false,
+            },
+          ]
+        : [];
+  return active.some((rule) => ruleMatches(job, rule));
+}
+
+function ruleMatches(
+  job: Job,
+  rule: { roles: string[]; experience: string[]; locations: string[]; categories?: string[] },
+) {
+  const categories = rule.categories ?? [];
+  const hasRule = rule.roles.length > 0 || rule.experience.length > 0 || rule.locations.length > 0 || categories.length > 0;
+  if (!hasRule) {
+    return false;
+  }
+  const roleOk = rule.roles.length === 0 || rule.roles.includes(job.role_category);
+  const experienceOk = rule.experience.length === 0 || rule.experience.includes(job.experience_band);
+  const locationOk = rule.locations.length === 0 || rule.locations.includes(job.city);
+  const categoryOk = categories.length === 0 || categories.includes(job.opportunity_type);
+  return roleOk && experienceOk && locationOk && categoryOk;
+}
+
+export function alertPayload(userId: string, jobs: { id: string; reason: string }[]) {
+  const seen = new Set<string>();
+  const rows = [];
+  for (const job of jobs) {
+    if (seen.has(job.id)) continue;
+    seen.add(job.id);
+    rows.push({ user_id: userId, job_id: job.id, matched_reason: job.reason, is_read: false });
+  }
+  return rows;
+}
+
+export function alertReason(job: Job, preferences: AlertPreferences) {
+  const parts = [
+    preferences.roles.includes(job.role_category) ? job.role_category : "",
+    preferences.experience.includes(job.experience_band) ? job.experience_band : "",
+    preferences.locations.includes(job.city) ? job.city : "",
+  ].filter(Boolean);
+  return parts.length > 0
+    ? `Matches your alert for ${parts.join(", ")}.`
+    : "Matches your India alert rule.";
+}
+
+function parseAlertRule(value: unknown): AlertRule | null {
+  const source = record(value);
+  if (!source || typeof source.id !== "string" || !source.id.trim()) {
+    return null;
+  }
+  const name = typeof source.name === "string" ? source.name.trim().slice(0, 80) : "";
+  return {
+    id: source.id.slice(0, 80),
+    name: name || "Job alert",
+    roles: stringList(source.roles),
+    experience: stringList(source.experience),
+    locations: stringList(source.locations),
+    categories: stringList(source.categories),
+    paused: source.paused === true,
+  };
+}
+
+function unique(values: string[]) {
+  return [...new Set(values)];
 }
 
 const FRESHNESS: FreshnessStatus[] = [

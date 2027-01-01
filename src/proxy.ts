@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { getSupabaseEnv } from "@/lib/supabase/env";
+import { sessionGate } from "@/lib/account-isolation";
+import { getSupabaseEnv, supabaseConfigured } from "@/lib/supabase/env";
 
 function redirectWithSession(
   request: NextRequest,
@@ -18,6 +19,15 @@ function redirectWithSession(
 }
 
 export async function proxy(request: NextRequest) {
+  const path = request.nextUrl.pathname;
+  if (!supabaseConfigured()) {
+    const decision = sessionGate({ configured: false, signedIn: false, pathname: path });
+    if (decision === "next") return NextResponse.next();
+    const landing = request.nextUrl.clone();
+    landing.pathname = decision;
+    landing.search = "";
+    return NextResponse.redirect(landing);
+  }
   const { url, key } = getSupabaseEnv();
   let response = NextResponse.next({ request });
 
@@ -39,17 +49,13 @@ export async function proxy(request: NextRequest) {
   });
 
   const { data } = await supabase.auth.getClaims();
-  const isSignedIn = Boolean(data?.claims?.sub);
-  const path = request.nextUrl.pathname;
-
-  if (!isSignedIn && path.startsWith("/dashboard")) {
-    return redirectWithSession(request, response, "/");
-  }
-
-  if (isSignedIn && path === "/") {
-    return redirectWithSession(request, response, "/dashboard");
-  }
-
+  const decision = sessionGate({
+    configured: true,
+    signedIn: Boolean(data?.claims?.sub),
+    pathname: path,
+  });
+  if (decision === "/") return redirectWithSession(request, response, "/");
+  if (decision === "/dashboard") return redirectWithSession(request, response, "/dashboard");
   return response;
 }
 

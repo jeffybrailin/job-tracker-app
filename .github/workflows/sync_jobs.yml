@@ -1,20 +1,46 @@
-name: Sync India jobs
+name: Sync permitted opportunity sources
 
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    # GitHub may delay or skip scheduled runs. These times are not guaranteed.
+    # Both schedules read the same permitted boards until a separate research source is allowed.
+    - cron: "0 */4 * * *"
+    - cron: "0 3 * * 0"
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: grow-track-source-write
+  cancel-in-progress: false
 
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Fetch public career boards
+      - name: Fetch permitted public career boards
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: python scripts/fetch_jobs.py
+          GROW_TRACK_WRITERS_ENABLED: ${{ vars.GROW_TRACK_WRITERS_ENABLED }}
+          GROW_TRACK_DISCOVERY_ENABLED: ${{ vars.GROW_TRACK_DISCOVERY_ENABLED }}
+          GROW_TRACK_VERIFICATION_ENABLED: ${{ vars.GROW_TRACK_VERIFICATION_ENABLED }}
+          GROW_TRACK_INGESTION_ENABLED: ${{ vars.GROW_TRACK_INGESTION_ENABLED }}
+          GROW_TRACK_HIRING_ENABLED: ${{ vars.GROW_TRACK_HIRING_ENABLED }}
+        run: |
+          set +e
+          python scripts/writer_gate.py --stage ingestion
+          gate_status=$?
+          set -e
+          if [ "$gate_status" -eq 3 ]; then
+            echo "intentional skip: ingestion writer is not authorized"
+            exit 0
+          fi
+          test "$gate_status" -eq 0
+          python scripts/fetch_jobs.py --kind boards --due

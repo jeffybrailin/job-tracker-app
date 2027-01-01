@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useActionState } from "react";
 import { saveProfile, type ProfileActionState } from "@/app/dashboard/actions";
+import { Button } from "@/components/ui/button";
 import {
   isValidProfileUrl,
   profileCompleteness,
@@ -23,6 +24,7 @@ export function ProfileForm({ profile }: { profile: Profile }) {
   const [fullName, setFullName] = useState(profile.full_name);
   const [headline, setHeadline] = useState(profile.headline);
   const [links, setLinks] = useState<ProfileLinks>(profile.links_json);
+  const studies = profile.student_profile_json;
   const completeness = profileCompleteness({
     full_name: fullName,
     headline,
@@ -36,9 +38,7 @@ export function ProfileForm({ profile }: { profile: Profile }) {
     <form action={action} className="space-y-8">
       <div className="border border-rule bg-card px-4 py-4">
         <div className="flex items-baseline justify-between gap-4">
-          <p className="text-[0.7rem] uppercase tracking-[0.22em] text-muted">
-            Profile completeness
-          </p>
+          <p className="text-[13px] text-muted">Profile completeness</p>
           <p className="font-mono text-sm text-ink">
             {completeness.done}/{completeness.total}
           </p>
@@ -86,9 +86,7 @@ export function ProfileForm({ profile }: { profile: Profile }) {
       </div>
 
       <fieldset className="space-y-6">
-        <legend className="text-[0.7rem] uppercase tracking-[0.22em] text-muted">
-          Proof of work
-        </legend>
+        <legend className="text-sm font-medium text-ink">Links</legend>
         <div className="grid gap-6 sm:grid-cols-2">
           {linkFields.map((field) => {
             const value = links[field.name];
@@ -112,16 +110,58 @@ export function ProfileForm({ profile }: { profile: Profile }) {
         </div>
       </fieldset>
 
+      <fieldset className="space-y-4 border-t border-rule pt-6">
+        <legend className="text-sm font-medium text-ink">Studies and preferences</legend>
+        <p className="text-sm text-muted">Optional. Leave anything blank. These details are used only to explain matches.</p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <StudyField name="college" label="College or university" defaultValue={studies.college} />
+          <StudyField name="country" label="Country of residence" defaultValue={studies.country} />
+          <StudyField name="nationality" label="Nationality" defaultValue={studies.nationality} placeholder="India" />
+          <StudyField name="degree" label="Degree" defaultValue={studies.degree} />
+          <StudyField name="department" label="Department" defaultValue={studies.department} />
+          <StudyField name="academic_year" label="Academic year" defaultValue={studies.academicYear} />
+          <StudyField name="graduation_year" label="Graduation year" defaultValue={studies.graduationYear} />
+          <StudyField name="internship_availability" label="Internship availability" defaultValue={studies.internshipAvailability} />
+          <StudyField name="skills" label="Skills" defaultValue={studies.skills.join(", ")} placeholder="Python, machine learning" />
+          <StudyField name="research_interests" label="Research interests" defaultValue={studies.researchInterests.join(", ")} />
+          <StudyField name="preferred_roles" label="Preferred roles" defaultValue={studies.preferredRoles.join(", ")} />
+          <StudyField name="preferred_countries" label="Preferred countries" defaultValue={studies.preferredCountries.join(", ")} />
+          <StudyField name="work_arrangements" label="Work arrangements" defaultValue={studies.workArrangements.join(", ")} placeholder="remote, hybrid" />
+          <StudyField name="funding_preference" label="Funding preference" defaultValue={studies.fundingPreference} />
+        </div>
+      </fieldset>
+
       <div className="border-t border-rule pt-6">
-        <button
-          type="submit"
-          disabled={pending || Boolean(invalidLink)}
-          className="bg-ink px-5 py-2.5 text-sm text-paper disabled:opacity-60"
-        >
-          {pending ? "Saving…" : "Save profile"}
-        </button>
+        <Button type="submit" loading={pending} disabled={Boolean(invalidLink)}>
+          Update profile
+        </Button>
       </div>
     </form>
+  );
+}
+
+function StudyField({
+  name,
+  label,
+  defaultValue,
+  placeholder,
+}: {
+  name: string;
+  label: string;
+  defaultValue: string;
+  placeholder?: string;
+}) {
+  return (
+    <label className="block text-sm text-ink" htmlFor={name}>
+      {label}
+      <input
+        id={name}
+        name={name}
+        defaultValue={defaultValue}
+        placeholder={placeholder}
+        className="mt-2 w-full border border-rule bg-paper px-3 py-2.5 text-sm text-ink outline-none placeholder:text-muted/70 focus:border-ink"
+      />
+    </label>
   );
 }
 

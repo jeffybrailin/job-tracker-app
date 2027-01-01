@@ -1,0 +1,280 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const platform = "c0ffee00-0000-4000-8000-000000000031";
+const closed = "c0ffee00-0000-4000-8000-000000000032";
+const portal = "https://careers.example.org/jobs/platform";
+
+async function signIn(page: Page) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sign in with GitHub" }).click();
+  await expect(page.getByRole("main").getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+}
+
+function resumePdf(): Buffer {
+  const lines = ["Summary", "Developer building tools for reliable platforms and databases", "Skills", "Python, SQL, Git", "Education", "Bachelor of Technology"];
+  const stream = "BT /F1 12 Tf 16 TL 72 740 Td " + lines.map((line, index) => (index ? "T* " : "") + "(" + line + ") Tj").join(" ") + " ET";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const pos = Buffer.byteLength(pdf);
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return pos;
+  });
+  const xref = Buffer.byteLength(pdf);
+  pdf += "xref\n0 6\n0000000000 65535 f \n" + offsets.map((offset) => String(offset).padStart(10, "0") + " 00000 n \n").join("");
+  return Buffer.from(pdf + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+}
+
+test("guest gates are intact, and non-PDF requests do not mutate anything", async ({ page, request }) => {
+  await page.goto("/dashboard");
+  await expect(page.getByRole("button", { name: "Sign in with GitHub" })).toBeVisible();
+  const rejected = await request.post("/api/connectors/resume", { multipart: { file: { name: "test.pdf", mimeType: "application/pdf", buffer: Buffer.from("test") } } });
+  expect(rejected.status()).toBe(401);
+});
+
+test("sign in, save career setup, revisit preferences, and import a PDF", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/dashboard/onboarding");
+  await page.getByRole("radio", { name: "College student" }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Internships", exact: true }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Preferred roles").fill("Platform engineer");
+  await page.getByLabel("Skills").fill("Python, SQL");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  const file = page.getByLabel("Resume file", { exact: true });
+  await file.setInputFiles({ name: "test.pdf", mimeType: "application/pdf", buffer: Buffer.from("Not a PDF") });
+  await page.getByRole("button", { name: "Import resume" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "not a readable PDF" })).toBeVisible();
+  await file.setInputFiles({ name: "fixture-resume.pdf", mimeType: "application/pdf", buffer: resumePdf() });
+  await page.getByRole("button", { name: "Import resume" }).click();
+  await expect(page.getByText("Resume imported.", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: "Show opportunities" }).click();
+  await expect(page).toHaveURL(/live-jobs\?category=for-you/);
+  await page.goto("/dashboard/settings");
+  await expect(page.getByText("Onboarding is saved.")).toBeVisible();
+  await page.getByRole("link", { name: "Edit onboarding" }).click();
+  await expect(page.getByRole("radio", { name: "College student" })).toBeChecked();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: "Internships", exact: true })).toBeChecked();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByLabel("Skills")).toHaveValue("Python, SQL");
+  await page.goto("/dashboard/ats-studio");
+  await expect(page.getByText("Developer building tools for reliable platforms and databases")).toBeVisible();
+  await page.getByRole("textbox", { name: "Job description", exact: true }).fill("Build reliable platform services using Python and SQL. Implement tests and monitor performance.");
+  await page.getByRole("button", { name: "Analyze resume" }).click();
+  await expect(page.getByRole("heading", { name: "Suggested summary" })).toBeVisible();
+  await expect(page.getByText("The comparison did not finish.", { exact: false })).toHaveCount(0);
+});
+
+test("Explore search, save, portal open, explicit confirmation, history and account isolation", async ({ page, browser, context }) => {
+  await signIn(page);
+  await page.goto("/dashboard/live-jobs?q=Platform");
+  await expect(page.getByText("Platform Engineer", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Closed Research Role", { exact: true })).toHaveCount(0);
+  await page.goto("/dashboard/live-jobs/" + platform);
+  await expect(page.getByRole("heading", { name: "Platform Engineer" })).toBeVisible();
+  await page.getByRole("button", { name: "Save opportunity", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+  await context.route("https://careers.example.org/**", (route) => route.fulfill({ body: "Isolated application portal fixture" }));
+  const popup = context.waitForEvent("page");
+  await page.getByRole("button", { name: "Open official application website", exact: true }).click();
+  const tab = await popup;
+  await tab.waitForURL(portal);
+  await tab.close();
+  await expect(page.getByText("Application started", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Confirm submission", exact: true }).click();
+  await page.getByRole("button", { name: "Not yet", exact: true }).click();
+  await expect(page.getByText("Application started", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Confirm submission", exact: true }).click();
+  await page.getByRole("button", { name: "Yes, submitted", exact: true }).click();
+  await expect(page.getByText("Marked as applied.", { exact: true })).toBeVisible();
+  await page.goto("/dashboard/tracker");
+  const savedRole = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Platform Engineer", exact: true }) });
+  await expect(savedRole.getByText("Applied", { exact: true })).toBeVisible();
+  await savedRole.getByRole("button", { name: "View details" }).click();
+  await expect(page.getByRole("heading", { name: "Status history" })).toBeVisible();
+  await expect(page.getByText(/Application started to Applied/i)).toBeVisible();
+  await page.goto("/dashboard/live-jobs/" + closed);
+  await expect(page.getByRole("button", { name: "Open official application website" })).toBeDisabled();
+
+  const second = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const independent = await second.newPage();
+    await independent.goto("/auth/callback?token_hash=fixture-account-beta&type=magiclink");
+    await expect(independent.getByRole("main").getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+    await independent.goto("/dashboard/tracker");
+    await expect(independent.getByText("Platform Engineer", { exact: true })).toHaveCount(0);
+  } finally {
+    await second.close();
+  }
+});
+
+test("reminder lifecycle, duplicate protection, themes, sidebar and mobile overflow", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/dashboard/settings");
+  const create = page.getByRole("button", { name: "Add reminder" }).locator("..");
+  await create.getByLabel("Title", { exact: true }).fill("Fixture interview");
+  await create.getByLabel("When", { exact: true }).fill("2027-01-10T10:00");
+  await create.getByRole("button", { name: "Add reminder" }).click();
+  const row = page.getByRole("listitem").filter({ hasText: "Fixture interview" });
+  await expect(row).toBeVisible();
+  await create.getByLabel("Title", { exact: true }).fill("Fixture interview");
+  await create.getByLabel("When", { exact: true }).fill("2027-01-10T10:00");
+  await create.getByRole("button", { name: "Add reminder" }).click();
+  await expect(page.getByText("An open reminder with the same title and time already exists.")).toBeVisible();
+  await row.getByText("Edit", { exact: true }).click();
+  await row.getByLabel("Reminder title").fill("Fixture interview revised");
+  await row.getByRole("button", { name: "Save reminder" }).click();
+  const revised = page.getByRole("listitem").filter({ hasText: "Fixture interview revised" });
+  await expect(revised).toBeVisible();
+  await revised.getByRole("button", { name: "Complete" }).click();
+  await expect(revised.getByRole("button", { name: "Reopen" })).toBeVisible();
+  await revised.getByRole("button", { name: "Delete" }).click();
+  await expect(revised).toHaveCount(0);
+  await page.getByRole("button", { name: "Dark", exact: true }).last().click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Expand sidebar", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Open menu", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Explore", exact: true }).last()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("pasted recruitment email saves for review without changing an application by default", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/dashboard/mail-agents");
+  await expect(page.getByText("No inbox is connected.", { exact: false })).toBeVisible();
+  await page.getByLabel("Sender").fill("recruiting@example.invalid");
+  await page.getByLabel("Subject").fill("Application update");
+  await page.getByLabel("Email", { exact: true }).fill("Company: Example Labs\nRole: Platform Engineer\nPlease schedule an interview for your application.");
+  await page.getByRole("button", { name: "Import email" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Email saved. No application status was changed." })).toBeVisible();
+});
+
+
+test("internships, startups, copilot, resume versions, and match explanations", async ({ page }) => {
+  await signIn(page);
+  const widths = [1440, 768, 390];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const theme of ["light", "dark"] as const) {
+      await page.goto("/dashboard/internships");
+      const stored = await page.evaluate(() => localStorage.getItem("grow-track-theme"));
+      const shown = stored === "dark" || stored === "system" ? stored : "light";
+      await expect(page.getByRole("combobox", { name: "Appearance" })).toHaveValue(shown);
+      await page.getByRole("combobox", { name: "Appearance" }).selectOption(theme);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect(page.getByRole("heading", { name: "International internships" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Upcoming programmes" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Deadline calendar" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+      await page.goto("/dashboard/live-jobs");
+      await expect(page.getByRole("link", { name: "Verified recently" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Fresher-friendly" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+      await page.goto("/dashboard/internships");
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByLabel("Search titles").fill("zzzz-none");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByText("No stored rows match this page.")).toBeVisible();
+  await page.getByLabel("Search titles").fill("Summer");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByRole("link", { name: "Summer Research Intern" })).toBeVisible();
+  await page.getByLabel("Status").selectOption("open");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByRole("link", { name: "Summer Research Intern" })).toBeVisible();
+  await page.goto("/dashboard/startups");
+  await expect(page.getByRole("heading", { name: "Example Labs" })).toBeVisible();
+  await expect(page.getByText("No verified open vacancy", { exact: false })).toHaveCount(0);
+  await page.goto("/dashboard/copilot");
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await page.getByRole("button", { name: "Ask" }).click();
+  await expect(page.getByRole("heading", { name: "Job description" })).toBeVisible();
+  await expect(page.getByText("Source: local.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Model wording" })).toHaveCount(0);
+  await page.goto("/dashboard/live-jobs/c0ffee00-0000-4000-8000-000000000036");
+  await expect(page.getByRole("heading", { name: "Match calculation" })).toBeVisible();
+  await expect(page.getByText("A stated eligibility rule conflicts, so no percentage is shown.")).toBeVisible();
+  await page.goto("/dashboard/ats-studio");
+  await expect(page.getByRole("heading", { name: "Saved versions" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Job description", exact: true }).fill("Build reliable platform services using Python and SQL. Implement tests and monitor performance.");
+  await page.getByRole("button", { name: "Analyze resume" }).click();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download text resume" }).click();
+  expect((await downloadPromise).suggestedFilename()).toBe("grow-track-resume.txt");
+});
+
+test("IT-first Explore exposes source health and filters across the stored catalog", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/dashboard/live-jobs");
+  await expect(page.getByRole("link", { name: "IT jobs", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("Platform Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("Cybersecurity Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("Software Sales Executive", { exact: true })).toHaveCount(0);
+  await page.getByText("Job source connections", { exact: true }).click();
+  await expect(page.getByText("1 healthy / 1 enabled boards", { exact: true })).toBeVisible();
+  await page.getByLabel("IT specialization").selectOption("security");
+  await page.getByRole("combobox", { name: "Source", exact: true }).selectOption("lever");
+  await page.getByRole("combobox", { name: "Availability", exact: true }).selectOption("confirmed");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText("Cybersecurity Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("Platform Engineer", { exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "Reset", exact: true }).click();
+  await page.getByRole("link", { name: "Fresh today" }).click();
+  await expect(page).toHaveURL(/freshness=today/);
+  await expect(page.getByText(/Published \d{4}-\d{2}-\d{2}/).first()).toBeVisible();
+  await page.getByRole("link", { name: "Reset", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByText("Platform Engineer", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("link", { name: "All opportunities", exact: true }).click();
+  await expect(page.getByText("Software Sales Executive", { exact: true })).toBeVisible();
+});
+
+test("beta routes fit 360, 390, 768, 1024 and 1440 in both themes", async ({ page }) => {
+  test.setTimeout(480_000);
+  const widths = [360, 390, 768, 1024, 1440];
+  const routes = [
+    "/dashboard",
+    "/dashboard/live-jobs",
+    "/dashboard/tracker",
+    "/dashboard/ats-studio",
+    "/dashboard/internships",
+    "/dashboard/startups",
+    "/dashboard/copilot",
+    "/dashboard/mail-agents",
+    "/dashboard/alerts",
+    "/dashboard/profile",
+    "/dashboard/settings",
+  ];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: width < 768 ? 800 : 900 });
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Sign in with GitHub" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+  }
+  await signIn(page);
+  for (const theme of ["light", "dark"] as const) {
+    await page.goto("/dashboard/settings");
+    await page.getByRole("combobox", { name: "Appearance" }).selectOption(theme);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: width < 768 ? 800 : 900 });
+      for (const route of routes) {
+        await page.goto(route);
+        await expect(page.locator("main")).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+      }
+    }
+  }
+});

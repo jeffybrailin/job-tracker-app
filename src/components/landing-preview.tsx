@@ -23,8 +23,8 @@ export function LandingPreview() {
             role="tab"
             aria-selected={tab === item.id}
             onClick={() => setTab(item.id)}
-            className={`flex-1 px-3 py-2 font-mono text-[0.65rem] uppercase tracking-[0.14em] ${
-              tab === item.id ? "bg-ink text-paper" : "text-muted"
+            className={`h-10 flex-1 px-3 text-sm font-medium ${
+              tab === item.id ? "bg-surface text-ink" : "text-muted"
             }`}
           >
             {item.label}
@@ -45,8 +45,8 @@ function AtsPreview() {
     <div>
       <div className="flex items-end justify-between gap-4">
         <div>
-          <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-muted">Razorpay · Backend</p>
-          <p className="mt-2 font-display text-5xl tracking-tight text-fresh">82</p>
+          <p className="text-sm text-muted">Sample only · not a stored resume</p>
+          <p className="mt-2 text-2xl font-semibold text-ink">Estimated match</p>
         </div>
         <p className="max-w-40 text-right text-xs leading-5 text-muted">Keyword 78 · Experience 84 · Proof 86</p>
       </div>
@@ -65,18 +65,16 @@ function AtsPreview() {
 
 function MailPreview() {
   const rows = [
-    ["Extractor", "42ms", "Amazon · SDE I"],
-    ["Classifier", "61ms", "assessment · 48h"],
-    ["Pipeline Sync", "18ms", "Moved to assessment"],
+    ["Company", "Amazon"],
+    ["Stage", "Assessment"],
+    ["Result", "Needs your review"],
   ];
   return (
     <ol className="divide-y divide-rule border border-rule">
-      {rows.map(([agent, latency, summary]) => (
+      {rows.map(([agent, summary]) => (
         <li key={agent} className="flex items-baseline justify-between gap-3 px-3 py-2">
           <span className="text-sm text-ink">{agent}</span>
-          <span className="font-mono text-[0.68rem] text-muted">
-            {latency} · {summary}
-          </span>
+          <span className="text-xs text-muted">{summary}</span>
         </li>
       ))}
     </ol>
@@ -85,9 +83,9 @@ function MailPreview() {
 
 function IndiaPreview() {
   const rows = [
-    ["Freshworks", "Frontend", "Chennai", "Direct", "20h"],
+    ["Freshworks", "Frontend", "Chennai", "Career page", "20h"],
     ["Postman", "API", "Bengaluru", "Greenhouse", "1d"],
-    ["Infosys", "Systems", "Hyderabad", "Naukri", "stale"],
+    ["Razorpay", "Backend", "Bengaluru", "Greenhouse", "2d"],
   ];
   return (
     <ul className="divide-y divide-rule border border-rule">

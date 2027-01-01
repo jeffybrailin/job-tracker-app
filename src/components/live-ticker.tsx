@@ -12,7 +12,7 @@ export function LiveTicker({ jobs }: { jobs: Job[] }) {
     <div className="flex items-stretch border-b border-rule bg-card">
       <Link
         href="/dashboard/live-jobs"
-        className="flex items-center border-r border-rule px-4 font-mono text-[0.65rem] uppercase tracking-[0.16em] text-fresh"
+        className="flex items-center border-r border-rule px-4 text-[13px] font-medium text-primary"
       >
         Live
       </Link>
@@ -20,7 +20,7 @@ export function LiveTicker({ jobs }: { jobs: Job[] }) {
         <div className="ticker-track">
           {loop.map((job, index) => (
             <span key={`${job.id}-${index}`} className="px-4 text-sm text-ink">
-              <span className="font-mono text-[0.65rem] text-muted">{platformLabel(job.source_portal)}</span>{" "}
+              <span className="text-[13px] text-muted">{platformLabel(job.source_portal)}</span>{" "}
               {job.company} · {job.title}
               <span className="text-muted"> · {job.city}</span>
             </span>
