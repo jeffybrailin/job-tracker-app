@@ -1,3 +1,4 @@
+import { GmailAutoSync } from "@/components/gmail-connection";
 import { DashboardFrame } from "@/components/dashboard-frame";
 import { requireUser } from "@/lib/dashboard-data";
 import type { ReactNode } from "react";
@@ -11,6 +12,7 @@ export async function DashboardChrome({ children }: { children: ReactNode }) {
 
   return (
     <DashboardFrame email={user.email ?? null} name={metaName || user.email || "Signed in"}>
+      <GmailAutoSync />
       {children}
     </DashboardFrame>
   );

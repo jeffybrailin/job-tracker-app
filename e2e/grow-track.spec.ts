@@ -119,12 +119,14 @@ test("Explore search, save, portal open, explicit confirmation, history and acco
 test("reminder lifecycle, duplicate protection, themes, sidebar and mobile overflow", async ({ page }) => {
   await signIn(page);
   await page.goto("/dashboard/settings");
+  await page.getByText("Add a personal reminder (optional)",{exact:true}).click();
   const create = page.getByRole("button", { name: "Add reminder" }).locator("..");
   await create.getByLabel("Title", { exact: true }).fill("Fixture interview");
   await create.getByLabel("When", { exact: true }).fill("2027-01-10T10:00");
   await create.getByRole("button", { name: "Add reminder" }).click();
   const row = page.getByRole("listitem").filter({ hasText: "Fixture interview" });
   await expect(row).toBeVisible();
+  if(!await create.isVisible())await page.getByText("Add a personal reminder (optional)",{exact:true}).click();
   await create.getByLabel("Title", { exact: true }).fill("Fixture interview");
   await create.getByLabel("When", { exact: true }).fill("2027-01-10T10:00");
   await create.getByRole("button", { name: "Add reminder" }).click();
@@ -152,6 +154,7 @@ test("email tracking renders recent activity without a manual import and isolate
   await signIn(page);
   await page.goto("/dashboard/mail-agents");
   await expect(page.getByRole("heading",{name:"Email tracking",exact:true})).toBeVisible();
+  await expect(page.getByText("Gmail OAuth is not configured on this build.",{exact:false})).toBeVisible();
   await expect(page.getByTestId("mail-events-ready")).toBeVisible();
   await expect(page.getByRole("heading",{name:"Recruitment updates"})).toBeVisible();
   await expect(page.getByText("No recruitment updates yet")).toBeVisible();
@@ -328,4 +331,66 @@ test("Gmail round reminder is visible on mobile and desktop and opens review", a
   }
   await card.getByText("Review match").click();
   await expect(page).toHaveURL(/dashboard\/settings/);
+  const automatic=page.getByRole("complementary",{name:"Gmail reminders"});
+  await expect(automatic).toContainText("Automatic from Gmail");
+  await expect(automatic).toContainText("IBM");
+  await expect(page.getByRole("button",{name:"Add reminder"})).not.toBeVisible();
+});
+
+test("synced recruitment mail populates Settings and detected submissions automatically, per account",async({page,browser,request})=>{
+  const seed=await request.post("http://127.0.0.1:4318/__seed_gmail_reminders");
+  expect(seed.ok()).toBeTruthy();
+  await signIn(page);
+  await page.goto("/dashboard/settings#reminders");
+  const card=page.getByRole("complementary",{name:"Gmail reminders"});
+  await expect(card).toContainText("Fixture Campus");
+  await expect(card).toContainText("Round 2 · Interview");
+  await expect(card).toContainText("10:00");
+  await expect(card).not.toContainText("Other Account Campus");
+  await expect(page.getByRole("button",{name:"Add reminder"})).not.toBeVisible();
+  await page.goto("/dashboard/tracker");
+  await expect(page.getByRole("region",{name:"Applications detected from Gmail"})).toContainText("Fixture Employer");
+  const second=await browser.newContext({baseURL:new URL(page.url()).origin});
+  try{
+    const other=await second.newPage();
+    await other.goto("/auth/callback?token_hash=fixture-account-beta&type=magiclink");
+    await expect(other.getByRole("main").getByRole("heading",{name:"Overview",exact:true})).toBeVisible();
+    await other.goto("/dashboard/settings#reminders");
+    const own=other.getByRole("complementary",{name:"Gmail reminders"});
+    await expect(own).toContainText("Other Account Campus");
+    await expect(own).not.toContainText("Fixture Campus");
+  }finally{await second.close();}
+});
+
+test("Gmail preview panel connects, syncs and disconnects through mocked provider boundaries", async ({ page, request }) => {
+  const guest = await request.post("/api/gmail/connect", { headers:{origin:"http://127.0.0.1:4317"} });
+  expect(guest.status()).toBe(401);
+  let connected=false, syncs=0;
+  await page.route("**/api/gmail/status",route=>route.fulfill({json:{configured:true,connected,email:connected?"alex@example.invalid":null,lastSuccess:null}}));
+  await page.route("**/api/gmail/connect",route=>{
+    expect(route.request().method()).toBe("POST");
+    connected=true;
+    return route.fulfill({json:{url:"https://accounts.google.com/o/oauth2/v2/auth?fixture=1"}});
+  });
+  await page.route("https://accounts.google.com/o/oauth2/v2/auth?fixture=1",route=>route.fulfill({status:302,headers:{location:"http://127.0.0.1:4317/dashboard/mail-agents?gmail=connected"}}));
+  await page.route("**/api/gmail/sync",route=>{
+    syncs++;
+    return route.fulfill({json:{connected,imported:1,more:false}});
+  });
+  await page.route("**/api/gmail/disconnect",route=>{
+    connected=false;
+    return route.fulfill({json:{connected:false,revoked:true}});
+  });
+  await signIn(page);
+  await page.goto("/dashboard/mail-agents");
+  await page.getByRole("button",{name:"Connect Gmail",exact:true}).click();
+  await expect(page.getByText("alex@example.invalid",{exact:true}).last()).toBeVisible();
+  await expect.poll(()=>syncs).toBeGreaterThan(0);
+  // The first update arrives without a click on a sync or import button.
+  await expect(page.getByRole("button",{name:"Sync now"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Import email"})).toHaveCount(0);
+  await expect(page.getByText("1 recruitment update received automatically.",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Disconnect Gmail",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Connect Gmail",exact:true})).toBeVisible();
+  await expect(page.getByText("Gmail disconnected.",{exact:false})).toBeVisible();
 });

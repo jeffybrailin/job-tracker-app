@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { GmailConnection } from "@/components/gmail-connection";
 import { MailConsole } from "@/components/mail-console";
 import { MailRefresh } from "@/components/mail-refresh";
 import { PageHeader } from "@/components/page-header";
@@ -12,7 +13,8 @@ export default function MailAgentsPage() {
   return <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
     <PageHeader title="Email tracking" description="Recruitment emails and matching applications are tracked automatically." />
     <div className="mt-6 space-y-5">
-      <Suspense fallback={<ConnectionSkeleton/>}><ConnectionStatus/></Suspense>
+      <GmailConnection configuredHint={Boolean(process.env.GOOGLE_CLIENT_ID&&process.env.GOOGLE_CLIENT_SECRET)} />
+      <Suspense fallback={null}><ConnectionStatus/></Suspense>
       <Suspense fallback={<EventsSkeleton/>}><RecentMail/></Suspense>
     </div>
   </div>;
@@ -22,15 +24,16 @@ async function ConnectionStatus() {
   const {supabase,user}=await requireUser();
   const {data,error}=await supabase.from("mail_integrations").select("status,last_success_at").eq("user_id",user.id).in("status",["active","paused"]).maybeSingle();
   const active=!error&&data?.status==="active";
-  return <section className="rounded-[10px] border border-rule bg-card p-5" aria-label="Gmail tracking status">
+  if(!data || error) return null;
+  return <section className="rounded-[10px] border border-rule bg-card p-5" aria-label="Background tracking status">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-lg font-semibold text-ink">Gmail</h2>
+      <h2 className="text-lg font-semibold text-ink">Background tracking</h2>
       <span className="text-xs font-medium text-muted">{error?"Status unavailable":active&&data.last_success_at?"Background sync configured":data?.status==="paused"?"Background sync paused":"Not connected"}</span>
     </div>
     {error?<p className="mt-2 text-sm text-muted">Connection status is temporarily unavailable.</p>:
       active&&data.last_success_at?<p className="mt-2 text-sm text-muted">Last successful background sync: {new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"}).format(new Date(data.last_success_at))} IST.</p>:
       active?<p className="mt-2 text-sm text-muted">Background credential is active. Waiting for the first confirmed mailbox sync.</p>:
-      <p className="mt-2 text-sm text-muted">Background email tracking is available in Settings. Direct Gmail connection is currently in private preview.</p>}
+      <p className="mt-2 text-sm text-muted">Background tracking is paused or not yet verified.</p>}
     <Link prefetch={false} href="/dashboard/settings#background-tracking" className="mt-3 inline-block text-sm font-medium text-primary">Manage background tracking →</Link>
     <MailRefresh active={active}/>
   </section>;
@@ -41,23 +44,17 @@ async function RecentMail() {
   const [{data,error},now]=await Promise.all([
     supabase.from("email_events")
       .select("id,application_id,agent_trace_json,subject,detected_company,detected_role,classified_stage,action_required,deadline_at,confidence_score,created_at")
-      .eq("user_id",user.id).order("created_at",{ascending:false}).limit(30),
+      .eq("user_id",user.id).order("created_at",{ascending:false}).limit(50),
     requestTime(),
   ]);
   if(error)return <section role="status" className="rounded-[10px] border border-rule bg-card p-5 text-sm text-muted">Recruitment updates are temporarily unavailable. Please refresh shortly.</section>;
   const events:MailRow[]=(data??[]).map(row=>({
     id:row.id,fromGmail:["apps_script","gmail_oauth"].includes(row.agent_trace_json?.source??""),
     subject:row.subject,company:row.detected_company,role:row.detected_role,stage:row.classified_stage,
-    action:row.action_required,deadline:row.deadline_at,confidence:row.confidence_score,created_at:row.created_at,applicationId:row.application_id,
+    action:row.action_required,deadline:row.deadline_at,confidence:row.confidence_score,created_at:row.agent_trace_json?.received_at??row.created_at,applicationId:row.application_id,
   }));
+  events.sort((a,b)=>b.created_at.localeCompare(a.created_at));
   return <MailConsole events={events} now={now}/>;
-}
-function ConnectionSkeleton() {
-  return <section aria-busy="true" className="rounded-[10px] border border-rule bg-card p-5">
-    <h2 className="text-lg font-semibold text-ink">Gmail</h2>
-    <div className="mt-3 h-4 w-48 max-w-full rounded bg-surface motion-safe:animate-pulse"/>
-    <span className="sr-only" role="status">Checking Gmail tracking status</span>
-  </section>;
 }
 function EventsSkeleton() {
   return <div aria-busy="true" className="space-y-5">

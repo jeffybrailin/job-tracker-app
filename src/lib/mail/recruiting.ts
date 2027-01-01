@@ -15,6 +15,7 @@ export const RECRUITING_RULES = [
       "will not be moving forward",
       "regret to inform",
       "application was unsuccessful",
+      "decided to move forward with other candidates",
     ],
   },
   {
@@ -36,14 +37,14 @@ export const RECRUITING_RULES = [
     stage: "assessment",
     action: "Check the assessment deadline in the original email.",
     changesStatus: true,
-    phrases: ["online assessment", "hackerrank", "codility", "coding challenge", "assessment link"],
+    phrases: ["online assessment", "hackerrank", "codility", "coding challenge", "assessment link", "aptitude test", "written test", "coding test", "online test", "assessment round", "communication assessment", "language assessment", "coding assessment", "assessment test", "spoken language assessment"],
   },
   {
     category: "interview",
     stage: "interview",
     action: "An interview update was found. Open the original email for the time.",
     changesStatus: true,
-    phrases: ["interview", "phone screen", "technical round", "schedule a call"],
+    phrases: ["interview", "phone screen", "technical round", "schedule a call", "hr round", "group discussion", "technical discussion"],
   },
   {
     category: "application_confirmation",
@@ -56,6 +57,9 @@ export const RECRUITING_RULES = [
       "thank you for applying",
       "received your application",
       "we have received your application",
+      "application submitted",
+      "successfully submitted your ibm job application",
+      "application has been submitted successfully",
     ],
   },
   {
@@ -70,7 +74,7 @@ export const RECRUITING_RULES = [
     stage: "general_update",
     action: "Recruiter follow-up. The application status was left as it is.",
     changesStatus: false,
-    phrases: ["following up", "follow up", "just checking in", "wanted to check in"],
+    phrases: ["following up", "follow up", "just checking in", "wanted to check in", "application: next steps", "application next steps"],
   },
 ] as const;
 
@@ -101,6 +105,7 @@ export type IngestPlan = {
   action: string;
   company: string;
   role: string;
+  reference?: string;
 };
 
 const CAPITALIZED = "[A-Z][A-Za-z0-9+#/&.-]{0,40}(?: [A-Z][A-Za-z0-9+#/&.-]{0,40}){0,5}";
@@ -112,7 +117,7 @@ export function classifyRecruiting(text: string): ClassifiedRecruiting | null {
   if (cancelled(text) && (hits.length || roundName(text))) {
     return { category: "reschedule", stage: "general_update", action: "Check the cancellation or new schedule in Gmail.", confidence: 60 };
   }
-  if (!hits.length && roundName(text) && /\b(?:invited|invitation|attend|shortlisted|assessment|test|scheduled|aptitude|recruitment|hiring|selection)\b/i.test(text)) {
+  if (!hits.length && roundName(text) && /\b(?:invited|invitation|attend|shortlisted|assessment|test|scheduled|aptitude|recruitment|hiring|selection|reporting)\b/i.test(text)) {
     return { category: "assessment", stage: "assessment", action: "Check this round in Gmail.", confidence: 60 };
   }
   const chosen = hits.find((rule) => rule.changesStatus) ?? hits[0];
@@ -127,7 +132,27 @@ export function classifyRecruiting(text: string): ClassifiedRecruiting | null {
   };
 }
 
-export function extractExplicitIdentity(text: string) {
+export function extractExplicitIdentity(text: string,sender=""): {company:string;role:string;reference?:string} {
+  // Recognize deterministic provider templates from the relevant sender domain.
+  // A requisition is not inferred from a candidate number or generic phrase.
+  const subject=text.split("\n",1)[0].trim();
+  const ibm=/@(?:[a-z0-9-]+\.)*ibm\.com$/i.test(sender);
+  if(ibm){
+    const receipt=subject.match(/^You have successfully submitted your IBM job application\s*[-–]\s*(\d{4,10})\s*[-–]\s*(.{2,100})$/i);
+    const ref=text.match(/\bRef:\s*(\d{4,10})\s*[-–]\s*([^\n]{2,120}?)(?=\s+(?:Dear|Hello|Hi)\b|$|\n)/i);
+    const assessment=subject.match(/^Action Required:\s*IBM\s+.*?\s[-–]\s*(\d{4,10})(?:\s*[-–]\s*|\s+)(.{2,90})$/i);
+    const item=receipt??ref??assessment;
+    if(item)return {company:"IBM",role:cleanLabel(item[2]),reference:item[1]};
+    if(/^Your IBM Application|^Action Required:\s*IBM/i.test(subject))return {company:"IBM",role:""};
+  }
+  const superset=/@(?:[a-z0-9-]+\.)*joinsuperset\.com$/i.test(sender);
+  const capgemini=/@(?:[a-z0-9-]+\.)*capgemini\.com$/i.test(sender);
+  if(superset||capgemini){
+    const receipt=subject.match(/^Application submitted:\s*Capgemini['’]s\s*(.+?)(?:\s*\|\||$)/i);
+    if(receipt)return {company:"Capgemini",role:cleanLabel(receipt[1])};
+    if(/^Capgemini\s*\|\|/i.test(subject))return {company:"Capgemini",role:""};
+  }
+
   const atPattern = new RegExp(`\\b(${CAPITALIZED}) (?:role|position) at (${COMPANY})`, "g");
   const atMatches = [...text.matchAll(atPattern)];
   const at = atMatches.at(-1);
@@ -187,7 +212,7 @@ export function confirmReviewedEvent(input: {
   };
 }
 
-export function planRecruitingUpdate(text: string, applications: TrackedApplication[]): IngestPlan {
+export function planRecruitingUpdate(text: string, applications: TrackedApplication[],sender=""): IngestPlan {
   const classified = classifyRecruiting(text);
   if (!classified) {
     return {
@@ -202,9 +227,9 @@ export function planRecruitingUpdate(text: string, applications: TrackedApplicat
       role: "",
     };
   }
-  const identity = extractExplicitIdentity(text);
+  const identity = extractExplicitIdentity(text,sender);
   const company = identity.company || "Unknown company";
-  const match = identity.company && classified.confidence >= 80
+  let match = identity.company && classified.confidence >= 80
     ? uniqueCompanyRoleMatch(
         applications.map((application) => ({
           id: application.id,
@@ -215,6 +240,14 @@ export function planRecruitingUpdate(text: string, applications: TrackedApplicat
         identity.role,
       )
     : null;
+  if (identity.reference && match) {
+    const current=applications.find(row=>row.id===match?.id);
+    const known=current?.notes.match(/\bRecruiting reference: (\d+)\b/)?.[1];
+    // Do not apply status/rejection for a different IBM requisition with the
+    // same job title; a new, uniquely matched saved application may be linked
+    // by its explicit confirmation receipt.
+    if(known?known!==identity.reference:!(classified.stage==="applied"&&["saved","started"].includes(current?.status??"")))match=null;
+  }
   if (!match) {
     return {
       disposition: "review",
@@ -226,6 +259,7 @@ export function planRecruitingUpdate(text: string, applications: TrackedApplicat
       action: classified.action,
       company,
       role: identity.role,
+      ...(identity.reference?{reference:identity.reference}:{}),
     };
   }
   const current = applications.find((application) => application.id === match.id);
@@ -239,6 +273,7 @@ export function planRecruitingUpdate(text: string, applications: TrackedApplicat
     action: classified.action,
     company: identity.company,
     role: identity.role,
+    ...(identity.reference?{reference:identity.reference}:{}),
   };
 }
 
