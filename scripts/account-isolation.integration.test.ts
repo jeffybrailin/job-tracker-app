@@ -178,6 +178,17 @@ async function main() {
   const mailRemains = await asUser(reader, USER_A, "select subject from public.email_events where user_id = $1", [USER_A]);
   assert.equal(mailRemains.rows[0].subject, "Update");
 
+  // A signed-in owner may see integration state, never retrieve its encrypted secret or forge sync attestations.
+  await admin.query("insert into public.mail_integrations (user_id, secret_ciphertext) values ($1, 'fixture-sealed-value-not-a-secret')", [USER_A]);
+  const ownIntegration = await asUser(reader, USER_A, "select id,status,last_success_at from public.mail_integrations where user_id = $1", [USER_A]);
+  assert.equal(ownIntegration.rowCount, 1);
+  const hiddenIntegration = await asUser(reader, USER_B, "select id,status from public.mail_integrations where user_id = $1", [USER_A]);
+  assert.equal(hiddenIntegration.rowCount, 0);
+  await expectDenied(reader, USER_A, "select secret_ciphertext from public.mail_integrations where user_id = $1", [USER_A]);
+  await expectDenied(reader, USER_A, "select * from public.mail_integrations where user_id = $1", [USER_A]);
+  await expectDenied(reader, USER_A, "update public.mail_integrations set last_success_at = now() where user_id = $1", [USER_A]);
+  await expectDenied(reader, USER_B, "insert into public.mail_integrations (user_id, secret_ciphertext) values ($1, 'fixture-sealed-value-not-a-secret')", [USER_B]);
+
   await asUser(reader, USER_A, "insert into public.organization_follows (user_id, organization_id) values ($1, $2)", [USER_A, orgId]);
   const ownFollow = await asUser(reader, USER_A, "select organization_id from public.organization_follows where user_id = $1", [USER_A]);
   const hiddenFollow = await asUser(reader, USER_B, "select organization_id from public.organization_follows where user_id = $1", [USER_A]);
@@ -209,6 +220,16 @@ async function main() {
     if (!denied(error)) throw error;
   }
   await anon.end();
+  // Only a disposable account. Hard deletion must cascade without touching the other owner or shared jobs.
+  await admin.query("delete from auth.users where id = $1", [USER_A]);
+  for (const table of ["profiles","applications","application_status_events","ats_analyses","email_events","mail_integrations","organization_follows","reminder_deliveries","reminder_delivery_events","reminder_email_preferences"]) {
+    const remaining = await admin.query(`select count(*)::int as count from public.${table} where user_id = $1`, [USER_A]);
+    assert.equal(remaining.rows[0].count, 0, table);
+  }
+  const otherProfile = await admin.query("select user_id from public.profiles where user_id = $1", [USER_B]);
+  assert.equal(otherProfile.rowCount,1);
+  const sharedJob = await admin.query("select id from public.jobs where id = $1",[jobId]);
+  assert.equal(sharedJob.rowCount,1);
   await reader.end();
   await admin.end();
   console.log("account-isolation ok");

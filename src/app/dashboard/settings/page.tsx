@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { Suspense } from "react";
 import { createReminder, reconcileStoredReminders, setReminderEmailPreference, signOut, updateReminder } from "@/app/dashboard/actions";
 import { emailScheduleLabel } from "@/lib/reminder-sync";
+import { AccountDeletion } from "@/components/account-deletion";
 import { AppsScriptSettings } from "@/components/apps-script-settings";
 import { MailReminders } from "@/components/mail-reminders";
 import { ThemeChoiceControl } from "@/components/theme-choice";
@@ -118,11 +119,14 @@ async function Settings({
       />
       <section>
         <h2 className="text-lg font-semibold">Privacy</h2>
-        <p className="mt-2 text-sm text-muted">Applications, notes, and reminders are stored on your account. Other users cannot read them.</p>
+        <p className="mt-2 text-sm text-muted">Applications, notes, and reminders are stored on your account. Visit the privacy notice for details about Gmail and optional AI processing.</p>
+        <Link className="mt-2 inline-block text-sm text-primary" href="/privacy">Privacy notice</Link>
       </section>
       <section>
         <h2 className="text-lg font-semibold">Data</h2>
-        <p className="mt-2 text-sm text-muted">Career preferences and reminders stay on your profile. Application history stays on your account. In-app account deletion is not available yet.</p>
+        <p className="mt-2 text-sm text-muted">Download your account records as a private JSON file. It may contain personal details, so store it safely. The export is bounded.</p>
+        <a href="/api/account/export" download className="mt-3 inline-flex h-9 items-center border border-rule px-3 text-sm font-medium text-primary">Download my data</a>
+        {process.env.GROW_TRACK_ACCOUNT_DELETION_ENABLED==="true"&&process.env.SUPABASE_SERVICE_ROLE_KEY?<AccountDeletion/>:<p className="mt-3 text-sm text-muted">Self-service deletion is not enabled yet.</p>}
       </section>
       <section>
         <h2 className="text-lg font-semibold">Resume</h2>

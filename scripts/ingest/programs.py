@@ -7,7 +7,7 @@ Missing deadlines stay unknown. A month without a day is not turned into a date.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from ingest.normalize import COUNTRY_NAMES, fingerprint, infer_type
 from ingest.research import academic_levels, annotate_listing, focused_page, parse_deadline, plain_page, research_fields
@@ -173,6 +173,25 @@ PROGRAMS = [
         "located": {"phrase": "Pune 411007, INDIA", "city": "Pune", "country": "India"},
     },
     {
+        "key": "academia-sinica-tiip",
+        "url": "https://tigpsip.apps.sinica.edu.tw/index.php",
+        "organization": "Academia Sinica",
+        "organization_type": "research_institute",
+        "title": "Taiwan International Internship Program 2027 (TIIP)",
+        "must_contain": ["Taiwan International Internship Program online application, 2027", "Department of International Affairs, Academia Sinica", "LAUNCH"],
+        "launch_window": True,
+        "located": {"phrase": "Taiwan International Internship Program", "country": "Taiwan"},
+    },
+    {
+        "key": "nstc-iipp",
+        "url": "https://iipp.stpi.niar.org.tw/",
+        "organization": "NSTC / NIAR",
+        "organization_type": "research_institute",
+        "title": "NSTC International Internship Pilot Program 2027",
+        "must_contain": ["International Internship Pilot Program in Taiwan", "2027 NSTC", "NT$1,000", "60 to 90 days"],
+        "located": {"phrase": "institutions in Taiwan", "country": "Taiwan"},
+    },
+    {
         "key": "nist-surf",
         "url": "https://www.nist.gov/surf",
         "organization": "NIST",
@@ -275,6 +294,26 @@ def _announced_window(spec: dict, text: str, now: datetime, annotated: dict) -> 
     return annotated
 
 
+def _explicit_launch_window(text: str) -> tuple[datetime, datetime, str] | None:
+    # A dated official application window, not generic date text or a program's running dates.
+    match = re.search(
+        r"\bLAUNCH\s+(20\d{2}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s*[~–-]\s*(20\d{2}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+GMT([+-])([0-9]{1,2})\b", text, re.I,
+    )
+    if not match:
+        return None
+    hours = int(match.group(4))
+    if hours > 14:
+        return None
+    offset = timezone(timedelta(hours=hours if match.group(3) == "+" else -hours))
+    try:
+        opens = datetime.fromisoformat(match.group(1)).replace(tzinfo=offset)
+        closes = datetime.fromisoformat(match.group(2)).replace(tzinfo=offset)
+    except ValueError:
+        return None
+    if opens >= closes or (closes - opens).days > 365:
+        return None
+    return opens, closes, match.group(0)
+
 def _duration(text: str) -> str | None:
     match = re.search(
         r"\b\d+\s*(?:-|to)\s*\d+\s*months\b|\b\d+[-\s]?months?\b|\b\d+-week\b|\b\d+\s*weeks\b",
@@ -298,6 +337,9 @@ def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | Non
         opportunity_type = "research_internship"
     elif re.search(r"\bresearch\b", title, re.I) and re.search(r"\bundergraduate\b", text, re.I):
         opportunity_type = "research_internship"
+    launch = _explicit_launch_window(text) if spec.get("launch_window") else None
+    if spec.get("launch_window") and launch is None:
+        return None  # no dated official application window, never assert open
     deadline = parse_deadline(text)
     listing = "unverified"
     verification = "verified_source"
@@ -323,7 +365,9 @@ def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | Non
         country = _country_in_sentence(window)
         break
     year = None
-    if deadline and deadline.get("deadline") is not None:
+    if launch:
+        year = str(launch[1].year)
+    elif deadline and deadline.get("deadline") is not None:
         year = str(deadline["deadline"].year)
     else:
         year_match = re.search(r"\b(20\d{2})\b", " ".join(spec["must_contain"]))
@@ -391,6 +435,26 @@ def extract_program(spec: dict, raw_html: str, now: datetime, source: dict | Non
         provenance["window"] = "explicitly_closed"
         annotated["field_provenance"] = provenance
     annotated = _announced_window(spec, text, now, annotated)
+    if launch:
+        opens, closes, evidence = launch
+        state = "upcoming" if now < opens else "closed" if now > closes else "open"
+        # If a contradictory closure appears during the announced dates, require review.
+        if closed_window and state == "open":
+            state = "unverified"
+            annotated["verification_status"] = "needs_review"
+        annotated["listing_status"] = state
+        annotated["availability_state"] = state if state != "unverified" else "requires_manual"
+        annotated["is_stale"] = state == "closed"
+        annotated["application_deadline"] = closes.astimezone(timezone.utc).isoformat()
+        annotated["deadline_timezone"] = "UTC" + closes.strftime("%z")
+        annotated["opportunity_type"] = "research_internship"
+        annotated["field_provenance"] = {**(annotated.get("field_provenance") or {}), "deadline": evidence, "window": "explicit_application_window"}
+    if spec.get("key") == "nstc-iipp":
+        annotated["opportunity_type"] = "research_internship"
+        # Exact source wording establishes daily amount, not a monthly stipend or full funding.
+        if re.search(r"daily subsidy of NT\$1,000", text, re.I):
+            annotated.update({"compensation_type": "stipend_provided", "stipend_min": 1000, "stipend_max": 1000, "compensation_currency": "TWD", "compensation_period": "daily", "funding_details": "Daily subsidy of NT$1,000 for 60–90 days."})
+            annotated["duration_text"] = "60–90 days"
     if annotated.get("listing_status") == "upcoming":
         annotated["availability_state"] = "upcoming"
     elif annotated.get("listing_status") == "open":

@@ -511,3 +511,14 @@ describe("Gmail dashboard reminders", () => {
     assert.equal(sent[0].thread_id, "abcd1234");
   });
 });
+
+
+it("background sync freshness flags a missed trigger without claiming a message was found", async () => {
+  const { backgroundSyncFreshness } = await import("./sync-health.ts");
+  const now = Date.parse("2027-01-01T12:00:00Z");
+  assert.equal(backgroundSyncFreshness(null, now), "never");
+  assert.equal(backgroundSyncFreshness("invalid", now), "stale");
+  assert.equal(backgroundSyncFreshness("2027-01-01T12:03:00Z", now), "stale");
+  assert.equal(backgroundSyncFreshness("2027-01-01T11:15:00Z", now), "recent");
+  assert.equal(backgroundSyncFreshness("2027-01-01T11:14:00Z", now), "stale");
+});

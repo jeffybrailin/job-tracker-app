@@ -21,7 +21,7 @@ function redirectWithSession(
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   // The public configuration-only health route never reads account data.
-  if (path === "/api/ready") return NextResponse.next();
+  if (path === "/api/ready" || path === "/privacy" || path === "/terms") return NextResponse.next();
   if (!supabaseConfigured()) {
     const decision = sessionGate({ configured: false, signedIn: false, pathname: path });
     if (decision === "next") return NextResponse.next();
