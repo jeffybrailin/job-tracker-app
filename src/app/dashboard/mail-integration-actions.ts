@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { newIntegrationSecret, sealSecret } from "@/lib/mail/integration-secret";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 export async function generateMailIntegration(): Promise<{ credential?: string; error?: string }> {
@@ -17,7 +18,8 @@ export async function generateMailIntegration(): Promise<{ credential?: string; 
     return { error: "Sign in required." };
   }
 
-  const { error: revokeError } = await supabase
+  const admin = createAdminClient();
+  const { error: revokeError } = await admin
     .from("mail_integrations")
     .update({ status: "revoked", revoked_at: new Date().toISOString() })
     .eq("user_id", user.id)
@@ -27,7 +29,7 @@ export async function generateMailIntegration(): Promise<{ credential?: string; 
   }
 
   const secret = newIntegrationSecret();
-  const { data, error } = await supabase
+  const { data, error } = await admin
     .from("mail_integrations")
     .insert({
       user_id: user.id,
@@ -53,7 +55,8 @@ export async function revokeMailIntegration(): Promise<{ error?: string }> {
   if (!user) {
     return { error: "Sign in required." };
   }
-  const { error } = await supabase
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return { error: "Mail ingestion is not configured on the server." };
+  const { error } = await createAdminClient()
     .from("mail_integrations")
     .update({ status: "revoked", revoked_at: new Date().toISOString() })
     .eq("user_id", user.id)
