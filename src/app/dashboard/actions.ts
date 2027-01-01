@@ -1041,7 +1041,7 @@ export async function confirmMailReview(formData: FormData) {
   const decision = confirmReviewedEvent({
     eventOwned: !eventError && Boolean(event),
     alreadyLinked: Boolean(event?.application_id),
-    applicationOwned: !applicationError && Boolean(application) && source === "apps_script",
+    applicationOwned: !applicationError && Boolean(application) && (source === "apps_script" || source === "gmail_oauth"),
     currentStatus: (application?.status ?? "saved") as ApplicationStatus,
     stage: (event?.classified_stage ?? "general_update") as MailStage,
     confidence: Number(event?.confidence_score ?? 0),
@@ -1068,7 +1068,7 @@ export async function confirmMailReview(formData: FormData) {
         role: event.detected_role,
         stage: event.classified_stage,
         subject: event.subject,
-        source: "apps_script_review",
+        source: source === "gmail_oauth" ? "gmail_oauth_review" : "apps_script_review",
       },
     });
     if (recorded.error) redirect("/dashboard/settings?notice=review");

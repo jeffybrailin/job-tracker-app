@@ -1,3 +1,4 @@
+import { safeRecruitingExcerpt } from "@/lib/mail/schedule-excerpt";
 import { cancelled, roundName, roundTime } from "@/lib/mail/rounds";
 import { NextResponse } from "next/server";
 import { assessIngestAuth, integrationIdOk, MAIL_INGEST_LIMITS, parseIngestRequest } from "@/lib/mail/ingest-auth";
@@ -133,8 +134,9 @@ export async function POST(request: Request) {
 
   const results: { message_id: string; disposition: string }[] = [];
   for (const message of [...parsed.messages].sort((a, b) => a.received_at.localeCompare(b.received_at))) {
-    const text = `${message.subject}\n${message.snippet}`;
-    const plan = planRecruitingUpdate(text, tracked);
+    const snippet=safeRecruitingExcerpt(message.snippet);
+    const text = `${message.subject}\n${snippet}`;
+    const plan = planRecruitingUpdate(text, tracked, message.sender);
     if (plan.disposition === "ignored") {
       results.push({ message_id: message.message_id, disposition: "ignored" });
       continue;
@@ -147,12 +149,12 @@ export async function POST(request: Request) {
         external_message_id: message.message_id,
         sender: message.sender,
         subject: message.subject || "Recruitment email",
-        raw_snippet: message.snippet.slice(0, 400),
+        raw_snippet: snippet,
         detected_company: plan.company || "Unknown company",
         detected_role: plan.role,
         classified_stage: plan.stage,
         action_required: plan.action,
-        deadline_at: ["assessment", "interview"].includes(plan.stage) ? roundTime(text, message.received_at) : null,
+        deadline_at: ["assessment", "interview"].includes(plan.stage) ? roundTime(text, message.received_at, message.sender) : null,
         confidence_score: plan.confidence,
         agent_trace_json: {
           source: "apps_script",
@@ -161,8 +163,10 @@ export async function POST(request: Request) {
           round: roundName(text),
           cancelled: cancelled(text),
           category: plan.category,
+          ...(plan.reference ? { requisition: plan.reference } : {}),
           disposition: plan.disposition,
           model: "local",
+          parser_version: 2,
         },
       })
       .select("id")
@@ -209,7 +213,8 @@ export async function POST(request: Request) {
       const current = tracked.find((item) => item.id === plan.applicationId);
       const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
       const line = `[${stamp}] ${plan.category}: ${message.subject}`.slice(0, 240);
-      const notes = `${current?.notes ?? ""}\n${line}`.trim().slice(-4000);
+      const reference = plan.reference && !current?.notes.includes("Recruiting reference: " + plan.reference) ? "Recruiting reference: "+plan.reference+"\n" : "";
+      const notes = `${reference}${current?.notes ?? ""}\n${line}`.trim().slice(-4000);
       await admin.from("applications").update({ notes }).eq("id", plan.applicationId).eq("user_id", userId);
       if (current) {
         current.notes = notes;

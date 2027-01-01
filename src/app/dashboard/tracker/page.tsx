@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import { ApplicationsManager, type ManagedApplication } from "@/components/applications-manager";
 import { PageHeader } from "@/components/page-header";
 import { needsHistoryReview, needsSubmissionReview } from "@/lib/application-status";
@@ -85,8 +86,39 @@ async function Tracker() {
         description="Saved roles stay saved until you confirm that you submitted an application."
       />
       <ApplicationsManager rows={rows} now={now} />
+      <Suspense fallback={null}><DetectedSubmissions /></Suspense>
     </div>
   );
+}
+
+async function DetectedSubmissions() {
+  const {supabase,user}=await requireUser();
+  const {data,error}=await supabase.from("email_events")
+    .select("id,subject,detected_company,detected_role,created_at,agent_trace_json")
+    .eq("user_id",user.id).eq("classified_stage","applied").is("application_id",null)
+    .in("agent_trace_json->>source",["apps_script","gmail_oauth"]).order("created_at",{ascending:false}).limit(50);
+  if(error||!data?.length)return null;
+  const seen=new Set<string>();
+  const receipts=data.filter(row=>{
+    const company=row.detected_company?.trim(),role=row.detected_role?.trim(),reference=row.agent_trace_json?.requisition??"";
+    if(!company||company==="Unknown company"||!role)return false;
+    const key=[company,role,reference].join("|").toLowerCase();
+    if(seen.has(key))return false;seen.add(key);return true;
+  });
+  if(!receipts.length)return null;
+  return <section className="mt-6 rounded-xl border border-rule bg-card p-4" aria-label="Applications detected from Gmail">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-lg font-semibold text-ink">Applications detected from Gmail</h2>
+      <Link prefetch={false} href="/dashboard/mail-agents" className="text-sm font-medium text-primary">Email tracking →</Link>
+    </div>
+    <p className="mt-1 text-sm text-muted">Submission receipts appear automatically, even if you applied outside Grow Track. A receipt is not proof of the current hiring stage; later updates appear in Email tracking.</p>
+    <ul className="mt-3 divide-y divide-rule">
+      {receipts.map(row=><li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+        <div className="min-w-0"><p className="font-medium text-ink">{row.detected_company} · {row.detected_role}</p><p className="mt-1 text-xs text-muted">{row.agent_trace_json?.requisition?"Ref "+row.agent_trace_json.requisition+" · ":""}{new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeZone:"Asia/Kolkata"}).format(new Date(row.agent_trace_json?.received_at??row.created_at))}</p></div>
+        <span className="rounded bg-primary-soft px-2 py-1 text-xs font-medium text-primary">Submission received</span>
+      </li>)}
+    </ul>
+  </section>;
 }
 
 function firstJob(
