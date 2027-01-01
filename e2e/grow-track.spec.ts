@@ -360,3 +360,31 @@ test("synced recruitment mail populates Settings and detected submissions automa
     await expect(own).not.toContainText("Fixture Campus");
   }finally{await second.close();}
 });
+
+test("public policies and private data export enforce account boundaries", async ({ page, request, browser }) => {
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { name: "Privacy notice" })).toBeVisible();
+  await page.getByRole("link", { name: "Terms", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Using Grow Track" })).toBeVisible();
+  expect((await request.get("/api/account/export")).status()).toBe(401);
+  await request.post("http://127.0.0.1:4318/__seed_gmail_reminders");
+  await signIn(page);
+  const first = await page.request.get("/api/account/export?user_id=c0ffee00-0000-4000-8000-000000000002");
+  expect(first.status()).toBe(200);
+  expect(first.headers()["cache-control"]).toContain("no-store");
+  expect(first.headers()["content-disposition"]).toContain("attachment");
+  const a = await first.json();
+  expect(a.account.email).toBe("alex@example.invalid");
+  expect(a.records.email_events.some((r: { subject: string }) => r.subject.includes("Fixture Campus"))).toBeTruthy();
+  expect(JSON.stringify(a)).not.toContain("Other Account Assessment");
+  expect((await page.request.get("/api/account/export", { headers: { "Sec-Fetch-Site": "cross-site" } })).status()).toBe(403);
+  const second = await browser.newContext();
+  const b = await second.newPage();
+  await b.goto("/auth/callback?token_hash=fixture-account-beta&type=magiclink");
+  const other = await b.request.get("/api/account/export");
+  expect(other.status()).toBe(200);
+  const otherData = await other.json();
+  expect(otherData.account.email).toBe("taylor@example.invalid");
+  expect(JSON.stringify(otherData)).not.toContain("Fixture Employer");
+  await second.close();
+});

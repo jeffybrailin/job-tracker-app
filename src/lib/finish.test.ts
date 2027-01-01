@@ -698,3 +698,17 @@ test("IT discovery filters classify title families, reject unrelated roles and u
   assert.equal(normalizeItLevel("internship"), "internship");
   assert.match(itTitleFilter("qa"), /title\.ilike\.%qa engineer%/);
 });
+
+
+test("account deletion requires a fresh verified authentication, not a token refresh", async () => {
+  const { freshAuthentication } = await import("./account-deletion.ts");
+  const now = Date.parse("2027-01-01T12:00:00Z");
+  const stamp = now/1000;
+  const good = { sub:"one",role:"authenticated",amr:[{method:"oauth",timestamp:stamp-60}] };
+  assert.equal(freshAuthentication(good,"one",now),true);
+  assert.equal(freshAuthentication(good,"two",now),false);
+  assert.equal(freshAuthentication({...good,amr:[{method:"token_refresh",timestamp:stamp}] },"one",now),false);
+  assert.equal(freshAuthentication({...good,amr:[{method:"oauth",timestamp:stamp-301}] },"one",now),false);
+  assert.equal(freshAuthentication({...good,amr:[{method:"otp",timestamp:stamp+20}] },"one",now),false);
+  assert.equal(freshAuthentication({...good,amr:undefined,iat:stamp},"one",now),false);
+});

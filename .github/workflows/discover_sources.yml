@@ -47,6 +47,23 @@ jobs:
           fi
           test "$gate_status" -eq 0
           python scripts/discover_organizations.py --candidates-only
+      - name: Register explicitly verified research programme pages
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GROW_TRACK_WRITERS_ENABLED: ${{ vars.GROW_TRACK_WRITERS_ENABLED }}
+          GROW_TRACK_DISCOVERY_ENABLED: ${{ vars.GROW_TRACK_DISCOVERY_ENABLED }}
+        run: |
+          set +e
+          python scripts/writer_gate.py --stage discovery
+          gate_status=$?
+          set -e
+          if [ "$gate_status" -eq 3 ]; then
+            echo "intentional skip: research discovery writer is not authorized"
+            exit 0
+          fi
+          test "$gate_status" -eq 0
+          python scripts/discover_organizations.py --research-only
       - name: Fetch newly permitted boards
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}

@@ -1,3 +1,4 @@
+import { backgroundSyncFreshness } from "@/lib/mail/sync-health";
 import { Suspense } from "react";
 import Link from "next/link";
 import { MailConsole } from "@/components/mail-console";
@@ -22,13 +23,15 @@ async function ConnectionStatus() {
   const {supabase,user}=await requireUser();
   const {data,error}=await supabase.from("mail_integrations").select("status,last_success_at").eq("user_id",user.id).in("status",["active","paused"]).maybeSingle();
   const active=!error&&data?.status==="active";
+  const now=await requestTime();
+  const freshness=backgroundSyncFreshness(data?.last_success_at,now);
   return <section className="rounded-[10px] border border-rule bg-card p-5" aria-label="Gmail tracking status">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-lg font-semibold text-ink">Gmail</h2>
-      <span className="text-xs font-medium text-muted">{error?"Status unavailable":active&&data.last_success_at?"Background sync configured":data?.status==="paused"?"Background sync paused":"Not connected"}</span>
+      <span className="text-xs font-medium text-muted">{error?"Status unavailable":active&&data.last_success_at?(freshness==="stale"?"Sync needs attention":"Background sync configured"):data?.status==="paused"?"Background sync paused":"Not connected"}</span>
     </div>
     {error?<p className="mt-2 text-sm text-muted">Connection status is temporarily unavailable.</p>:
-      active&&data.last_success_at?<p className="mt-2 text-sm text-muted">Last successful background sync: {new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"}).format(new Date(data.last_success_at))} IST.</p>:
+      active&&data.last_success_at?<p className="mt-2 text-sm text-muted">Last successful background sync: {new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"}).format(new Date(data.last_success_at))} IST.{freshness==="stale"&&<span className="mt-1 block text-warn">No successful sync in the last 45 minutes. Check your Apps Script trigger and use the latest script; new recruiting mail may be missing.</span>}</p>:
       active?<p className="mt-2 text-sm text-muted">Background credential is active. Waiting for the first confirmed mailbox sync.</p>:
       <p className="mt-2 text-sm text-muted">Background email tracking is available in Settings. Direct Gmail connection is currently in private preview.</p>}
     <Link prefetch={false} href="/dashboard/settings#background-tracking" className="mt-3 inline-block text-sm font-medium text-primary">Manage background tracking →</Link>

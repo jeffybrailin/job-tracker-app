@@ -1,0 +1,16 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { PolicyPage } from "@/components/policy-page";
+
+export const metadata: Metadata = { title: "Privacy | Grow Track" };
+
+export default function PrivacyPage() {
+  return <PolicyPage title="Privacy notice">
+    <p>Grow Track is a career planning and application tracker. This notice describes the current product, including features that are optional or in testing.</p>
+    <section><h2>Account and career information</h2><p>We use your sign-in account, profile, saved roles, application history, career preferences, reminders and resume information to provide the tracker and recommendations. Account records are stored with Supabase and the application is hosted on Vercel. Session cookies keep you signed in; local browser storage remembers your theme.</p></section>
+    <section><h2>Recruitment email is optional</h2><p>You choose whether to authorize a mailbox connection. The production background integration runs a user-installed Google Apps Script. Direct Gmail authorization is being tested separately and is not available to the public. The integrations look for recruitment-related messages and record limited recruitment details, such as message identifiers, sender, subject, short excerpt, detected stage and dates. Attachments are not imported. They do not send, delete or modify Gmail messages. Filters can miss messages or classify them incorrectly.</p><p>Recruitment information is used only to show updates, match applications and surface reminders. Automatic Gmail classification uses local rules, not external generative-AI providers. Grow Track does not sell Gmail information or use it for advertising.</p></section>
+    <section><h2>Optional AI features</h2><p>Resume and career tools can run with local rules. If you explicitly choose an AI-assisted feature and a provider is configured, relevant submitted text or generated notes may be processed by Google Gemini or Groq. Do not include unnecessary sensitive details. Suggested scores and wording are estimates, not hiring decisions.</p></section>
+    <section><h2>Your controls</h2><p>In <Link className="text-primary underline" href="/dashboard/settings">Settings</Link>, you can review account details, revoke background tracking and download a bounded copy of your saved account data. Revoking sync stops future accepted requests; previous recruitment records are not automatically removed. You can also remove the Apps Script trigger or revoke its authorization from your Google account. Direct Gmail preview users can disconnect in the preview.</p><p>Where enabled, Settings also offers permanent account deletion after a fresh sign-in and explicit confirmation. If that option is unavailable, account deletion needs to be handled by the deployment operator. Do not submit private information in public repositories.</p></section>
+    <section><h2>Data retention and security</h2><p>Saved account information persists to support the tracker. Access checks restrict account records to their owner, and integration credentials are handled separately from public job listings. No system can guarantee absolute security. Email tracking and notifications are not a replacement for checking your original recruiter messages.</p></section>
+  </PolicyPage>;
+}

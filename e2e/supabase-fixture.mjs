@@ -30,7 +30,7 @@ const tables = {
   ],
   profiles: known.map((user_id) => ({ user_id, full_name: user_id === alpha ? "Alex Fixture" : "Taylor Fixture", headline: "", student_profile_json: {}, parsed_resume_json: {}, created_at: timestamp, updated_at: timestamp })),
   applications: [], ats_analyses: [], email_events: [], application_status_events: [], mail_integrations: [],
-  opportunity_dismissals: [], organization_follows: [], opportunity_notices: [],
+  opportunity_imports: [], opportunity_dismissals: [], organization_follows: [], opportunity_notices: [],
   job_alerts: [], organizations: [{ id: startupId, name: "Example Labs", organization_type: "startup", industry: "Software", headquarters: "Bengaluru", country: "India", careers_url: "https://careers.example.org", verified_active_openings: 1, last_hiring_verified_at: timestamp }], sources: [{ id: "fixture-greenhouse", provider: "greenhouse", enabled: true, terms_review_status: "permitted", health: "ok", last_successful_at: timestamp }], source_runs: [],
 };
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
