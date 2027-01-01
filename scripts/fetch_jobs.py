@@ -272,26 +272,36 @@ UPSERT_CHUNK = 200
 
 
 def upsert_rows(url: str, key: str, rows: list[dict]) -> int:
-    """Accept rows in bulk. The return value is rows the database accepted, not rows parsed."""
+    """Accept rows in list order. The return value is a prefix the database accepted."""
     if not rows:
         return 0
-    grouped: dict[tuple[str, ...], list[dict]] = {}
-    for row in rows:
-        grouped.setdefault(tuple(sorted(row.keys())), []).append(row)
     written = 0
+    chunk: list[dict] = []
+    chunk_keys: tuple[str, ...] | None = None
+
+    def flush() -> None:
+        nonlocal written, chunk
+        if not chunk:
+            return
+        rest_json(
+            url,
+            key,
+            "POST",
+            "/rest/v1/jobs?on_conflict=external_id",
+            chunk,
+            prefer="resolution=merge-duplicates,return=minimal",
+        )
+        written += len(chunk)
+        chunk = []
+
     try:
-        for group in grouped.values():
-            for start in range(0, len(group), UPSERT_CHUNK):
-                chunk = group[start : start + UPSERT_CHUNK]
-                rest_json(
-                    url,
-                    key,
-                    "POST",
-                    "/rest/v1/jobs?on_conflict=external_id",
-                    chunk,
-                    prefer="resolution=merge-duplicates,return=minimal",
-                )
-                written += len(chunk)
+        for row in rows:
+            keys = tuple(sorted(row.keys()))
+            if chunk and (keys != chunk_keys or len(chunk) >= UPSERT_CHUNK):
+                flush()
+            chunk_keys = keys
+            chunk.append(row)
+        flush()
     except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
         raise UpsertInterrupted(written, error) from error
     return written
@@ -549,7 +559,11 @@ def latest_resume_checkpoint(url: str, key: str, source_id: str) -> dict:
 
 
 class RunPulse:
-    """Rewrite the open source_runs checkpoint while a board is still being read."""
+    """Keep the open checkpoint on committed rows while a board is still being read.
+
+    Heartbeats copy the last remembered checkpoint. They do not read fetched
+    cursors, and a snapshot from before the latest commit is not written.
+    """
 
     def __init__(self, url: str, key: str, run_id: str | None, source: dict) -> None:
         self.url = url
@@ -559,9 +573,12 @@ class RunPulse:
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.thread: threading.Thread | None = None
+        self.revision = 0
+        self.sealed = False
+        self.committed: dict = {}
 
-    def snapshot(self) -> dict:
-        checkpoint: dict = {"heartbeat": datetime.now(timezone.utc).isoformat(), "complete": False}
+    def _durable_fallback(self) -> dict:
+        checkpoint: dict = {}
         detail = self.source.get("detail_resume_id")
         if isinstance(detail, str) and detail:
             checkpoint["detail_resume_id"] = detail
@@ -573,21 +590,79 @@ class RunPulse:
             checkpoint["resume_url"] = resume_url
         return checkpoint
 
+    def _heartbeat_body(self) -> dict | None:
+        if self.committed.get("complete") is True:
+            return None
+        body = dict(self.committed) if self.committed else self._durable_fallback()
+        for key in list(body):
+            if str(key).startswith("fetched_") or str(key).startswith("clear_"):
+                body.pop(key, None)
+        body.pop("heartbeat", None)
+        body["heartbeat"] = datetime.now(timezone.utc).isoformat()
+        body["complete"] = False
+        return body
+
+    def _patch(self, checkpoint: dict) -> None:
+        if not self.run_id:
+            return
+        try:
+            rest_json(
+                self.url,
+                self.key,
+                "PATCH",
+                f"/rest/v1/source_runs?id=eq.{self.run_id}",
+                {"checkpoint": checkpoint},
+                prefer="return=minimal",
+            )
+        except (urllib.error.URLError, TimeoutError, RuntimeError, OSError):
+            return
+
+    def _offer_locked(self, revision: int, _body: dict) -> bool:
+        if self.stop.is_set() or self.sealed or revision != self.revision or not self.run_id:
+            return False
+        current = self._heartbeat_body()
+        if current is None:
+            return False
+        self._patch(current)
+        return True
+
+    def offer_heartbeat(self, revision: int, body: dict) -> bool:
+        """Write the committed checkpoint only when `revision` is still current."""
+        with self.lock:
+            return self._offer_locked(revision, body)
+
+    def remember(self, checkpoint: dict) -> None:
+        """Record committed fields. Does not by itself prove the database stored them."""
+        with self.lock:
+            if self.sealed:
+                return
+            self.revision += 1
+            stored = {
+                key: value
+                for key, value in checkpoint.items()
+                if not str(key).startswith("fetched_") and not str(key).startswith("clear_")
+            }
+            stored.pop("heartbeat", None)
+            self.committed = stored
+
+    def persist(self, checkpoint: dict) -> None:
+        """Store a committed checkpoint and invalidate heartbeats snapshotted before it."""
+        with self.lock:
+            if self.sealed:
+                return
+            self.revision += 1
+            stored = {
+                key: value
+                for key, value in checkpoint.items()
+                if not str(key).startswith("fetched_") and not str(key).startswith("clear_")
+            }
+            stored.pop("heartbeat", None)
+            self.committed = stored
+            self._patch(stored)
+
     def send(self) -> None:
         with self.lock:
-            if self.stop.is_set() or not self.run_id:
-                return
-            try:
-                rest_json(
-                    self.url,
-                    self.key,
-                    "PATCH",
-                    f"/rest/v1/source_runs?id=eq.{self.run_id}",
-                    {"checkpoint": self.snapshot()},
-                    prefer="return=minimal",
-                )
-            except (urllib.error.URLError, TimeoutError, RuntimeError, OSError):
-                return
+            self._offer_locked(self.revision, {})
 
     def start(self) -> None:
         if not self.run_id:
@@ -603,7 +678,8 @@ class RunPulse:
     def halt(self) -> None:
         self.stop.set()
         with self.lock:
-            pass
+            self.sealed = True
+            self.revision += 1
         if self.thread is not None:
             self.thread.join(timeout=2)
             self.thread = None
@@ -621,14 +697,68 @@ def apply_resume(source: dict, cursor: dict) -> bool:
     return resumed_feed
 
 
+def _smartrecruiters_posting_id(row: dict) -> str | None:
+    external_id = str(row.get("external_id") or "")
+    prefix = "smartrecruiters:"
+    if not external_id.startswith(prefix):
+        return None
+    _token, separator, posting = external_id[len(prefix):].partition(":")
+    if not separator or not posting:
+        return None
+    return posting
+
+
+def commit_resume_cursors(source: dict, rows: list[dict], written: int) -> None:
+    """Move durable cursors only across rows the database has accepted.
+
+    Fetched cursors stay off the checkpoint until then. A partial batch leaves
+    the uncommitted tail to be fetched and upserted again. Upserts merge on
+    external_id, so the replay does not create a second listing.
+    """
+    accepted = written if written > 0 else 0
+    if accepted > len(rows):
+        accepted = len(rows)
+    full = accepted == len(rows)
+    if not full:
+        source.pop("fetched_detail_resume_id", None)
+        source.pop("fetched_resume_offset", None)
+        source.pop("fetched_resume_url", None)
+        source.pop("clear_detail_resume", None)
+        source.pop("clear_resume_offset", None)
+        source.pop("clear_resume_url", None)
+        if accepted:
+            posting = _smartrecruiters_posting_id(rows[accepted - 1])
+            if posting:
+                source["detail_resume_id"] = posting
+        return
+    fetched_detail = source.pop("fetched_detail_resume_id", None)
+    clear_detail = source.pop("clear_detail_resume", None)
+    if isinstance(fetched_detail, str) and fetched_detail:
+        source["detail_resume_id"] = fetched_detail
+    elif clear_detail:
+        source.pop("detail_resume_id", None)
+    fetched_offset = source.pop("fetched_resume_offset", None)
+    clear_offset = source.pop("clear_resume_offset", None)
+    if isinstance(fetched_offset, int):
+        source["resume_offset"] = fetched_offset
+    elif clear_offset:
+        source.pop("resume_offset", None)
+    fetched_url = source.pop("fetched_resume_url", None)
+    clear_url = source.pop("clear_resume_url", None)
+    if isinstance(fetched_url, str) and fetched_url:
+        source["resume_url"] = fetched_url
+    elif clear_url:
+        source.pop("resume_url", None)
+
+
 def progress_checkpoint(source: dict, **extra: object) -> dict:
     checkpoint = {"complete": False}
     checkpoint.update(extra)
-    if isinstance(source.get("detail_resume_id"), str):
+    if isinstance(source.get("detail_resume_id"), str) and source["detail_resume_id"]:
         checkpoint["detail_resume_id"] = source["detail_resume_id"]
     if isinstance(source.get("resume_offset"), int):
         checkpoint["resume_offset"] = source["resume_offset"]
-    if isinstance(source.get("resume_url"), str):
+    if isinstance(source.get("resume_url"), str) and source["resume_url"]:
         checkpoint["resume_url"] = source["resume_url"]
     return checkpoint
 
@@ -665,12 +795,18 @@ def sync_source(
             return [], "skipped"
     resumed_feed = apply_resume(source, resume_from or previous)
     run_id = None
+    opening = {"complete": False}
     if source.get("id") and not dry_run:
         opening = {"heartbeat": datetime.now(timezone.utc).isoformat(), "complete": False}
-        if isinstance(source.get("detail_resume_id"), str):
+        if isinstance(source.get("detail_resume_id"), str) and source["detail_resume_id"]:
             opening["detail_resume_id"] = source["detail_resume_id"]
+        if isinstance(source.get("resume_offset"), int):
+            opening["resume_offset"] = source["resume_offset"]
+        if isinstance(source.get("resume_url"), str) and source["resume_url"]:
+            opening["resume_url"] = source["resume_url"]
         run_id = insert_run(url, key, source["id"], "running", opening)
     pulse = RunPulse(url, key, run_id, source)
+    pulse.remember(opening)
     pulse.start()
 
     def close_run(status: str, count: int | None, error: str | None, checkpoint: dict) -> None:
@@ -757,19 +893,20 @@ def sync_source(
             written = upsert_rows(url, key, rows)
         except UpsertInterrupted as error:
             written = error.written
+            commit_resume_cursors(source, rows, written)
             print(f"{label} written={written} parsed={len(rows)} failed ({failure_name(error)})", flush=True)
+            checkpoint = progress_checkpoint(source, parsed=len(rows), written=written, listed=len(listed_ids))
             if source.get("id"):
+                pulse.persist(checkpoint)
                 mark_source(url, key, source, now, False, None)
-                close_run(
-                    "failed",
-                    len(rows),
-                    failure_name(error),
-                    progress_checkpoint(source, parsed=len(rows), written=written, listed=len(listed_ids)),
-                )
+                close_run("failed", len(rows), failure_name(error), checkpoint)
             else:
                 pulse.halt()
             return rows, "failed"
+        commit_resume_cursors(source, rows, written)
         print(f"{label} written={written} parsed={len(rows)}", flush=True)
+        if run_id:
+            pulse.persist(progress_checkpoint(source, parsed=len(rows), written=written, listed=len(listed_ids)))
         if not complete:
             if source.get("id") and not dry_run:
                 mark_source(url, key, source, now, True, None, advance_success=False)

@@ -316,13 +316,13 @@ def lever_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tupl
     else:
         complete = False
     if failed_at is not None:
-        source["resume_offset"] = failed_at
-    elif skip > 0 and start:
-        # The tail was read. The next sync starts over so removals need a full list.
-        complete = False
-        source.pop("resume_offset", None)
+        # The failed page is not durable until its earlier rows are stored.
+        source["fetched_resume_offset"] = failed_at
     else:
-        source.pop("resume_offset", None)
+        source["clear_resume_offset"] = True
+        if skip > 0 and start:
+            # The tail was read. The next sync starts over so removals need a full list.
+            complete = False
     rows = []
     ids = []
     for item in items:
@@ -486,9 +486,10 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
     else:
         complete = False
     if failed_at is not None:
-        source["resume_offset"] = failed_at
+        # The failed page is not durable until its earlier rows are stored.
+        source["fetched_resume_offset"] = failed_at
     else:
-        source.pop("resume_offset", None)
+        source["clear_resume_offset"] = True
     if not isinstance(total, int) or len(collected) < total or start:
         complete = False
     rows = []
@@ -497,7 +498,9 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
     resume_id = source.get("detail_resume_id") if isinstance(source.get("detail_resume_id"), str) else None
     present_ids = {str(item.get("id") or "") for item in collected if isinstance(item, dict)}
     skipping = bool(resume_id) and resume_id in present_ids
-    last_done = resume_id if skipping else None
+    # A provider error leaves a hole. The fetched cursor stays in front of that
+    # hole so a later success cannot mark the failed posting as already stored.
+    hole = False
     for item in collected:
         posting_id = str(item.get("id"))
         list_title = item.get("name") if isinstance(item.get("name"), str) else ""
@@ -518,12 +521,15 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
         try:
             detail = json.loads(fetch(f"https://api.smartrecruiters.com/v1/companies/{token}/postings/{posting_id}"))
         except SourceBudgetExceeded:
-            source["detail_resume_id"] = last_done
             complete = False
             break
-        except (json.JSONDecodeError, OSError, ValueError):
+        except (json.JSONDecodeError, OSError, ValueError, TimeoutError, RuntimeError):
+            hole = True
+            complete = False
             continue
         if not isinstance(detail, dict):
+            hole = True
+            complete = False
             continue
         location = detail.get("location") if isinstance(detail.get("location"), dict) else {}
         if not location and isinstance(item.get("location"), dict):
@@ -566,11 +572,12 @@ def smartrecruiters_rows(fetch: Callable[[str], str], source: dict, now: datetim
             row = annotate_listing(row, f"{row.get('title', '')}\n{job_ad_text(detail)}", now)
         if row:
             rows.append(row)
-        last_done = posting_id
-        source["detail_resume_id"] = posting_id
+        if not hole:
+            source["fetched_detail_resume_id"] = posting_id
     else:
         if complete:
-            source.pop("detail_resume_id", None)
+            source["clear_detail_resume"] = True
+            source.pop("fetched_detail_resume_id", None)
     return rows, ids, complete
 
 

@@ -12,6 +12,7 @@ import re
 import urllib.parse
 from datetime import datetime
 
+from ingest.budget import SourceBudgetExceeded
 from ingest.discover import names_match
 from ingest.source_policy import aggregator_block
 
@@ -192,18 +193,18 @@ def job_posting_pages(fetch, source: dict, now: datetime) -> tuple[list[dict], l
         seen.add(current)
         try:
             body = fetch(current)
-        except (OSError, ValueError, TimeoutError, RuntimeError):
-            source["resume_url"] = current
+        except (OSError, ValueError, TimeoutError, RuntimeError, SourceBudgetExceeded):
+            source["fetched_resume_url"] = current
             return rows, ids, False
         page_rows, page_ids, page_complete = job_postings(body, current, company, now, source)
         rows.extend(page_rows)
         ids.extend(page_ids)
         if not page_complete:
-            source["resume_url"] = current
+            source["fetched_resume_url"] = current
             return rows, ids, False
         nxt = _next_url(body or "", current)
         if not nxt:
-            source.pop("resume_url", None)
+            source["clear_resume_url"] = True
             return rows, ids, complete
         current = nxt
     else:
