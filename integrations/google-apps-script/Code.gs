@@ -26,6 +26,7 @@ var GROW_TRACK_PHRASES = [
   "phone screen",
   "technical round",
   "schedule a call",
+  "application confirmation",
   "application received",
   "thank you for applying",
   "received your application",
@@ -40,7 +41,7 @@ var GROW_TRACK_PHRASES = [
   "wanted to check in",
 ];
 
-var GROW_TRACK_MAX_THREADS = 8;
+var GROW_TRACK_MAX_CANDIDATES = 40;
 var GROW_TRACK_MAX_MESSAGES = 10;
 var GROW_TRACK_PROCESSED_LIMIT = 150;
 
@@ -174,23 +175,26 @@ function syncRecruitingMail() {
   try {
     var started = Date.now();
     var processed = readProcessed_();
-    var threads = GmailApp.search(searchQuery_(), 0, GROW_TRACK_MAX_THREADS);
+    var candidates = Gmail.Users.Messages.list("me", {
+      q: searchQuery_(), maxResults: GROW_TRACK_MAX_CANDIDATES
+    }).messages || [];
     var messages = [];
-    for (var i = 0; i < threads.length; i++) {
+    for (var i = 0; i < candidates.length; i++) {
       if (Date.now() - started > 180000 || messages.length >= GROW_TRACK_MAX_MESSAGES) {
         break;
       }
-      var newest = threads[i].getMessages().pop();
-      if (!newest) continue;
-      var messageId = newest.getId();
+      var messageId = candidates[i].id;
       if (processed.indexOf(messageId) !== -1) continue;
-      var subject = String(newest.getSubject() || "").slice(0, 180);
-      var snippet = snippetFrom_(newest);
+      var mail = Gmail.Users.Messages.get("me", messageId, {format:"full"});
+      var headers = mail.payload.headers || [];
+      var subject = header_(headers, "subject").slice(0, 180);
+      var snippet = snippetFrom_(plainText_(mail.payload) || mail.snippet || "");
       if (!isRecruiting_(subject + "\n" + snippet)) continue;
-      var sender = String(newest.getFrom() || "").slice(0, 240);
+      var sender = header_(headers, "from").slice(0, 240);
       messages.push({
         message_id: messageId,
-        received_at: newest.getDate().toISOString(),
+        thread_id: mail.threadId,
+        received_at: new Date(Number(mail.internalDate)).toISOString(),
         sender: sender,
         subject: subject,
         snippet: snippet,
@@ -232,7 +236,7 @@ function installTrigger_() {
 
 function searchQuery_() {
   var day = Utilities.formatDate(searchAfterDate_(), Session.getScriptTimeZone(), "yyyy/MM/dd");
-  return "(label:GrowTrack OR subject:application OR subject:interview OR subject:assessment OR subject:offer OR subject:rescheduled OR subject:transcript OR subject:\"following up\" OR subject:\"coding challenge\") after:" + day;
+  return "-in:sent -in:drafts (label:GrowTrack OR subject:round OR subject:shortlisted OR subject:application OR subject:interview OR subject:assessment OR subject:offer OR subject:rescheduled OR subject:transcript OR subject:\"following up\" OR subject:\"coding challenge\") after:" + day;
 }
 
 function searchAfterDate_() {
@@ -244,13 +248,25 @@ function searchAfterDate_() {
   return new Date(start);
 }
 
-function snippetFrom_(message) {
-  var plain = "";
-  try {
-    plain = message.getPlainBody() || "";
-  } catch (error) {
-    plain = "";
+function header_(headers, name) {
+  var item = headers.find(function (h) { return h.name.toLowerCase() === name; });
+  return item ? item.value : "";
+}
+
+function plainText_(part) {
+  if (part.filename || part.mimeType === "message/rfc822") return "";
+  if (part.mimeType === "text/plain" && part.body && part.body.data) {
+    return Utilities.newBlob(Utilities.base64DecodeWebSafe(part.body.data)).getDataAsString();
   }
+  var parts = part.parts || [];
+  for (var i = 0; i < parts.length; i++) {
+    var text = plainText_(parts[i]);
+    if (text) return text;
+  }
+  return "";
+}
+
+function snippetFrom_(plain) {
   var lines = String(plain).replace(/\r/g, "\n").split("\n");
   var kept = [];
   for (var i = 0; i < lines.length; i++) {
@@ -263,6 +279,8 @@ function snippetFrom_(message) {
 
 function isRecruiting_(text) {
   var lower = String(text || "").toLowerCase();
+  if (/\b(?:round\s*[-:#]?\s*\d{1,2}|(?:first|second|third|final|1st|2nd|3rd)[ -]round)\b/.test(lower) &&
+      /\b(?:invited|invitation|attend|shortlisted|assessment|test|scheduled|aptitude|recruitment|hiring|selection|cancelled|canceled|postponed)\b/.test(lower)) return true;
   return GROW_TRACK_PHRASES.some(function (phrase) {
     return lower.indexOf(phrase) !== -1;
   });

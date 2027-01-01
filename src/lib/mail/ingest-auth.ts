@@ -17,11 +17,12 @@ const TIMESTAMP = /^[0-9]{10}$/;
 const INTEGRATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,120}\.[a-z]{2,24}$/;
 const KINDS = new Set(["sync", "test", "disconnect"]);
-const MESSAGE_KEYS = new Set(["message_id", "received_at", "sender", "subject", "snippet"]);
+const MESSAGE_KEYS = new Set(["message_id", "thread_id", "received_at", "sender", "subject", "snippet"]);
 const BODY_KEYS = new Set(["kind", "messages"]);
 
 export type IngestMessage = {
   message_id: string;
+  thread_id?: string;
   received_at: string;
   sender: string;
   subject: string;
@@ -139,6 +140,9 @@ function parseMessage(item: unknown, nowMs: number): { ok: true; message: Ingest
   if (typeof record.message_id !== "string" || !MESSAGE_ID.test(record.message_id)) {
     return { ok: false, status: 400, error: "A message id is not valid." };
   }
+  if (record.thread_id !== undefined && (typeof record.thread_id !== "string" || !MESSAGE_ID.test(record.thread_id))) {
+    return { ok: false, status: 400, error: "A thread id is not valid." };
+  }
   if (typeof record.received_at !== "string" || !receivedAtOk(record.received_at, nowMs)) {
     return { ok: false, status: 400, error: "A message date is not valid." };
   }
@@ -164,6 +168,7 @@ function parseMessage(item: unknown, nowMs: number): { ok: true; message: Ingest
     ok: true,
     message: {
       message_id: record.message_id,
+      ...(typeof record.thread_id === "string" ? { thread_id: record.thread_id } : {}),
       received_at: new Date(record.received_at).toISOString(),
       sender,
       subject,
