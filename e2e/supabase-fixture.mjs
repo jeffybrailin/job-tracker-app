@@ -87,7 +87,8 @@ function matches(row, field, expr) {
   let negate = false;
   if (op === "not") { negate = true; op = rest.shift(); }
   const val = rest.join(".");
-  const column = row[field] ?? null;
+  const [rootField,jsonKey]=field.split("->>");
+  const column = jsonKey ? row[rootField]?.[jsonKey]??null : row[field]??null;
   const comparable = String(column);
   let result = true;
   if (op === "eq") result = comparable === val;
@@ -117,6 +118,17 @@ const server = createServer(async (req, res) => {
   const status = (message, code) => reply({ message, code: "fixture" }, code);
   try {
     if (path === "/__ready") return reply({ ok: true });
+    // Synthetic-only, loopback fixture data. Never part of the real application.
+    if(path==="/__seed_gmail_reminders"&&req.method==="POST"){
+      const received=new Date().toISOString();
+      const examples=[
+        {id:"gmail-campus-fixture",user_id:alpha,subject:"Fixture Campus Round 2 interview",detected_company:"Fixture Campus",detected_role:"Engineer",classified_stage:"interview",raw_snippet:"Interview tomorrow at 10 AM IST",sender:"placement@college.ac.in",application_id:null,external_message_id:"gfixture123",deadline_at:null,confidence_score:92,created_at:received,agent_trace_json:{source:"apps_script",received_at:received,thread_id:"fixtureth1"}},
+        {id:"gmail-receipt-fixture",user_id:alpha,subject:"Fixture Employer application submitted",detected_company:"Fixture Employer",detected_role:"Graduate Engineer",classified_stage:"applied",raw_snippet:"Application submitted successfully",sender:"hr@example.invalid",application_id:null,external_message_id:"gfixture456",deadline_at:null,confidence_score:92,created_at:received,agent_trace_json:{source:"gmail_oauth",received_at:received,thread_id:"fixtureth2",requisition:"123456"}},
+        {id:"gmail-other-fixture",user_id:beta,subject:"Other Account Assessment",detected_company:"Other Account Campus",detected_role:"Engineer",classified_stage:"assessment",raw_snippet:"Assessment tomorrow 3 PM IST",sender:"hr@example.invalid",application_id:null,external_message_id:"gfixture789",deadline_at:null,confidence_score:92,created_at:received,agent_trace_json:{source:"gmail_oauth",received_at:received,thread_id:"fixtureth3"}}
+      ];
+      for(const example of examples)if(!tables.email_events.some(e=>e.id===example.id))tables.email_events.push(example);
+      return reply({ok:true});
+    }
     res.setHeader("access-control-allow-origin", app);
     res.setHeader("access-control-allow-headers", req.headers["access-control-request-headers"] ?? "authorization,apikey,content-type");
     res.setHeader("access-control-allow-methods", "GET,POST,PATCH,DELETE,OPTIONS");

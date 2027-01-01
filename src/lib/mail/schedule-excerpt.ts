@@ -1,0 +1,32 @@
+// Only a bounded recruitment excerpt is retained. Authentication secrets and
+// candidate identifiers are never selected as schedule evidence.
+const scheduleLine=/\b(?:date|time|schedule|reporting|test slot|deadline|postponed|cancelled|canceled|rescheduled|today|tomorrow|IST|UTC|GMT|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b|\b\d{1,4}[./-]\d{1,2}[./-]\d{2,4}\b|\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)\b/i;
+const credentials=/\b(?:password|passcode|otp|access token|login id|user\s*name|candidate id|verification code|secret|pin)\b/i;
+const marker=" [Schedule details incomplete; check email]";
+
+export function safeRecruitingExcerpt(raw:string,limit=400) {
+  const text=raw.slice(0,24000)
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi," ")
+    .replace(/<\/?(?:p|div|tr|td|li|br)\b[^>]*>/gi,"\n")
+    .replace(/<[^>]+>/g," ")
+    .replace(/&nbsp;|&#160;/gi," ").replace(/&amp;/gi,"&")
+    .replace(/\r/g,"\n");
+  const safe:string[]=[];
+  let skipValue=false;
+  for(const line of text.split("\n")){
+    if(/^\s*>|^\s*On .+ wrote:|^\s*-+\s*Forwarded message/i.test(line))break;
+    if(!line.trim())continue;
+    if(skipValue){skipValue=false;if(!scheduleLine.test(line))continue;}
+    if(credentials.test(line)){skipValue=/[:=]\s*$|^\s*(?:password|passcode|otp|login id|user\s*name|candidate id|verification code|access token|secret|pin)\s*$/i.test(line);continue;}
+    const clean=line.replace(/https?:\/\/\S+/gi,"[link omitted]").replace(/\s+/g," ").trim();
+    if(clean)safe.push(clean);
+  }
+  const all=safe.join(" ");
+  if(all.length<=limit&&raw.length<=24000)return all;
+  const timing=safe.filter(line=>scheduleLine.test(line));
+  const intro=safe.filter(line=>!scheduleLine.test(line)).join(" ").slice(0,145);
+  const combined=[intro,...timing].filter(Boolean).join(" ");
+  if(timing.length&&combined.length<=limit&&raw.length<=24000)return combined;
+  if(timing.length||raw.length>24000)return all.slice(0,limit-marker.length)+marker;
+  return all.slice(0,limit);
+}

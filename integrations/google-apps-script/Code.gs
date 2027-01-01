@@ -10,6 +10,7 @@ var GROW_TRACK_PHRASES = [
   "will not be moving forward",
   "regret to inform",
   "application was unsuccessful",
+  "decided to move forward with other candidates",
   "pleased to offer",
   "delighted to offer",
   "offer letter",
@@ -22,15 +23,35 @@ var GROW_TRACK_PHRASES = [
   "codility",
   "coding challenge",
   "assessment link",
+  "aptitude test",
+  "written test",
+  "coding test",
+  "online test",
+  "assessment round",
+  "communication assessment",
+  "language assessment",
+  "coding assessment",
+  "assessment test",
+  "spoken language assessment",
   "interview",
   "phone screen",
   "technical round",
   "schedule a call",
+  "hr round",
+  "group discussion",
+  "technical discussion",
+  "placement drive",
+  "campus placement",
+  "campus recruitment",
+  "placement cell",
   "application confirmation",
   "application received",
   "thank you for applying",
   "received your application",
   "we have received your application",
+  "application submitted",
+  "successfully submitted your ibm job application",
+  "application has been submitted successfully",
   "upload your",
   "submit your documents",
   "photo id",
@@ -39,9 +60,12 @@ var GROW_TRACK_PHRASES = [
   "follow up",
   "just checking in",
   "wanted to check in",
+  "application: next steps",
+  "application next steps",
 ];
 
-var GROW_TRACK_MAX_CANDIDATES = 40;
+var GROW_TRACK_MAX_CANDIDATES = 10;
+var GROW_TRACK_SCAN_VERSION = "2";
 var GROW_TRACK_MAX_MESSAGES = 10;
 var GROW_TRACK_PROCESSED_LIMIT = 150;
 
@@ -174,10 +198,28 @@ function syncRecruitingMail() {
   }
   try {
     var started = Date.now();
+    // A versioned, bounded historical scan finds older confirmations missed by
+    // the previous short window. Keep the same fixed search bounds while paging.
+    if (props.getProperty("GROW_TRACK_SCAN_VERSION") !== GROW_TRACK_SCAN_VERSION) {
+      props.setProperty("GROW_TRACK_SCAN_VERSION", GROW_TRACK_SCAN_VERSION);
+      props.setProperty("GROW_TRACK_SCAN_START", String(started - 119*24*60*60*1000));
+      props.setProperty("GROW_TRACK_SCAN_END", String(started));
+      props.setProperty("GROW_TRACK_SCAN_PAGE", "");
+      props.setProperty("GROW_TRACK_PROCESSED", "[]");
+    }
+    var scanStart=Number(props.getProperty("GROW_TRACK_SCAN_START")||0);
+    var scanEnd=Number(props.getProperty("GROW_TRACK_SCAN_END")||0);
+    if(!scanStart||!scanEnd){
+      scanStart=searchAfterDate_().getTime();scanEnd=started;
+      props.setProperty("GROW_TRACK_SCAN_START",String(scanStart));
+      props.setProperty("GROW_TRACK_SCAN_END",String(scanEnd));
+    }
     var processed = readProcessed_();
-    var candidates = Gmail.Users.Messages.list("me", {
-      q: searchQuery_(), maxResults: GROW_TRACK_MAX_CANDIDATES
-    }).messages || [];
+    var pageToken=props.getProperty("GROW_TRACK_SCAN_PAGE");
+    var options={q:searchQuery_(scanStart,scanEnd),maxResults:GROW_TRACK_MAX_CANDIDATES};
+    if(pageToken)options.pageToken=pageToken;
+    var found=Gmail.Users.Messages.list("me",options);
+    var candidates=found.messages||[];
     var messages = [];
     for (var i = 0; i < candidates.length; i++) {
       if (Date.now() - started > 180000 || messages.length >= GROW_TRACK_MAX_MESSAGES) {
@@ -186,6 +228,7 @@ function syncRecruitingMail() {
       var messageId = candidates[i].id;
       if (processed.indexOf(messageId) !== -1) continue;
       var mail = Gmail.Users.Messages.get("me", messageId, {format:"full"});
+      if(Number(mail.internalDate)<Date.now()-120*24*60*60*1000)continue;
       var headers = mail.payload.headers || [];
       var subject = header_(headers, "subject").slice(0, 180);
       var snippet = snippetFrom_(plainText_(mail.payload) || mail.snippet || "");
@@ -209,8 +252,19 @@ function syncRecruitingMail() {
       processed.push(message.message_id);
     });
     props.setProperty("GROW_TRACK_PROCESSED", JSON.stringify(processed.slice(-GROW_TRACK_PROCESSED_LIMIT)));
-    props.setProperty("GROW_TRACK_LAST_SYNC", String(Date.now()));
+    if(i>=candidates.length){
+      if(found.nextPageToken)props.setProperty("GROW_TRACK_SCAN_PAGE",String(found.nextPageToken));
+      else {
+        props.setProperty("GROW_TRACK_LAST_SYNC",String(scanEnd));
+        props.setProperty("GROW_TRACK_SCAN_START","");
+        props.setProperty("GROW_TRACK_SCAN_END","");
+        props.setProperty("GROW_TRACK_SCAN_PAGE","");
+      }
+    }
     Logger.log("Mailbox sync accepted. Messages sent: " + messages.length + ". Message text was not written to the log.");
+  } catch(error) {
+    props.setProperty("GROW_TRACK_SCAN_PAGE","");
+    Logger.log("Recruitment sync interrupted; the next trigger retries. No mail content logged.");
   } finally {
     lock.releaseLock();
   }
@@ -234,9 +288,10 @@ function installTrigger_() {
   Logger.log("The 15-minute trigger is already installed. No second trigger was created.");
 }
 
-function searchQuery_() {
-  var day = Utilities.formatDate(searchAfterDate_(), Session.getScriptTimeZone(), "yyyy/MM/dd");
-  return "-in:sent -in:drafts (label:GrowTrack OR subject:round OR subject:shortlisted OR subject:application OR subject:interview OR subject:assessment OR subject:offer OR subject:rescheduled OR subject:transcript OR subject:\"following up\" OR subject:\"coding challenge\") after:" + day;
+function searchQuery_(fromMs,toMs) {
+  var start = Math.floor((fromMs||searchAfterDate_().getTime())/1000);
+  var end = Math.ceil((toMs||Date.now())/1000);
+  return "-in:spam -in:trash -in:sent -in:drafts {label:GrowTrack subject:round subject:shortlisted subject:application subject:interview subject:assessment subject:aptitude subject:placement subject:recruitment subject:\"written test\" subject:\"group discussion\" subject:offer subject:rescheduled subject:transcript subject:\"following up\" subject:\"coding challenge\"} after:" + start + " before:" + end;
 }
 
 function searchAfterDate_() {
@@ -267,14 +322,30 @@ function plainText_(part) {
 }
 
 function snippetFrom_(plain) {
-  var lines = String(plain).replace(/\r/g, "\n").split("\n");
-  var kept = [];
-  for (var i = 0; i < lines.length; i++) {
-    if (/^>/.test(lines[i]) || /^On .+ wrote:$/.test(lines[i])) break;
-    kept.push(lines[i]);
-    if (kept.join(" ").length > 500) break;
+  var raw = String(plain || "");
+  var text = raw.slice(0, 24000)
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<\/?(?:p|div|tr|td|li|br)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/gi, " ").replace(/&amp;/gi, "&").replace(/\r/g, "\n");
+  var lines = text.split("\n"), kept = [], skipValue = false;
+  var schedule = /\b(?:date|time|schedule|reporting|test slot|deadline|postponed|cancelled|canceled|rescheduled|today|tomorrow|IST|UTC|GMT|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b|\b\d{1,4}[./-]\d{1,2}[./-]\d{2,4}\b|\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)\b/i;
+  for(var i=0;i<lines.length;i++){
+    if(/^\s*>|^\s*On .+ wrote:|^\s*-+\s*Forwarded message/i.test(lines[i]))break;
+    if(!lines[i].trim())continue;
+    if(skipValue){skipValue=false;if(!schedule.test(lines[i]))continue;}
+    if(/\b(?:password|passcode|otp|access token|login id|user\s*name|candidate id|verification code|secret|pin)\b/i.test(lines[i])){skipValue=/[:=]\s*$|^\s*(?:password|passcode|otp|login id|user\s*name|candidate id|verification code|access token|secret|pin)\s*$/i.test(lines[i]);continue;}
+    var clean=lines[i].replace(/https?:\/\/\S+/gi,"[link omitted]").replace(/\s+/g," ").trim();
+    if(clean)kept.push(clean);
   }
-  return kept.join(" ").replace(/\s+/g, " ").trim().slice(0, 400);
+  var all=kept.join(" ");
+  if(all.length<=400&&raw.length<=24000)return all;
+  var timing=kept.filter(function(line){return schedule.test(line);});
+  var intro=kept.filter(function(line){return !schedule.test(line);}).join(" ").slice(0,145);
+  var combined=[intro].concat(timing).filter(Boolean).join(" ");
+  if(timing.length&&combined.length<=400&&raw.length<=24000)return combined;
+  var marker=" [Schedule details incomplete; check email]";
+  if(timing.length||raw.length>24000)return all.slice(0,400-marker.length)+marker;
+  return all.slice(0,400);
 }
 
 function isRecruiting_(text) {
