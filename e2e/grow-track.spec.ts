@@ -33,6 +33,7 @@ function resumePdf(): Buffer {
 test("guest gates are intact, and non-PDF requests do not mutate anything", async ({ page, request }) => {
   await page.goto("/dashboard");
   await expect(page.getByRole("button", { name: "Sign in with GitHub" })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Product preview" })).toHaveCount(0);
   const rejected = await request.post("/api/connectors/resume", { multipart: { file: { name: "test.pdf", mimeType: "application/pdf", buffer: Buffer.from("test") } } });
   expect(rejected.status()).toBe(401);
 });
