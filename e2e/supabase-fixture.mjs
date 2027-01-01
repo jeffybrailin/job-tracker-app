@@ -29,7 +29,7 @@ const tables = {
     { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000036", external_id: "fixture:restricted", title: "Restricted Fellowship", company: "Example Institute", country: "Switzerland", location: "Zurich, Switzerland", city: null, opportunity_type: "fellowship", eligibility_for_india: "stated_restricted", official_source_url: "https://careers.example.org/fellowships/restricted", duration_text: "10 weeks", funding_details: null, application_deadline: "2027-02-01T00:00:00.000Z" },
   ],
   profiles: known.map((user_id) => ({ user_id, full_name: user_id === alpha ? "Alex Fixture" : "Taylor Fixture", headline: "", student_profile_json: {}, parsed_resume_json: {}, created_at: timestamp, updated_at: timestamp })),
-  applications: [], ats_analyses: [], email_events: [], application_status_events: [],
+  applications: [], ats_analyses: [], email_events: [], application_status_events: [], mail_integrations: [],
   opportunity_dismissals: [], organization_follows: [], opportunity_notices: [],
   job_alerts: [], organizations: [{ id: startupId, name: "Example Labs", organization_type: "startup", industry: "Software", headquarters: "Bengaluru", country: "India", careers_url: "https://careers.example.org", verified_active_openings: 1, last_hiring_verified_at: timestamp }], sources: [{ id: "fixture-greenhouse", provider: "greenhouse", enabled: true, terms_review_status: "permitted", health: "ok", last_successful_at: timestamp }], source_runs: [],
 };
