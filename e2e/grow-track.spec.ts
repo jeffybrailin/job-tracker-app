@@ -148,10 +148,12 @@ test("reminder lifecycle, duplicate protection, themes, sidebar and mobile overf
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test("email tracking is automatic only and has no paste or import workflow", async ({ page }) => {
+test("email tracking renders recent activity without a manual import and isolates accounts", async ({ page, browser }) => {
   await signIn(page);
   await page.goto("/dashboard/mail-agents");
+  await expect(page.getByRole("heading",{name:"Email tracking",exact:true})).toBeVisible();
   await expect(page.getByText("Gmail OAuth is not configured on this build.",{exact:false})).toBeVisible();
+  await expect(page.getByTestId("mail-events-ready")).toBeVisible();
   await expect(page.getByRole("heading",{name:"Recruitment updates"})).toBeVisible();
   await expect(page.getByText("No recruitment updates yet")).toBeVisible();
   await expect(page.getByText("Paste a recruitment email")).toHaveCount(0);
@@ -159,6 +161,23 @@ test("email tracking is automatic only and has no paste or import workflow", asy
   await expect(page.getByText("Reveal token")).toHaveCount(0);
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  // Synthetic fixture API only: prove private recruitment records remain scoped
+  // to the authenticated request even when the dashboard uses React.cache.
+  const seeded=await page.request.post("/api/agents/mail-reader",{data:{subject:"Fixture interview",sender:"fixture@example.invalid",text:"Company: Perf Mail Labs\nRole: Platform Engineer\nPlease schedule an interview for your application.",apply_status:false,ai_consent:false}});
+  expect(seeded.ok()).toBeTruthy();
+  const event=await seeded.json();
+  await page.reload();
+  await expect(page.getByTestId("mail-events-ready")).toContainText(event.event.detected_company);
+  const second=await browser.newContext({baseURL:new URL(page.url()).origin});
+  try{
+    const independent=await second.newPage();
+    await independent.goto("/auth/callback?token_hash=fixture-account-beta&type=magiclink");
+    await expect(independent.getByRole("main").getByRole("heading",{name:"Overview",exact:true})).toBeVisible();
+    await independent.goto("/dashboard/mail-agents");
+    await expect(independent.getByTestId("mail-events-ready")).toContainText("No recruitment updates yet");
+    await expect(independent.getByTestId("mail-events-ready")).not.toContainText(event.event.detected_company);
+  }finally{await second.close();}
 });
 
 test("internships, startups, copilot, resume versions, and match explanations", async ({ page }) => {

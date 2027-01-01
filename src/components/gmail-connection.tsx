@@ -134,7 +134,7 @@ export function GmailConnection({configuredHint}:{configuredHint:boolean}) {
       <><p className="mt-2 text-sm leading-6 text-muted">Connect once to automatically track application receipts, assessments, interviews and offers. Read-only access; no sending or deleting mail.</p>
       {status ? (status.configured?<Button type="button" className="mt-4" loading={pending} onClick={connect}>Connect Gmail</Button>:<p className="mt-3 text-sm text-muted">{configuredHint?"Use the authorized preview URL to connect.":"Gmail OAuth is not configured on this build. Use the authorized preview."}</p>) : null}</>}
     {status?.configured&&<p className="mt-3 text-xs text-muted">Automatic sync every 15 minutes while the dashboard is open. Private preview connections expire within 7 days.</p>}
-    {status?.configured&&<Link href="/dashboard/settings#background-tracking" className="mt-2 inline-block text-xs text-muted underline">Background tracking settings</Link>}
+    {status?.configured&&<Link prefetch={false} href="/dashboard/settings#background-tracking" className="mt-2 inline-block text-xs text-muted underline">Background tracking settings</Link>}
     {notice&&<p role="status" className="mt-3 text-sm text-ink">{notice}</p>}
   </section>;
 }

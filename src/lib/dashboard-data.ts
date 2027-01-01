@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { needsHistoryReview, needsSubmissionReview } from "@/lib/application-status";
@@ -31,7 +32,9 @@ async function freshSinceIso() {
   return new Date(now - 24 * 60 * 60 * 1000).toISOString();
 }
 
-export async function requireUser() {
+// React cache is scoped to this server render, never shared between users/requests.
+// The dashboard chrome and page reuse the same verified auth.getUser result.
+export const requireUser = cache(async function requireUser() {
   await connection();
   const supabase = await createClient();
   const {
@@ -41,7 +44,7 @@ export async function requireUser() {
     redirect("/");
   }
   return { supabase, user };
-}
+});
 
 export async function loadProfile(userId: string): Promise<Profile | null> {
   const supabase = await createClient();
