@@ -241,6 +241,11 @@ def http_get(url: str, etag: str | None, timeout: int) -> tuple[str, str | None]
         raise
 
 
+def retryable_status(code: int) -> bool:
+    """Bounded retries for rate limits and transient gateway failures. Other 4xx stop."""
+    return code in {408, 429, 500, 502, 503, 504}
+
+
 def rest_json(
     url: str,
     key: str,
@@ -252,26 +257,33 @@ def rest_json(
 ) -> tuple[int, object]:
     endpoint = url.rstrip("/") + path
     data = None if payload is None else json.dumps(payload).encode("utf-8")
-    request = urllib.request.Request(
-        endpoint,
-        data=data,
-        method=method,
-        headers={
-            "apikey": key,
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "Prefer": prefer,
-        },
-    )
     delay = 1.0
     for attempt in range(3):
+        request = urllib.request.Request(
+            endpoint,
+            data=data,
+            method=method,
+            headers={
+                "apikey": key,
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "Prefer": prefer,
+            },
+        )
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 raw = response.read().decode("utf-8", "replace")
                 return response.status, json.loads(raw) if raw else None
         except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", "replace")
+            try:
+                detail = error.read().decode("utf-8", "replace")
+            finally:
+                error.close()
+            if retryable_status(error.code) and attempt < 2:
+                time.sleep(delay)
+                delay = min(delay * 2, 8)
+                continue
             message = detail[:300]
             try:
                 parsed = json.loads(detail)
@@ -286,5 +298,5 @@ def rest_json(
             if attempt == 2:
                 raise
             time.sleep(delay)
-            delay *= 2
+            delay = min(delay * 2, 8)
     raise RuntimeError(f"{method} {path.split('?')[0]} failed (transport)")

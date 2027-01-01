@@ -1039,5 +1039,718 @@ class DiscoveryPipelineTests(unittest.TestCase):
         self.assertNotIn("application_deadline", row)
 
 
+class IngestTimeoutTests(unittest.TestCase):
+    def test_stale_running_row_is_failed_without_touching_listings(self):
+        from fetch_jobs import release_stale_runs
+        from ingest.budget import heartbeat_live, interrupted_run_body
+
+        self.assertFalse(heartbeat_live({}, NOW))
+        self.assertFalse(heartbeat_live({"heartbeat": (NOW - timedelta(minutes=3)).isoformat()}, NOW))
+        self.assertTrue(heartbeat_live({"heartbeat": NOW.isoformat()}, NOW))
+        body = interrupted_run_body({"detail_resume_id": "posting-9", "complete": False}, NOW)
+        self.assertEqual(body["status"], "failed")
+        self.assertEqual(body["error"], "interrupted")
+        self.assertEqual(body["checkpoint"]["detail_resume_id"], "posting-9")
+        self.assertTrue(body["checkpoint"]["interrupted"])
+        self.assertNotIn("heartbeat", body["checkpoint"])
+        self.assertNotIn("listing_status", json.dumps(body))
+
+        calls = []
+
+        def fake(url, key, method, path, payload=None, timeout=60, prefer="return=representation"):
+            calls.append((method, path, payload))
+            if method == "GET":
+                return 200, [{"id": "run-1", "checkpoint": {"detail_resume_id": "posting-9", "complete": False}}]
+            return 204, None
+
+        with patch("fetch_jobs.rest_json", fake):
+            released = release_stale_runs("https://example.supabase.co", "service-key", "source-1", NOW)
+        self.assertEqual(released, 1)
+        self.assertEqual(calls[1][0], "PATCH")
+        self.assertTrue(calls[1][1].startswith("/rest/v1/source_runs?id=eq.run-1"))
+        self.assertNotIn("/jobs", calls[1][1])
+        self.assertEqual(calls[1][2]["checkpoint"]["detail_resume_id"], "posting-9")
+        self.assertNotIn("listing_status", calls[1][2])
+
+        def live_get(url, key, method, path, payload=None, timeout=60, prefer="return=representation"):
+            calls.append((method, path, payload))
+            return 200, [{"id": "run-live", "checkpoint": {"heartbeat": NOW.isoformat()}}]
+
+        with patch("fetch_jobs.rest_json", live_get):
+            self.assertEqual(release_stale_runs("https://example.supabase.co", "service-key", "source-1", NOW), 0)
+
+    def test_rest_retries_gateway_errors_and_stops_on_other_client_errors(self):
+        import io
+        import urllib.error
+        import urllib.request
+
+        from ingest.registry import rest_json, retryable_status
+
+        self.assertTrue(retryable_status(503))
+        self.assertTrue(retryable_status(429))
+        self.assertFalse(retryable_status(422))
+        sleeps = []
+
+        class Response:
+            status = 201
+
+            def read(self):
+                return b"[]"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        calls = {"n": 0}
+
+        def open_then_ok(request, timeout=60):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise urllib.error.HTTPError(
+                    request.full_url,
+                    503,
+                    "busy",
+                    urllib.request.Request(request.full_url).headers,
+                    io.BytesIO(b'{"message":"busy"}'),
+                )
+            return Response()
+
+        with patch("ingest.registry.urllib.request.urlopen", open_then_ok), patch("ingest.registry.time.sleep", sleeps.append):
+            status, payload = rest_json("https://example.supabase.co", "k", "POST", "/rest/v1/jobs", {"ok": True})
+        self.assertEqual(status, 201)
+        self.assertEqual(payload, [])
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(sleeps, [1.0])
+
+        def open_rejected(request, timeout=60):
+            raise urllib.error.HTTPError(
+                request.full_url,
+                422,
+                "bad",
+                urllib.request.Request(request.full_url).headers,
+                io.BytesIO(b'{"message":"bad row"}'),
+            )
+
+        with patch("ingest.registry.urllib.request.urlopen", open_rejected), patch("ingest.registry.time.sleep", sleeps.append):
+            with self.assertRaises(RuntimeError) as caught:
+                rest_json("https://example.supabase.co", "k", "POST", "/rest/v1/jobs", {"ok": True})
+        self.assertIn("422", str(caught.exception))
+        self.assertEqual(sleeps, [1.0])
+
+    def test_bulk_upsert_is_idempotent_and_reports_accepted_rows(self):
+        from fetch_jobs import UPSERT_CHUNK, upsert_rows
+
+        calls = []
+
+        def fake(url, key, method, path, payload=None, timeout=60, prefer="return=representation"):
+            calls.append((method, path, payload, prefer))
+            return 201, None
+
+        rows = [{"external_id": f"greenhouse:acme:{index}", "title": "Engineer"} for index in range(UPSERT_CHUNK + 1)]
+        with patch("fetch_jobs.rest_json", fake):
+            first = upsert_rows("https://example.supabase.co", "k", rows)
+            second = upsert_rows("https://example.supabase.co", "k", rows)
+        self.assertEqual(first, UPSERT_CHUNK + 1)
+        self.assertEqual(second, first)
+        self.assertEqual(len(calls), 4)
+        self.assertIn("on_conflict=external_id", calls[0][1])
+        self.assertIn("return=minimal", calls[0][3])
+        self.assertEqual(len(calls[0][2]), UPSERT_CHUNK)
+        self.assertEqual(calls[0][2], calls[2][2])
+        self.assertEqual(calls[1][2], calls[3][2])
+
+    def test_partial_board_and_shrink_do_not_mass_remove(self):
+        from ingest.budget import SourceBudgetExceeded
+
+        self.assertEqual(missing_listing_ids(["old"], ["new"], False), [])
+        self.assertEqual(removal_blocked(30, 400), "suspicious_shrink")
+        self.assertIsNone(removal_blocked(283, 322))
+        source = {"provider": "smartrecruiters", "external_key": "acme", "company": "Acme", "company_type": "Product Company"}
+
+        def fetch(url: str) -> str:
+            if url.endswith("/1"):
+                return json.dumps(
+                    {
+                        "name": "Analyst",
+                        "postingUrl": "https://jobs.smartrecruiters.com/acme/1",
+                        "location": {"city": "Bengaluru", "country": "in", "fullLocation": "Bengaluru, India"},
+                    }
+                )
+            if url.endswith("/2"):
+                raise SourceBudgetExceeded()
+            return json.dumps({"totalFound": 2, "content": [{"id": "1", "name": "Analyst"}, {"id": "2", "name": "Engineer"}]})
+
+        rows, ids, complete = smartrecruiters_rows(fetch, source, NOW)
+        self.assertFalse(complete)
+        self.assertEqual(ids, ["smartrecruiters:acme:1", "smartrecruiters:acme:2"])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(source.get("fetched_detail_resume_id"), "1")
+        self.assertNotIn("detail_resume_id", source)
+        self.assertEqual(missing_listing_ids(["smartrecruiters:acme:9"], ids, complete), [])
+
+        source["detail_resume_id"] = "1"
+        seen = []
+
+        def resume(url: str) -> str:
+            seen.append(url)
+            if url.endswith("/1"):
+                raise AssertionError("completed detail was requested again")
+            if url.endswith("/2"):
+                return json.dumps(
+                    {
+                        "name": "Engineer",
+                        "postingUrl": "https://jobs.smartrecruiters.com/acme/2",
+                        "location": {"city": "Bengaluru", "country": "in", "fullLocation": "Bengaluru, India"},
+                    }
+                )
+            return json.dumps({"totalFound": 2, "content": [{"id": "1", "name": "Analyst"}, {"id": "2", "name": "Engineer"}]})
+
+        rows, ids, complete = smartrecruiters_rows(resume, source, NOW)
+        self.assertTrue(complete)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["external_id"], "smartrecruiters:acme:2")
+        self.assertTrue(source.get("clear_detail_resume"))
+        self.assertEqual(source.get("detail_resume_id"), "1")
+        from fetch_jobs import commit_resume_cursors
+
+        commit_resume_cursors(source, rows, len(rows))
+        self.assertNotIn("detail_resume_id", source)
+        self.assertTrue(any(url.endswith("/2") for url in seen))
+
+    def test_stale_heartbeat_cannot_replace_committed_checkpoint(self):
+        from fetch_jobs import RunPulse
+
+        source = {"detail_resume_id": "1", "fetched_detail_resume_id": "9"}
+        pulse = RunPulse("https://example.supabase.co", "k", "run-1", source)
+        pulse.remember({"complete": False, "detail_resume_id": "1"})
+        stale_revision = pulse.revision
+        calls = []
+
+        def fake(url, key, method, path, payload=None, timeout=60, prefer="return=representation"):
+            calls.append(payload)
+            return 204, None
+
+        with patch("fetch_jobs.rest_json", fake):
+            pulse.remember({"complete": False, "detail_resume_id": "2", "written": 2, "parsed": 2})
+            self.assertFalse(pulse.offer_heartbeat(stale_revision, {
+                "complete": False,
+                "detail_resume_id": "1",
+                "fetched_detail_resume_id": "9",
+            }))
+            self.assertEqual(calls, [])
+            self.assertTrue(pulse.offer_heartbeat(pulse.revision, {
+                "complete": False,
+                "detail_resume_id": "1",
+                "fetched_detail_resume_id": "9",
+            }))
+        body = calls[0]["checkpoint"]
+        self.assertEqual(body["detail_resume_id"], "2")
+        self.assertEqual(body["written"], 2)
+        self.assertFalse(body["complete"])
+        self.assertNotIn("fetched_detail_resume_id", body)
+        pulse.halt()
+        self.assertFalse(pulse.offer_heartbeat(pulse.revision, body))
+
+    def test_provider_error_does_not_skip_the_failed_posting(self):
+        from fetch_jobs import commit_resume_cursors
+
+        source = {"provider": "smartrecruiters", "external_key": "acme", "company": "Acme", "company_type": "Product Company"}
+
+        def detail(posting_id: str) -> str:
+            return json.dumps({
+                "name": "Analyst",
+                "postingUrl": f"https://jobs.smartrecruiters.com/acme/{posting_id}",
+                "location": {"city": "Bengaluru", "country": "in", "fullLocation": "Bengaluru, India"},
+            })
+
+        def fetch(url: str) -> str:
+            if url.endswith("/2"):
+                return "not-json"
+            if url.endswith("/1") or url.endswith("/3"):
+                return detail(url[-1])
+            return json.dumps({
+                "totalFound": 3,
+                "content": [{"id": "1", "name": "Analyst"}, {"id": "2", "name": "Analyst"}, {"id": "3", "name": "Analyst"}],
+            })
+
+        rows, ids, complete = smartrecruiters_rows(fetch, source, NOW)
+        self.assertFalse(complete)
+        self.assertEqual(ids, ["smartrecruiters:acme:1", "smartrecruiters:acme:2", "smartrecruiters:acme:3"])
+        self.assertEqual([row["external_id"] for row in rows], ["smartrecruiters:acme:1", "smartrecruiters:acme:3"])
+        self.assertEqual(source.get("fetched_detail_resume_id"), "1")
+        self.assertEqual(source.get("unresolved_detail_id"), "2")
+        self.assertNotIn("detail_resume_id", source)
+        commit_resume_cursors(source, rows, len(rows))
+        self.assertEqual(source.get("detail_resume_id"), "1")
+        self.assertNotIn("unresolved_detail_id", source)
+        seen = []
+
+        def resume(url: str) -> str:
+            seen.append(url)
+            if url.endswith("/2"):
+                return detail("2")
+            if url.endswith("/3"):
+                return detail("3")
+            return json.dumps({
+                "totalFound": 3,
+                "content": [{"id": "1", "name": "Analyst"}, {"id": "2", "name": "Analyst"}, {"id": "3", "name": "Analyst"}],
+            })
+
+        replayed, _ids, replay_complete = smartrecruiters_rows(resume, source, NOW)
+        self.assertTrue(replay_complete)
+        self.assertTrue(any(url.endswith("/2") for url in seen))
+        self.assertTrue(any(url.endswith("/3") for url in seen))
+        self.assertFalse(any(url.endswith("/1") for url in seen))
+        stored = {row["external_id"]: row for row in rows}
+        for row in replayed:
+            stored[row["external_id"]] = row
+        self.assertEqual(set(stored), {
+            "smartrecruiters:acme:1",
+            "smartrecruiters:acme:2",
+            "smartrecruiters:acme:3",
+        })
+
+    def test_cancelled_sync_does_not_lose_or_duplicate_rows(self):
+        import fetch_jobs
+        from ingest.budget import SourceBudgetExceeded
+
+        class Board:
+            def __init__(self):
+                self.jobs = {}
+                self.runs = []
+                self.removals = []
+                self.fail_jobs_after = None
+                self.job_posts = 0
+                self.raise_on_source_patch = False
+                self.detail_calls = []
+                self.fail_details = {}
+                self.seen_during = []
+
+            def fetch_url(self, target, etag=None):
+                self.detail_calls.append(target)
+                if "/postings/" in target and "postings?" not in target:
+                    posting = target.rstrip("/").split("/")[-1]
+                    running = [row for row in self.runs if row["status"] == "running"]
+                    if running:
+                        self.seen_during.append((posting, dict(running[-1]["checkpoint"])))
+                    kind = self.fail_details.get(posting)
+                    if kind == "budget":
+                        raise SourceBudgetExceeded()
+                    return json.dumps({
+                        "name": "Analyst",
+                        "postingUrl": f"https://jobs.smartrecruiters.com/acme/{posting}",
+                        "location": {"city": "Bengaluru", "country": "in", "fullLocation": "Bengaluru, India"},
+                    }), None
+                if "postings?" in target:
+                    return json.dumps({
+                        "totalFound": 3,
+                        "content": [
+                            {"id": "1", "name": "Analyst"},
+                            {"id": "2", "name": "Analyst"},
+                            {"id": "3", "name": "Analyst"},
+                        ],
+                    }), None
+                raise AssertionError(target)
+
+            def rest(self, url, key, method, path, payload=None, timeout=60, prefer="return=representation"):
+                if method == "GET" and "status=eq.running" in path:
+                    return 200, [row for row in self.runs if row["status"] == "running"]
+                if method == "GET" and "status=eq.succeeded" in path:
+                    succeeded = [row for row in self.runs if row["status"] == "succeeded"]
+                    return 200, [{"checkpoint": dict(succeeded[-1]["checkpoint"])}] if succeeded else []
+                if method == "GET" and "status=in.(succeeded,failed)" in path:
+                    finished = [row for row in self.runs if row["status"] in ("succeeded", "failed")]
+                    return 200, [{"checkpoint": dict(finished[-1]["checkpoint"])}] if finished else []
+                if method == "GET" and path.startswith("/rest/v1/jobs"):
+                    if "offset=" in path and "offset=0" not in path:
+                        return 200, []
+                    return 200, [{"external_id": external_id} for external_id in self.jobs]
+                if method == "POST" and path.startswith("/rest/v1/source_runs"):
+                    run = {
+                        "id": f"run-{len(self.runs) + 1}",
+                        "status": payload["status"],
+                        "checkpoint": dict(payload.get("checkpoint") or {}),
+                    }
+                    self.runs.append(run)
+                    return 201, [{"id": run["id"]}]
+                if method == "PATCH" and path.startswith("/rest/v1/source_runs"):
+                    run_id = path.split("id=eq.", 1)[1].split("&", 1)[0]
+                    for run in self.runs:
+                        if run["id"] == run_id:
+                            if "checkpoint" in (payload or {}):
+                                run["checkpoint"] = dict(payload["checkpoint"])
+                            if payload and "status" in payload:
+                                run["status"] = payload["status"]
+                    return 204, None
+                if method == "POST" and path.startswith("/rest/v1/jobs"):
+                    self.job_posts += 1
+                    if self.fail_jobs_after is not None and self.job_posts > self.fail_jobs_after:
+                        raise RuntimeError("cancelled during upsert")
+                    for row in payload:
+                        self.jobs[row["external_id"]] = dict(row)
+                    return 201, None
+                if method == "PATCH" and path.startswith("/rest/v1/sources"):
+                    if self.raise_on_source_patch:
+                        raise RuntimeError("cancelled after persist")
+                    return 204, None
+                if method == "PATCH" and path.startswith("/rest/v1/jobs"):
+                    self.removals.append(payload)
+                    return 204, None
+                raise AssertionError(f"{method} {path}")
+
+        def fresh_source():
+            return {
+                "id": "source-1",
+                "provider": "smartrecruiters",
+                "external_key": "acme",
+                "company": "Acme",
+                "company_type": "Product Company",
+                "rate_limit_per_minute": 10**9,
+            }
+
+        def endings(board):
+            return [url.rstrip("/").split("/")[-1] for url in board.detail_calls if "/postings/" in url]
+
+        def run(board, source):
+            with patch("fetch_jobs.rest_json", board.rest), patch("fetch_jobs.fetch_url", board.fetch_url), patch.object(
+                fetch_jobs.RunPulse, "start", lambda self: None
+            ):
+                return fetch_jobs.sync_source("https://example.supabase.co", "k", source, NOW, False)
+
+        # 1. Cancel after every detail was fetched and before any database write.
+        before = Board()
+        before.fail_jobs_after = 0
+        rows, status = run(before, fresh_source())
+        self.assertEqual(status, "failed")
+        self.assertEqual(endings(before), ["1", "2", "3"])
+        self.assertEqual(before.jobs, {})
+        self.assertEqual(before.removals, [])
+        failed = [row for row in before.runs if row["status"] == "failed"]
+        self.assertNotIn("detail_resume_id", failed[-1]["checkpoint"])
+        self.assertNotIn("fetched_detail_resume_id", failed[-1]["checkpoint"])
+        self.assertEqual(failed[-1]["checkpoint"]["written"], 0)
+        before.fail_jobs_after = None
+        before.job_posts = 0
+        before.detail_calls = []
+        _rows, status = run(before, fresh_source())
+        self.assertEqual(status, "ok")
+        self.assertEqual(endings(before), ["1", "2", "3"])
+        self.assertEqual(set(before.jobs), {
+            "smartrecruiters:acme:1",
+            "smartrecruiters:acme:2",
+            "smartrecruiters:acme:3",
+        })
+        self.assertEqual(before.removals, [])
+
+        # 2. Cancel inside the bulk upsert, after the first row is accepted.
+        during = Board()
+        during.fail_jobs_after = 1
+        with patch("fetch_jobs.UPSERT_CHUNK", 1):
+            _rows, status = run(during, fresh_source())
+        self.assertEqual(status, "failed")
+        self.assertEqual(set(during.jobs), {"smartrecruiters:acme:1"})
+        self.assertEqual(during.removals, [])
+        failed = [row for row in during.runs if row["status"] == "failed"]
+        self.assertEqual(failed[-1]["checkpoint"]["detail_resume_id"], "1")
+        self.assertEqual(failed[-1]["checkpoint"]["written"], 1)
+        self.assertFalse(failed[-1]["checkpoint"]["complete"])
+        during.fail_jobs_after = None
+        during.job_posts = 0
+        during.detail_calls = []
+        _rows, status = run(during, fresh_source())
+        self.assertEqual(status, "ok")
+        self.assertEqual(endings(during), ["2", "3"])
+        self.assertEqual(set(during.jobs), {
+            "smartrecruiters:acme:1",
+            "smartrecruiters:acme:2",
+            "smartrecruiters:acme:3",
+        })
+        self.assertEqual(during.removals, [])
+
+        # 3. Cancel immediately after the accepted rows are persisted.
+        after = Board()
+        after.fail_details = {"3": "budget"}
+        after.raise_on_source_patch = True
+        with self.assertRaises(RuntimeError):
+            run(after, fresh_source())
+        running = [row for row in after.runs if row["status"] == "running"]
+        self.assertEqual(running[-1]["checkpoint"]["detail_resume_id"], "2")
+        self.assertEqual(running[-1]["checkpoint"]["written"], 2)
+        self.assertFalse(running[-1]["checkpoint"]["complete"])
+        self.assertNotIn("fetched_detail_resume_id", running[-1]["checkpoint"])
+        self.assertEqual(set(after.jobs), {"smartrecruiters:acme:1", "smartrecruiters:acme:2"})
+        self.assertEqual(after.removals, [])
+        from fetch_jobs import RunPulse
+
+        pulse = RunPulse("https://example.supabase.co", "k", running[-1]["id"], {})
+        pulse.remember({"complete": False, "detail_resume_id": "1"})
+        stale_revision = pulse.revision
+        with patch("fetch_jobs.rest_json", after.rest):
+            pulse.remember({"complete": False, "detail_resume_id": "2", "written": 2})
+            self.assertFalse(pulse.offer_heartbeat(stale_revision, {"detail_resume_id": "1", "fetched_detail_resume_id": "9"}))
+            self.assertEqual(after.runs[-1]["checkpoint"]["detail_resume_id"], "2")
+            self.assertTrue(pulse.offer_heartbeat(pulse.revision, {"detail_resume_id": "1", "fetched_detail_resume_id": "9"}))
+        self.assertEqual(after.runs[-1]["checkpoint"]["detail_resume_id"], "2")
+        self.assertNotIn("fetched_detail_resume_id", after.runs[-1]["checkpoint"])
+        self.assertFalse(after.runs[-1]["checkpoint"]["complete"])
+        after.runs[-1]["checkpoint"].pop("heartbeat", None)
+        after.raise_on_source_patch = False
+        after.fail_details = {}
+        after.detail_calls = []
+        _rows, status = run(after, fresh_source())
+        self.assertEqual(status, "ok")
+        self.assertEqual(endings(after), ["3"])
+        self.assertEqual(set(after.jobs), {
+            "smartrecruiters:acme:1",
+            "smartrecruiters:acme:2",
+            "smartrecruiters:acme:3",
+        })
+        self.assertEqual(after.removals, [])
+        after.detail_calls = []
+        _rows, status = run(after, fresh_source())
+        self.assertEqual(status, "ok")
+        self.assertEqual(set(after.jobs), {
+            "smartrecruiters:acme:1",
+            "smartrecruiters:acme:2",
+            "smartrecruiters:acme:3",
+        })
+        self.assertEqual(after.removals, [])
+
+        # 4. Cancel during a resumed SmartRecruiters walk, before the new rows are written.
+        resumed = Board()
+        resumed.runs.append({
+            "id": "run-seed",
+            "status": "failed",
+            "checkpoint": {"complete": False, "detail_resume_id": "1", "written": 1},
+        })
+        resumed.jobs["smartrecruiters:acme:1"] = {"external_id": "smartrecruiters:acme:1"}
+        resumed.fail_jobs_after = 0
+        _rows, status = run(resumed, fresh_source())
+        self.assertEqual(status, "failed")
+        during_fetch = [checkpoint for posting, checkpoint in resumed.seen_during if posting == "2"]
+        self.assertTrue(during_fetch)
+        self.assertEqual(during_fetch[0].get("detail_resume_id"), "1")
+        self.assertNotIn("fetched_detail_resume_id", during_fetch[0])
+        self.assertEqual(set(resumed.jobs), {"smartrecruiters:acme:1"})
+        self.assertEqual(resumed.removals, [])
+        failed = [row for row in resumed.runs if row["status"] == "failed"]
+        self.assertEqual(failed[-1]["checkpoint"]["detail_resume_id"], "1")
+        resumed.fail_jobs_after = None
+        resumed.job_posts = 0
+        resumed.detail_calls = []
+        _rows, status = run(resumed, fresh_source())
+        self.assertEqual(status, "ok")
+        self.assertEqual(endings(resumed), ["2", "3"])
+        self.assertEqual(set(resumed.jobs), {
+            "smartrecruiters:acme:1",
+            "smartrecruiters:acme:2",
+            "smartrecruiters:acme:3",
+        })
+        self.assertEqual(resumed.removals, [])
+
+    def test_partial_upsert_cannot_pass_a_detail_hole(self):
+        from fetch_jobs import commit_resume_cursors
+
+        rows = [
+            {"external_id": "smartrecruiters:acme:1", "title": "A"},
+            {"external_id": "smartrecruiters:acme:3", "title": "C"},
+            {"external_id": "smartrecruiters:acme:4", "title": "D"},
+        ]
+        # Posting 3 is accepted, but posting 2 never got a detail. The cursor
+        # stays on posting 1. The list offset does not jump forward either.
+        partial = {
+            "fetched_detail_resume_id": "1",
+            "unresolved_detail_id": "2",
+            "resume_offset": 0,
+            "fetched_resume_offset": 100,
+        }
+        commit_resume_cursors(partial, rows, 2)
+        self.assertEqual(partial.get("detail_resume_id"), "1")
+        self.assertEqual(partial.get("resume_offset"), 0)
+        self.assertNotIn("fetched_resume_offset", partial)
+        self.assertNotIn("unresolved_detail_id", partial)
+
+        # A full write of the collected rows still must not skip the hole.
+        whole = {
+            "fetched_detail_resume_id": "1",
+            "unresolved_detail_id": "2",
+            "resume_offset": 40,
+            "fetched_resume_offset": 100,
+        }
+        commit_resume_cursors(whole, rows, len(rows))
+        self.assertEqual(whole.get("detail_resume_id"), "1")
+        self.assertEqual(whole.get("resume_offset"), 40)
+
+        # With no hole, a partial write stops on the last accepted row.
+        plain = {"fetched_detail_resume_id": "4"}
+        commit_resume_cursors(plain, rows, 1)
+        self.assertEqual(plain.get("detail_resume_id"), "1")
+
+    def test_hole_plus_partial_upsert_replays_the_failed_posting(self):
+        import fetch_jobs
+
+        class Board:
+            def __init__(self):
+                self.jobs = {}
+                self.runs = []
+                self.removals = []
+                self.fail_jobs_after = None
+                self.job_posts = 0
+                self.detail_calls = []
+                self.fail_details = {}
+                self.seen_during = []
+
+            def fetch_url(self, target, etag=None):
+                self.detail_calls.append(target)
+                if "/postings/" in target and "postings?" not in target:
+                    posting = target.rstrip("/").split("/")[-1]
+                    running = [row for row in self.runs if row["status"] == "running"]
+                    if running:
+                        self.seen_during.append((posting, dict(running[-1]["checkpoint"])))
+                    if self.fail_details.get(posting) == "json":
+                        return "not-json", None
+                    return json.dumps({
+                        "name": "Analyst",
+                        "postingUrl": f"https://jobs.smartrecruiters.com/acme/{posting}",
+                        "location": {"city": "Bengaluru", "country": "in", "fullLocation": "Bengaluru, India"},
+                    }), None
+                if "postings?" in target:
+                    return json.dumps({
+                        "totalFound": 4,
+                        "content": [{"id": item, "name": "Analyst"} for item in ("1", "2", "3", "4")],
+                    }), None
+                raise AssertionError(target)
+
+            def rest(self, url, key, method, path, payload=None, timeout=60, prefer="return=representation"):
+                if method == "GET" and "status=eq.running" in path:
+                    return 200, [row for row in self.runs if row["status"] == "running"]
+                if method == "GET" and "status=eq.succeeded" in path:
+                    succeeded = [row for row in self.runs if row["status"] == "succeeded"]
+                    return 200, [{"checkpoint": dict(succeeded[-1]["checkpoint"])}] if succeeded else []
+                if method == "GET" and "status=in.(succeeded,failed)" in path:
+                    finished = [row for row in self.runs if row["status"] in ("succeeded", "failed")]
+                    return 200, [{"checkpoint": dict(finished[-1]["checkpoint"])}] if finished else []
+                if method == "GET" and path.startswith("/rest/v1/jobs"):
+                    if "offset=" in path and "offset=0" not in path:
+                        return 200, []
+                    return 200, [{"external_id": external_id} for external_id in self.jobs]
+                if method == "POST" and path.startswith("/rest/v1/source_runs"):
+                    run = {
+                        "id": f"run-{len(self.runs) + 1}",
+                        "status": payload["status"],
+                        "checkpoint": dict(payload.get("checkpoint") or {}),
+                    }
+                    self.runs.append(run)
+                    return 201, [{"id": run["id"]}]
+                if method == "PATCH" and path.startswith("/rest/v1/source_runs"):
+                    run_id = path.split("id=eq.", 1)[1].split("&", 1)[0]
+                    for run in self.runs:
+                        if run["id"] == run_id and payload:
+                            if "checkpoint" in payload:
+                                run["checkpoint"] = dict(payload["checkpoint"])
+                            if "status" in payload:
+                                run["status"] = payload["status"]
+                    return 204, None
+                if method == "POST" and path.startswith("/rest/v1/jobs"):
+                    self.job_posts += 1
+                    if self.fail_jobs_after is not None and self.job_posts > self.fail_jobs_after:
+                        raise RuntimeError("cancelled during upsert")
+                    for row in payload:
+                        self.jobs[row["external_id"]] = dict(row)
+                    return 201, None
+                if method == "PATCH" and path.startswith("/rest/v1/sources"):
+                    return 204, None
+                if method == "PATCH" and path.startswith("/rest/v1/jobs"):
+                    self.removals.append(payload)
+                    return 204, None
+                raise AssertionError(f"{method} {path}")
+
+        def fresh():
+            return {
+                "id": "source-1",
+                "provider": "smartrecruiters",
+                "external_key": "acme",
+                "company": "Acme",
+                "company_type": "Product Company",
+                "rate_limit_per_minute": 10**9,
+            }
+
+        def endings(board):
+            return [url.rstrip("/").split("/")[-1] for url in board.detail_calls if "/postings/" in url]
+
+        def run(board, source):
+            with patch("fetch_jobs.rest_json", board.rest), patch("fetch_jobs.fetch_url", board.fetch_url), patch.object(
+                fetch_jobs.RunPulse, "start", lambda self: None
+            ):
+                return fetch_jobs.sync_source("https://example.supabase.co", "k", source, NOW, False)
+
+        board = Board()
+        board.fail_details = {"2": "json"}
+        board.fail_jobs_after = 2
+        with patch("fetch_jobs.UPSERT_CHUNK", 1):
+            _rows, status = run(board, fresh())
+        self.assertEqual(status, "failed")
+        self.assertEqual(set(board.jobs), {"smartrecruiters:acme:1", "smartrecruiters:acme:3"})
+        self.assertEqual(board.removals, [])
+        failed = [row for row in board.runs if row["status"] == "failed"]
+        self.assertEqual(failed[-1]["checkpoint"].get("detail_resume_id"), "1")
+        self.assertNotEqual(failed[-1]["checkpoint"].get("detail_resume_id"), "3")
+        self.assertFalse(failed[-1]["checkpoint"]["complete"])
+        self.assertEqual(failed[-1]["checkpoint"]["written"], 2)
+
+        # Resume, then cancel again after posting 2 is stored and before 4 is.
+        board.fail_details = {}
+        board.fail_jobs_after = 1
+        board.job_posts = 0
+        board.detail_calls = []
+        board.seen_during = []
+        with patch("fetch_jobs.UPSERT_CHUNK", 1):
+            _rows, status = run(board, fresh())
+        self.assertEqual(status, "failed")
+        during = [checkpoint for posting, checkpoint in board.seen_during if posting == "4"]
+        self.assertTrue(during)
+        self.assertEqual(during[0].get("detail_resume_id"), "1")
+        self.assertEqual(endings(board), ["2", "3", "4"])
+        self.assertEqual(set(board.jobs), {
+            "smartrecruiters:acme:1",
+            "smartrecruiters:acme:2",
+            "smartrecruiters:acme:3",
+        })
+        self.assertEqual(board.removals, [])
+        failed = [row for row in board.runs if row["status"] == "failed"]
+        self.assertEqual(failed[-1]["checkpoint"].get("detail_resume_id"), "2")
+        self.assertFalse(failed[-1]["checkpoint"]["complete"])
+
+        board.fail_jobs_after = None
+        board.job_posts = 0
+        board.detail_calls = []
+        _rows, status = run(board, fresh())
+        self.assertEqual(status, "ok")
+        self.assertEqual(endings(board), ["3", "4"])
+        self.assertEqual(set(board.jobs), {
+            "smartrecruiters:acme:1",
+            "smartrecruiters:acme:2",
+            "smartrecruiters:acme:3",
+            "smartrecruiters:acme:4",
+        })
+        self.assertEqual(len(board.jobs), 4)
+        self.assertEqual(board.removals, [])
+
+    def test_budget_does_not_start_sources_after_the_deadline(self):
+        from ingest.pacing import run_guarded
+
+        started = []
+
+        def worker(item: int) -> int:
+            started.append(item)
+            return item
+
+        results = run_guarded([1, 2, 3, 4], worker, 1, lambda: len(started) < 2)
+        self.assertEqual(results, [1, 2, None, None])
+        self.assertEqual(started, [1, 2])
+
+
 if __name__ == "__main__":
     unittest.main()

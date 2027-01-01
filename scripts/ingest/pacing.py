@@ -73,3 +73,45 @@ def run_bounded(items: Iterable[T], worker: Callable[[T], R], concurrency: int) 
         for future in as_completed(futures):
             results[futures[future]] = future.result()
     return results
+
+
+def run_guarded(
+    items: Iterable[T],
+    worker: Callable[[T], R],
+    concurrency: int,
+    allow_start: Callable[[], bool],
+) -> list[R | None]:
+    """Run workers until allow_start is false. In-flight work finishes. Later items stay None."""
+    work = list(items)
+    results: list[R | None] = [None] * len(work)
+    if not work or not allow_start():
+        return results
+    limit = min(6, max(1, concurrency), len(work))
+    next_index = 0
+    lock = threading.Lock()
+
+    def pull() -> int | None:
+        nonlocal next_index
+        with lock:
+            if next_index >= len(work) or not allow_start():
+                return None
+            index = next_index
+            next_index += 1
+            return index
+
+    def thread_main() -> None:
+        while True:
+            index = pull()
+            if index is None:
+                return
+            results[index] = worker(work[index])
+
+    if limit == 1:
+        thread_main()
+        return results
+    threads = [threading.Thread(target=thread_main) for _ in range(limit)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return results

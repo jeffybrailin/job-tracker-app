@@ -18,7 +18,11 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 90 minutes is the measured ceiling. On 2027-01-01 the 45-minute job was
+    # killed while Devoteam (1006 posts) and Continental (528) were still inside
+    # the shared 30/minute SmartRecruiters cap. The process stops itself at 78
+    # minutes, writes its checkpoint, and leaves the rest for the next run.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -33,6 +37,9 @@ jobs:
           GROW_TRACK_VERIFICATION_ENABLED: ${{ vars.GROW_TRACK_VERIFICATION_ENABLED }}
           GROW_TRACK_INGESTION_ENABLED: ${{ vars.GROW_TRACK_INGESTION_ENABLED }}
           GROW_TRACK_HIRING_ENABLED: ${{ vars.GROW_TRACK_HIRING_ENABLED }}
+          PYTHONUNBUFFERED: "1"
+          GROW_TRACK_INGEST_BUDGET_SECONDS: "4680"
+          GROW_TRACK_SOURCE_TIMEOUT_SECONDS: "3000"
         run: |
           set +e
           python scripts/writer_gate.py --stage ingestion

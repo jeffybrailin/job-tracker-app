@@ -20,11 +20,19 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
+from ingest.budget import (
+    DEFAULT_BUDGET_SECONDS,
+    DEFAULT_SOURCE_SECONDS,
+    SourceBudgetExceeded,
+    heartbeat_live,
+    interrupted_run_body,
+    positive_seconds,
+)
 from ingest.normalize import classify_location, infer_experience, infer_role, infer_type, plain_text
-from ingest.pacing import HostPacer, checkpoint_done, fetch_concurrency, run_bounded, source_host
+from ingest.pacing import HostPacer, checkpoint_done, fetch_concurrency, run_guarded, source_host
 from ingest.programs import extract_program, program_by_key
 from ingest.providers import ADAPTERS, TIMEOUT, announcement_rows, list_url
 from ingest.registry import (
@@ -33,7 +41,6 @@ from ingest.registry import (
     http_get,
     missing_listing_ids,
     next_health,
-    overlap_active,
     parse_source_rows,
     rest_json,
     source_due,
@@ -97,17 +104,15 @@ def load_sources(url: str, key: str) -> tuple[list[dict], bool]:
 
 
 def running_overlap(url: str, key: str, source_id: str, now: datetime) -> bool:
-    cutoff = (now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """True when a live heartbeat still owns this source. A cancelled run has none."""
     path = (
-        "/rest/v1/source_runs?select=id,started_at"
-        f"&source_id=eq.{source_id}&status=eq.running&started_at=gte.{urllib.parse.quote(cutoff)}&limit=1"
+        "/rest/v1/source_runs?select=id,checkpoint"
+        f"&source_id=eq.{source_id}&status=eq.running&limit=5"
     )
     _status, payload = rest_json(url, key, "GET", path)
-    if not isinstance(payload, list) or not payload:
+    if not isinstance(payload, list):
         return False
-    started = payload[0].get("started_at")
-    parsed = datetime.fromisoformat(started.replace("Z", "+00:00")) if isinstance(started, str) else None
-    return overlap_active(parsed, now)
+    return any(heartbeat_live(row.get("checkpoint"), now) for row in payload if isinstance(row, dict))
 
 
 def last_succeeded_checkpoint(url: str, key: str, source_id: str) -> dict:
@@ -133,25 +138,69 @@ def last_etag(url: str, key: str, source_id: str, discovered_count: int | None =
     return etag if isinstance(etag, str) and etag else None
 
 
-def close_interrupted_runs(url: str, key: str, source_id: str, now: datetime) -> None:
-    """A process that died left status running. Close it so the next sync can proceed."""
-    cutoff = (now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rest_json(
-        url,
-        key,
-        "PATCH",
-        (
-            "/rest/v1/source_runs?source_id=eq."
-            f"{source_id}&status=eq.running&started_at=lt.{urllib.parse.quote(cutoff)}"
-        ),
-        {
-            "status": "failed",
-            "finished_at": now.isoformat(),
-            "error": "interrupted",
-            "checkpoint": {"interrupted": True},
-        },
-        prefer="return=minimal",
-    )
+def release_stale_runs(url: str, key: str, source_id: str | None, now: datetime) -> int:
+    """Mark dead running rows failed. The patch touches source_runs only, never jobs."""
+    path = "/rest/v1/source_runs?select=id,checkpoint&status=eq.running&order=started_at.asc&limit=500"
+    if source_id:
+        path = (
+            "/rest/v1/source_runs?select=id,checkpoint"
+            f"&source_id=eq.{source_id}&status=eq.running&limit=20"
+        )
+    _status, payload = rest_json(url, key, "GET", path)
+    if not isinstance(payload, list):
+        return 0
+    released = 0
+    for row in payload:
+        if not isinstance(row, dict) or heartbeat_live(row.get("checkpoint"), now):
+            continue
+        run_id = row.get("id")
+        if not isinstance(run_id, str):
+            continue
+        rest_json(
+            url,
+            key,
+            "PATCH",
+            f"/rest/v1/source_runs?id=eq.{run_id}",
+            interrupted_run_body(row.get("checkpoint"), now),
+            prefer="return=minimal",
+        )
+        released += 1
+    return released
+
+
+def another_ingestion_is_live(url: str, key: str, now: datetime) -> bool:
+    """Wait out a just-cancelled heartbeat, then refuse to write beside a live run."""
+    deadline = time.monotonic() + 130
+    while True:
+        moment = now
+        path = "/rest/v1/source_runs?select=id,checkpoint&status=eq.running&order=started_at.asc&limit=500"
+        _status, payload = rest_json(url, key, "GET", path)
+        rows = payload if isinstance(payload, list) else []
+        live = False
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if heartbeat_live(row.get("checkpoint"), moment):
+                live = True
+                continue
+            run_id = row.get("id")
+            if not isinstance(run_id, str):
+                continue
+            rest_json(
+                url,
+                key,
+                "PATCH",
+                f"/rest/v1/source_runs?id=eq.{run_id}",
+                interrupted_run_body(row.get("checkpoint"), moment),
+                prefer="return=minimal",
+            )
+        if not live:
+            return False
+        if time.monotonic() >= deadline:
+            print("ingestion already running; this process will not write", flush=True)
+            return True
+        time.sleep(10)
+        now = datetime.now(timezone.utc)
 
 
 def insert_run(url: str, key: str, source_id: str, status: str, checkpoint: dict | None = None) -> str | None:
@@ -168,6 +217,10 @@ def insert_run(url: str, key: str, source_id: str, status: str, checkpoint: dict
 
 
 def finish_run(url: str, key: str, run_id: str, status: str, now: datetime, count: int | None, error: str | None, checkpoint: dict) -> None:
+    # `now` is the catalog clock captured at start. finished_at is the real completion time.
+    moment = datetime.now(timezone.utc)
+    if moment < now:
+        moment = now
     rest_json(
         url,
         key,
@@ -175,45 +228,83 @@ def finish_run(url: str, key: str, run_id: str, status: str, now: datetime, coun
         f"/rest/v1/source_runs?id=eq.{run_id}",
         {
             "status": status,
-            "finished_at": now.isoformat(),
+            "finished_at": moment.isoformat(),
             "discovered_count": count,
             "error": (error or "")[:500] or None,
             "checkpoint": checkpoint,
         },
+        prefer="return=minimal",
     )
 
 
-def mark_source(url: str, key: str, source: dict, now: datetime, ok: bool, count: int | None) -> None:
+def mark_source(
+    url: str,
+    key: str,
+    source: dict,
+    now: datetime,
+    ok: bool,
+    count: int | None,
+    advance_success: bool = True,
+) -> None:
+    moment = datetime.now(timezone.utc)
+    if moment < now:
+        moment = now
     failures, health = next_health(int(source.get("consecutive_failures") or 0), ok)
     payload: dict = {
         "consecutive_failures": failures,
         "health": health,
-        "last_attempted_at": now.isoformat(),
+        "last_attempted_at": moment.isoformat(),
     }
-    if ok:
-        payload["last_successful_at"] = now.isoformat()
+    if ok and advance_success:
+        payload["last_successful_at"] = moment.isoformat()
         if count is not None:
             payload["discovered_count"] = count
-    rest_json(url, key, "PATCH", f"/rest/v1/sources?id=eq.{source['id']}", payload)
+    rest_json(url, key, "PATCH", f"/rest/v1/sources?id=eq.{source['id']}", payload, prefer="return=minimal")
 
 
-def upsert_rows(url: str, key: str, rows: list[dict]) -> None:
+class UpsertInterrupted(RuntimeError):
+    def __init__(self, written: int, cause: Exception) -> None:
+        super().__init__(str(cause))
+        self.written = written
+
+
+UPSERT_CHUNK = 200
+
+
+def upsert_rows(url: str, key: str, rows: list[dict]) -> int:
+    """Accept rows in list order. The return value is a prefix the database accepted."""
     if not rows:
-        return
-    grouped: dict[tuple[str, ...], list[dict]] = {}
-    for row in rows:
-        grouped.setdefault(tuple(sorted(row.keys())), []).append(row)
-    for group in grouped.values():
-        for start in range(0, len(group), 80):
-            chunk = group[start : start + 80]
-            rest_json(
-                url,
-                key,
-                "POST",
-                "/rest/v1/jobs?on_conflict=external_id",
-                chunk,
-                prefer="resolution=merge-duplicates,return=minimal",
-            )
+        return 0
+    written = 0
+    chunk: list[dict] = []
+    chunk_keys: tuple[str, ...] | None = None
+
+    def flush() -> None:
+        nonlocal written, chunk
+        if not chunk:
+            return
+        rest_json(
+            url,
+            key,
+            "POST",
+            "/rest/v1/jobs?on_conflict=external_id",
+            chunk,
+            prefer="resolution=merge-duplicates,return=minimal",
+        )
+        written += len(chunk)
+        chunk = []
+
+    try:
+        for row in rows:
+            keys = tuple(sorted(row.keys()))
+            if chunk and (keys != chunk_keys or len(chunk) >= UPSERT_CHUNK):
+                flush()
+            chunk_keys = keys
+            chunk.append(row)
+        flush()
+    except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
+        raise UpsertInterrupted(written, error) from error
+    return written
 
 
 def touch_verified(url: str, key: str, source_id: str, now: datetime) -> None:
@@ -223,6 +314,7 @@ def touch_verified(url: str, key: str, source_id: str, now: datetime) -> None:
         "PATCH",
         f"/rest/v1/jobs?source_id=eq.{source_id}",
         {"last_verified_at": now.isoformat()},
+        prefer="return=minimal",
     )
 
 
@@ -273,9 +365,9 @@ PAGED_PROVIDERS = {"lever", "smartrecruiters", "jsonld"}
 
 
 def fetch_url(target: str, etag: str | None) -> tuple[str | None, str | None]:
-    delay = 2.0
+    delay = 1.0
     last_error: Exception | None = None
-    for attempt in (1, 2):
+    for attempt in range(3):
         try:
             body, new_etag = http_get(target, etag, TIMEOUT)
             return body, new_etag
@@ -283,14 +375,16 @@ def fetch_url(target: str, etag: str | None) -> tuple[str | None, str | None]:
             raise
         except urllib.error.HTTPError as error:
             last_error = error
-            if attempt == 1 and error.code in {429, 500, 502, 503, 504}:
+            if attempt < 2 and error.code in {429, 500, 502, 503, 504}:
                 time.sleep(delay)
+                delay = min(delay * 2, 8)
                 continue
             raise
         except (urllib.error.URLError, TimeoutError) as error:
             last_error = error
-            if attempt == 1:
+            if attempt < 2:
                 time.sleep(delay)
+                delay = min(delay * 2, 8)
                 continue
             raise
     if last_error:
@@ -332,30 +426,41 @@ def fetch_official_html(page_url: str) -> str:
 
 def remember_deadlines(url: str, key: str, rows: list[dict]) -> None:
     """Keep the previous deadline when a checked page states a different day."""
-    for row in rows:
-        external_id = row.get("external_id")
-        new_deadline = row.get("application_deadline")
-        if not isinstance(external_id, str) or not isinstance(new_deadline, str):
-            continue
+    targets = [
+        row
+        for row in rows
+        if isinstance(row.get("external_id"), str) and isinstance(row.get("application_deadline"), str)
+    ]
+    for start in range(0, len(targets), 40):
+        chunk = targets[start : start + 40]
+        quoted = ",".join(urllib.parse.quote(f'"{row["external_id"]}"', safe="") for row in chunk)
         path = (
-            "/rest/v1/jobs?select=application_deadline,field_provenance,posted_at"
-            f"&external_id=eq.{urllib.parse.quote(external_id)}&limit=1"
+            "/rest/v1/jobs?select=external_id,application_deadline,field_provenance,posted_at"
+            f"&external_id=in.({quoted})"
         )
         _status, payload = rest_json(url, key, "GET", path)
-        if not isinstance(payload, list) or not payload:
-            continue
-        stored = payload[0]
-        if isinstance(stored.get("posted_at"), str):
-            row["posted_at"] = stored["posted_at"]
-        provenance = stored.get("field_provenance") if isinstance(stored.get("field_provenance"), dict) else {}
-        history = provenance.get("deadline_history") if isinstance(provenance.get("deadline_history"), list) else []
-        old = stored.get("application_deadline")
-        if isinstance(old, str) and old[:10] != new_deadline[:10]:
-            history = [*history, {"previous": old, "next": new_deadline}][-8:]
-        if history:
-            merged = dict(row.get("field_provenance") or {})
-            merged["deadline_history"] = history
-            row["field_provenance"] = merged
+        stored_by_id = {}
+        if isinstance(payload, list):
+            for item in payload:
+                external_id = item.get("external_id") if isinstance(item, dict) else None
+                if isinstance(external_id, str):
+                    stored_by_id[external_id] = item
+        for row in chunk:
+            stored = stored_by_id.get(row["external_id"])
+            if not isinstance(stored, dict):
+                continue
+            if isinstance(stored.get("posted_at"), str):
+                row["posted_at"] = stored["posted_at"]
+            provenance = stored.get("field_provenance") if isinstance(stored.get("field_provenance"), dict) else {}
+            history = provenance.get("deadline_history") if isinstance(provenance.get("deadline_history"), list) else []
+            old = stored.get("application_deadline")
+            new_deadline = row.get("application_deadline")
+            if isinstance(old, str) and isinstance(new_deadline, str) and old[:10] != new_deadline[:10]:
+                history = [*history, {"previous": old, "next": new_deadline}][-8:]
+            if history:
+                merged = dict(row.get("field_provenance") or {})
+                merged["deadline_history"] = history
+                row["field_provenance"] = merged
 
 
 def sync_official(url: str, key: str, source: dict, now: datetime, dry_run: bool) -> tuple[list[dict], bool]:
@@ -438,128 +543,448 @@ def emit_dedup_rows(rows: list[dict]) -> None:
         }, separators=(",", ":")))
 
 
-def sync_source(url: str, key: str, source: dict, now: datetime, dry_run: bool, pacer: HostPacer | None = None) -> tuple[list[dict], bool]:
+def latest_resume_checkpoint(url: str, key: str, source_id: str) -> dict:
+    """The newest unfinished checkpoint, including a run the previous process did not finish."""
+    path = (
+        "/rest/v1/source_runs?select=checkpoint&source_id=eq."
+        f"{source_id}&status=in.(succeeded,failed)&order=started_at.desc&limit=1"
+    )
+    _status, payload = rest_json(url, key, "GET", path)
+    if not isinstance(payload, list) or not payload:
+        return {}
+    checkpoint = payload[0].get("checkpoint") or {}
+    if not isinstance(checkpoint, dict) or checkpoint.get("complete") is True:
+        return {}
+    return checkpoint
+
+
+class RunPulse:
+    """Keep the open checkpoint on committed rows while a board is still being read.
+
+    Heartbeats copy the last remembered checkpoint. They do not read fetched
+    cursors, and a snapshot from before the latest commit is not written.
+    """
+
+    def __init__(self, url: str, key: str, run_id: str | None, source: dict) -> None:
+        self.url = url
+        self.key = key
+        self.run_id = run_id
+        self.source = source
+        self.stop = threading.Event()
+        self.lock = threading.Lock()
+        self.thread: threading.Thread | None = None
+        self.revision = 0
+        self.sealed = False
+        self.committed: dict = {}
+
+    def _durable_fallback(self) -> dict:
+        checkpoint: dict = {}
+        detail = self.source.get("detail_resume_id")
+        if isinstance(detail, str) and detail:
+            checkpoint["detail_resume_id"] = detail
+        offset = self.source.get("resume_offset")
+        if isinstance(offset, int):
+            checkpoint["resume_offset"] = offset
+        resume_url = self.source.get("resume_url")
+        if isinstance(resume_url, str) and resume_url:
+            checkpoint["resume_url"] = resume_url
+        return checkpoint
+
+    def _heartbeat_body(self) -> dict | None:
+        if self.committed.get("complete") is True:
+            return None
+        body = dict(self.committed) if self.committed else self._durable_fallback()
+        for key in list(body):
+            if str(key).startswith("fetched_") or str(key).startswith("clear_"):
+                body.pop(key, None)
+        body.pop("heartbeat", None)
+        body["heartbeat"] = datetime.now(timezone.utc).isoformat()
+        body["complete"] = False
+        return body
+
+    def _patch(self, checkpoint: dict) -> None:
+        if not self.run_id:
+            return
+        try:
+            rest_json(
+                self.url,
+                self.key,
+                "PATCH",
+                f"/rest/v1/source_runs?id=eq.{self.run_id}",
+                {"checkpoint": checkpoint},
+                prefer="return=minimal",
+            )
+        except (urllib.error.URLError, TimeoutError, RuntimeError, OSError):
+            return
+
+    def _offer_locked(self, revision: int, _body: dict) -> bool:
+        if self.stop.is_set() or self.sealed or revision != self.revision or not self.run_id:
+            return False
+        current = self._heartbeat_body()
+        if current is None:
+            return False
+        self._patch(current)
+        return True
+
+    def offer_heartbeat(self, revision: int, body: dict) -> bool:
+        """Write the committed checkpoint only when `revision` is still current."""
+        with self.lock:
+            return self._offer_locked(revision, body)
+
+    def remember(self, checkpoint: dict) -> None:
+        """Record committed fields. Does not by itself prove the database stored them."""
+        with self.lock:
+            if self.sealed:
+                return
+            self.revision += 1
+            stored = {
+                key: value
+                for key, value in checkpoint.items()
+                if not str(key).startswith("fetched_") and not str(key).startswith("clear_")
+            }
+            stored.pop("heartbeat", None)
+            self.committed = stored
+
+    def persist(self, checkpoint: dict) -> None:
+        """Store a committed checkpoint and invalidate heartbeats snapshotted before it."""
+        with self.lock:
+            if self.sealed:
+                return
+            self.revision += 1
+            stored = {
+                key: value
+                for key, value in checkpoint.items()
+                if not str(key).startswith("fetched_") and not str(key).startswith("clear_")
+            }
+            stored.pop("heartbeat", None)
+            self.committed = stored
+            self._patch(stored)
+
+    def send(self) -> None:
+        with self.lock:
+            self._offer_locked(self.revision, {})
+
+    def start(self) -> None:
+        if not self.run_id:
+            return
+
+        def loop() -> None:
+            while not self.stop.wait(30):
+                self.send()
+
+        self.thread = threading.Thread(target=loop, name="ingest-heartbeat", daemon=True)
+        self.thread.start()
+
+    def halt(self) -> None:
+        self.stop.set()
+        with self.lock:
+            self.sealed = True
+            self.revision += 1
+        if self.thread is not None:
+            self.thread.join(timeout=2)
+            self.thread = None
+
+
+def apply_resume(source: dict, cursor: dict) -> bool:
+    resumed_feed = False
+    if cursor.get("complete") is False and isinstance(cursor.get("resume_offset"), int):
+        source["resume_offset"] = cursor["resume_offset"]
+    if cursor.get("complete") is not True and isinstance(cursor.get("detail_resume_id"), str):
+        source["detail_resume_id"] = cursor["detail_resume_id"]
+    if cursor.get("complete") is False and isinstance(cursor.get("resume_url"), str):
+        source["source_url"] = cursor["resume_url"]
+        resumed_feed = True
+    return resumed_feed
+
+
+def _smartrecruiters_posting_id(row: dict) -> str | None:
+    external_id = str(row.get("external_id") or "")
+    prefix = "smartrecruiters:"
+    if not external_id.startswith(prefix):
+        return None
+    _token, separator, posting = external_id[len(prefix):].partition(":")
+    if not separator or not posting:
+        return None
+    return posting
+
+
+def _committed_detail_cursor(source: dict, rows: list[dict], accepted: int) -> str | None:
+    """Latest stored posting that is still before any unresolved detail failure.
+
+    Rows collected after a failed detail stay in `rows`, but they must not
+    become the resume cursor. The uncommitted tail is excluded as well.
+    """
+    if accepted <= 0:
+        return None
+    unresolved = source.get("unresolved_detail_id")
+    end = accepted
+    if isinstance(unresolved, str) and unresolved:
+        fetched = source.get("fetched_detail_resume_id")
+        fetched = fetched if isinstance(fetched, str) and fetched else None
+        end = 0
+        if fetched:
+            matched = None
+            for index, row in enumerate(rows):
+                if _smartrecruiters_posting_id(row) == fetched:
+                    matched = index
+                    break
+            if matched is None:
+                # The last resolved posting has no stored row. Do not guess
+                # that a later accepted row is still in front of the hole.
+                end = 0
+            elif matched >= accepted:
+                end = accepted
+            else:
+                end = matched + 1
+    if end <= 0:
+        return None
+    return _smartrecruiters_posting_id(rows[end - 1])
+
+
+def commit_resume_cursors(source: dict, rows: list[dict], written: int) -> None:
+    """Move durable cursors only across rows the database has accepted.
+
+    The cursor stops at the earlier of the first unresolved detail failure
+    and the first uncommitted row. Later rows that were stored after a hole
+    are upserted again on resume. Merge-on-external_id keeps that to one listing.
+    """
+    accepted = written if written > 0 else 0
+    if accepted > len(rows):
+        accepted = len(rows)
+    full = accepted == len(rows)
+    unresolved = isinstance(source.get("unresolved_detail_id"), str) and bool(source.get("unresolved_detail_id"))
+    posting = _committed_detail_cursor(source, rows, accepted)
+    fetched_offset = source.pop("fetched_resume_offset", None)
+    clear_offset = source.pop("clear_resume_offset", None)
+    fetched_url = source.pop("fetched_resume_url", None)
+    clear_url = source.pop("clear_resume_url", None)
+    clear_detail = source.pop("clear_detail_resume", None)
+    source.pop("fetched_detail_resume_id", None)
+    source.pop("unresolved_detail_id", None)
+    if full and clear_detail and not unresolved:
+        source.pop("detail_resume_id", None)
+    elif posting:
+        source["detail_resume_id"] = posting
+    if not full or unresolved:
+        return
+    if isinstance(fetched_offset, int):
+        source["resume_offset"] = fetched_offset
+    elif clear_offset:
+        source.pop("resume_offset", None)
+    if isinstance(fetched_url, str) and fetched_url:
+        source["resume_url"] = fetched_url
+    elif clear_url:
+        source.pop("resume_url", None)
+
+
+def progress_checkpoint(source: dict, **extra: object) -> dict:
+    checkpoint = {"complete": False}
+    checkpoint.update(extra)
+    if isinstance(source.get("detail_resume_id"), str) and source["detail_resume_id"]:
+        checkpoint["detail_resume_id"] = source["detail_resume_id"]
+    if isinstance(source.get("resume_offset"), int):
+        checkpoint["resume_offset"] = source["resume_offset"]
+    if isinstance(source.get("resume_url"), str) and source["resume_url"]:
+        checkpoint["resume_url"] = source["resume_url"]
+    return checkpoint
+
+
+def sync_source(
+    url: str,
+    key: str,
+    source: dict,
+    now: datetime,
+    dry_run: bool,
+    pacer: HostPacer | None = None,
+    deadlines: tuple[float, float] | None = None,
+) -> tuple[list[dict], str]:
     label = f"{source['provider']}:{source['external_key']}"
     if source["provider"] == "official_page":
-        return sync_official(url, key, source, now, dry_run)
+        rows, ok = sync_official(url, key, source, now, dry_run)
+        return rows, "ok" if ok else "failed"
     if source["provider"] not in ADAPTERS or not slug_ok(source["external_key"]):
-        print(f"{label} skipped (unsupported)")
-        return [], False
-    if source.get("id") and not dry_run and running_overlap(url, key, source["id"], now):
-        insert_run(url, key, source["id"], "skipped", {"reason": "overlap"})
-        print(f"{label} skipped (already running)")
-        return [], True
-    run_id = None
-    if source.get("id") and not dry_run:
-        run_id = insert_run(url, key, source["id"], "running")
+        print(f"{label} skipped (unsupported)", flush=True)
+        return [], "failed"
     previous: dict = {}
-    resumed_feed = False
+    resume_from: dict = {}
     if source.get("id") and not dry_run:
         try:
-            close_interrupted_runs(url, key, source["id"], now)
+            release_stale_runs(url, key, source["id"], now)
             previous = last_succeeded_checkpoint(url, key, source["id"])
+            resume_from = latest_resume_checkpoint(url, key, source["id"])
         except (urllib.error.URLError, TimeoutError, RuntimeError):
             previous = {}
-        if previous.get("complete") is False and isinstance(previous.get("resume_offset"), int):
-            source["resume_offset"] = previous["resume_offset"]
-        if previous.get("complete") is False and isinstance(previous.get("resume_url"), str):
-            source["source_url"] = previous["resume_url"]
-            resumed_feed = True
+            resume_from = {}
+        if running_overlap(url, key, source["id"], now):
+            insert_run(url, key, source["id"], "skipped", {"reason": "overlap"})
+            print(f"{label} skipped (already running)", flush=True)
+            return [], "skipped"
+    resumed_feed = apply_resume(source, resume_from or previous)
+    run_id = None
+    opening = {"complete": False}
+    if source.get("id") and not dry_run:
+        opening = {"heartbeat": datetime.now(timezone.utc).isoformat(), "complete": False}
+        if isinstance(source.get("detail_resume_id"), str) and source["detail_resume_id"]:
+            opening["detail_resume_id"] = source["detail_resume_id"]
+        if isinstance(source.get("resume_offset"), int):
+            opening["resume_offset"] = source["resume_offset"]
+        if isinstance(source.get("resume_url"), str) and source["resume_url"]:
+            opening["resume_url"] = source["resume_url"]
+        run_id = insert_run(url, key, source["id"], "running", opening)
+    pulse = RunPulse(url, key, run_id, source)
+    pulse.remember(opening)
+    pulse.start()
+
+    def close_run(status: str, count: int | None, error: str | None, checkpoint: dict) -> None:
+        pulse.halt()
+        if run_id:
+            finish_run(url, key, run_id, status, now, count, error, checkpoint)
+
+    def ensure_budget() -> None:
+        if deadlines is None:
+            return
+        source_deadline, run_deadline = deadlines
+        if time.monotonic() >= source_deadline or time.monotonic() >= run_deadline:
+            raise SourceBudgetExceeded()
+
     etag = last_etag(url, key, source["id"], source.get("discovered_count"), previous) if source.get("id") and not dry_run else None
     paged = source["provider"] in PAGED_PROVIDERS
     new_etag = None
     try:
-        if paged:
-            # One rate budget per board, including pagination and detail reads.
-            interval = 60 / max(1, int(source.get("rate_limit_per_minute") or 30))
-            last_fetch = 0.0
+        try:
+            ensure_budget()
+            if paged:
+                # One rate budget per board, including pagination and detail reads.
+                interval = 60 / max(1, int(source.get("rate_limit_per_minute") or 30))
+                last_fetch = 0.0
 
-            def live(page_url: str) -> str:
-                nonlocal last_fetch
+                def live(page_url: str) -> str:
+                    nonlocal last_fetch
+                    ensure_budget()
+                    if pacer is not None:
+                        pacer.wait()
+                    else:
+                        remaining = interval - (time.monotonic() - last_fetch)
+                        if last_fetch and remaining > 0:
+                            time.sleep(remaining)
+                        last_fetch = time.monotonic()
+                    ensure_budget()
+                    page, _ignored = fetch_url(page_url, None)
+                    return page or ""
+
+                rows, listed_ids, complete = ADAPTERS[source["provider"]](live, source, now)
+                if resumed_feed:
+                    complete = False
+            else:
                 if pacer is not None:
                     pacer.wait()
-                else:
-                    remaining = interval - (time.monotonic() - last_fetch)
-                    if last_fetch and remaining > 0:
-                        time.sleep(remaining)
-                    last_fetch = time.monotonic()
-                page, _ignored = fetch_url(page_url, None)
-                return page or ""
-
-            rows, listed_ids, complete = ADAPTERS[source["provider"]](live, source, now)
-            if resumed_feed:
-                complete = False
-        else:
-            if pacer is not None:
-                pacer.wait()
-            body, new_etag = fetch_board(source, etag)
-            rows, listed_ids, complete = ADAPTERS[source["provider"]](lambda _url: body or "", source, now)
-    except NotModified:
-        print(f"{label} not modified")
-        if source.get("id") and not dry_run:
-            touch_verified(url, key, source["id"], now)
-            mark_source(url, key, source, now, True, source.get("discovered_count"))
-            if run_id:
-                finish_run(url, key, run_id, "succeeded", now, source.get("discovered_count"), None, {"etag": etag, "not_modified": True})
-        return [], True
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError, urllib.error.URLError, urllib.error.HTTPError, TimeoutError, RuntimeError) as error:
-        print(f"{label} failed ({failure_name(error)})")
-        if source.get("id") and not dry_run:
-            mark_source(url, key, source, now, False, None)
-            if run_id:
-                finish_run(url, key, run_id, "failed", now, None, failure_name(error), {})
-        return [], False
-    rows = dedupe_rows(rows)
-    print(f"{label} stored={len(rows)} listed={len(listed_ids)} complete={complete}")
-    if dry_run:
-        emit_dedup_rows(rows)
-        return rows, True
-    try:
-        if "student_programs" in (source.get("categories") or []):
-            remember_deadlines(url, key, rows)
-        upsert_rows(url, key, rows)
-    except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
-        print(f"{label} failed ({failure_name(error)})")
-        if source.get("id"):
-            mark_source(url, key, source, now, False, None)
-            if run_id:
-                finish_run(url, key, run_id, "failed", now, None, failure_name(error), {})
-        return [], False
-    removed: list[str] = []
-    removal_error = None
-    existing: list[str] = []
-    if source.get("id") and complete:
+                ensure_budget()
+                body, new_etag = fetch_board(source, etag)
+                rows, listed_ids, complete = ADAPTERS[source["provider"]](lambda _url: body or "", source, now)
+        except NotModified:
+            print(f"{label} not modified", flush=True)
+            if source.get("id") and not dry_run:
+                touch_verified(url, key, source["id"], now)
+                mark_source(url, key, source, now, True, source.get("discovered_count"))
+                close_run("succeeded", source.get("discovered_count"), None, {"etag": etag, "not_modified": True, "parsed": 0, "written": 0})
+            else:
+                pulse.halt()
+            return [], "ok"
+        except SourceBudgetExceeded:
+            print(f"{label} paused (budget)", flush=True)
+            if source.get("id") and not dry_run:
+                mark_source(url, key, source, now, True, None, advance_success=False)
+                close_run("failed", None, "paused", progress_checkpoint(source, paused="budget"))
+            else:
+                pulse.halt()
+            return [], "paused"
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError, urllib.error.URLError, urllib.error.HTTPError, TimeoutError, RuntimeError) as error:
+            print(f"{label} failed ({failure_name(error)})", flush=True)
+            if source.get("id") and not dry_run:
+                mark_source(url, key, source, now, False, None)
+                close_run("failed", None, failure_name(error), progress_checkpoint(source))
+            else:
+                pulse.halt()
+            return [], "failed"
+        rows = dedupe_rows(rows)
+        print(f"{label} parsed={len(rows)} listed={len(listed_ids)} complete={complete}", flush=True)
+        if dry_run:
+            emit_dedup_rows(rows)
+            pulse.halt()
+            return rows, "ok"
+        written = 0
         try:
-            existing = stored_external_ids(url, key, source["id"])
-            removed = missing_listing_ids(existing, listed_ids, True)
-            blocked = removal_blocked(len(listed_ids), previous.get("listed"))
-            if blocked:
-                print(f"{label} removal skipped ({blocked}); listed={len(listed_ids)} previous={previous.get('listed')}")
-                removed = []
-            elif removed:
-                mark_removed(url, key, source["id"], removed)
-                print(f"{label} removed={len(removed)}")
-            elif not listed_ids and existing:
-                print(f"{label} empty board; stored listings left in place")
-        except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
-            removal_error = failure_name(error)
-            print(f"{label} removal skipped ({removal_error})")
-    if source.get("id"):
-        mark_source(url, key, source, now, True, len(rows))
+            if "student_programs" in (source.get("categories") or []):
+                remember_deadlines(url, key, rows)
+            written = upsert_rows(url, key, rows)
+        except UpsertInterrupted as error:
+            written = error.written
+            commit_resume_cursors(source, rows, written)
+            print(f"{label} written={written} parsed={len(rows)} failed ({failure_name(error)})", flush=True)
+            checkpoint = progress_checkpoint(source, parsed=len(rows), written=written, listed=len(listed_ids))
+            if source.get("id"):
+                pulse.persist(checkpoint)
+                mark_source(url, key, source, now, False, None)
+                close_run("failed", len(rows), failure_name(error), checkpoint)
+            else:
+                pulse.halt()
+            return rows, "failed"
+        commit_resume_cursors(source, rows, written)
+        print(f"{label} written={written} parsed={len(rows)}", flush=True)
         if run_id:
-            checkpoint = {"listed": len(listed_ids), "removed": len(removed), "complete": complete}
+            pulse.persist(progress_checkpoint(source, parsed=len(rows), written=written, listed=len(listed_ids)))
+        if not complete:
+            if source.get("id") and not dry_run:
+                mark_source(url, key, source, now, True, None, advance_success=False)
+                close_run(
+                    "failed",
+                    len(rows),
+                    "paused",
+                    progress_checkpoint(source, parsed=len(rows), written=written, listed=len(listed_ids), paused="partial"),
+                )
+            else:
+                pulse.halt()
+            print(f"{label} paused (partial); listings not removed", flush=True)
+            return rows, "paused"
+        removed: list[str] = []
+        removal_error = None
+        if source.get("id"):
+            try:
+                existing = stored_external_ids(url, key, source["id"])
+                removed = missing_listing_ids(existing, listed_ids, True)
+                blocked = removal_blocked(len(listed_ids), previous.get("listed"))
+                if blocked:
+                    print(
+                        f"{label} removal skipped ({blocked}); listed={len(listed_ids)} previous={previous.get('listed')}",
+                        flush=True,
+                    )
+                    removed = []
+                elif removed:
+                    mark_removed(url, key, source["id"], removed)
+                    print(f"{label} removed={len(removed)}", flush=True)
+                elif not listed_ids and existing:
+                    print(f"{label} empty board; stored listings left in place", flush=True)
+            except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
+                removal_error = failure_name(error)
+                print(f"{label} removal skipped ({removal_error})", flush=True)
+            mark_source(url, key, source, now, True, len(rows))
+            checkpoint = {
+                "listed": len(listed_ids),
+                "removed": len(removed),
+                "complete": True,
+                "parsed": len(rows),
+                "written": written,
+            }
             if new_etag:
                 checkpoint["etag"] = new_etag
             if removal_error:
                 checkpoint["removal_error"] = removal_error
-            if isinstance(source.get("resume_offset"), int):
-                checkpoint["resume_offset"] = source["resume_offset"]
-            if isinstance(source.get("resume_url"), str):
-                checkpoint["resume_url"] = source["resume_url"]
-            if not complete:
-                checkpoint["incomplete"] = True
-            finish_run(url, key, run_id, "succeeded", now, len(rows), removal_error, checkpoint)
-    return rows, True
+            close_run("succeeded", len(rows), removal_error, checkpoint)
+        else:
+            pulse.halt()
+        return rows, "ok"
+    finally:
+        pulse.halt()
 
 
 def rss_portal(url: str) -> str:
@@ -630,7 +1055,19 @@ def rss_rows(url: str, now: datetime) -> list[dict]:
     return rows
 
 
+def configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(line_buffering=True)
+        except (OSError, ValueError):
+            continue
+
+
 def main(argv: list[str] | None = None) -> int:
+    configure_stdio()
     args = list(argv if argv is not None else sys.argv[1:])
     mode = os.environ.get("GROW_TRACK_PIPELINE_MODE", "").strip().lower()
     if mode == "plan":
@@ -654,6 +1091,8 @@ def main(argv: list[str] | None = None) -> int:
         print(str(error), file=sys.stderr)
         return 1
     now = datetime.now(timezone.utc)
+    if not dry_run and another_ingestion_is_live(url, key, now):
+        return 0
     sources, from_db = load_sources(url, key)
     if not from_db:
         return 1
@@ -677,6 +1116,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"due {len(sources)} of {before}")
     failures = 0
     attempted = 0
+    paused = 0
+    left = 0
     # Imported so a disabled announcement adapter is part of the package, never called.
     _ = announcement_rows
     resume_id = None
@@ -715,20 +1156,47 @@ def main(argv: list[str] | None = None) -> int:
                 current.interval = interval
             return current
 
-    def one(source: dict) -> tuple[str, bool]:
-        label = f"{source.get('provider')}:{source.get('external_key')}"
-        _rows, ok = sync_source(url, key, source, now, dry_run, pacer_for(source))
-        return label, ok
+    budget_seconds = positive_seconds(os.environ, "GROW_TRACK_INGEST_BUDGET_SECONDS", DEFAULT_BUDGET_SECONDS)
+    source_seconds = positive_seconds(os.environ, "GROW_TRACK_SOURCE_TIMEOUT_SECONDS", DEFAULT_SOURCE_SECONDS)
+    run_deadline = time.monotonic() + budget_seconds
 
-    for label, ok in run_bounded(pending, one, concurrency):
+    def allow_start() -> bool:
+        return time.monotonic() + 60 < run_deadline
+
+    def one(source: dict) -> tuple[str, str]:
+        label = f"{source.get('provider')}:{source.get('external_key')}"
+        source_deadline = min(time.monotonic() + source_seconds, run_deadline)
+        _rows, status = sync_source(
+            url,
+            key,
+            source,
+            now,
+            dry_run,
+            pacer_for(source),
+            deadlines=(source_deadline, run_deadline),
+        )
+        return label, status
+
+    for result in run_guarded(pending, one, concurrency, allow_start):
+        if result is None:
+            left += 1
+            continue
+        label, status = result
         attempted += 1
-        if not ok:
+        if status == "failed":
             failures += 1
-        elif resume_id:
+        elif status == "paused":
+            paused += 1
+        elif resume_id and status == "ok":
             done.add(label)
     if resume_id:
         progress_path.write_text(json.dumps({"run_id": resume_id, "done": sorted(done)}), encoding="utf-8")
-    print(f"summary attempted={attempted} failed={failures} concurrency={concurrency}")
+    print(
+        f"summary attempted={attempted} failed={failures} paused={paused} left={left} concurrency={concurrency}",
+        flush=True,
+    )
+    if left:
+        print(f"budget-stop left={left}", flush=True)
     if kind:
         if dry_run:
             print("dry-run finished; no database writes")
