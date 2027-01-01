@@ -9,7 +9,7 @@ export async function GET() {
   const { data, error } = await db.from("email_events")
     .select("id,application_id,subject,detected_company,classified_stage,deadline_at,created_at,agent_trace_json")
     .eq("user_id", user.id)
-    .eq("agent_trace_json->>source", "apps_script")
+    .in("agent_trace_json->>source", ["apps_script", "gmail_oauth"])
     .order("created_at", { ascending: false })
     .limit(250);
   if (error) return new Response(null, { status: 503 });

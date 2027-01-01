@@ -1,8 +1,7 @@
-import { cancelled, roundName, roundTime } from "@/lib/mail/rounds";
 import { NextResponse } from "next/server";
 import { assessIngestAuth, integrationIdOk, MAIL_INGEST_LIMITS, parseIngestRequest } from "@/lib/mail/ingest-auth";
 import { openSecret } from "@/lib/mail/integration-secret";
-import { planRecruitingUpdate, type TrackedApplication } from "@/lib/mail/recruiting";
+import { saveRecruitingMessages } from "@/lib/mail/save-recruiting";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export async function POST(request: Request) {
@@ -121,101 +120,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, kind: "disconnect", gmail_connected: false });
   }
 
-  const { data: applications, error: applicationError } = await admin
-    .from("applications")
-    .select("id, status, notes, manual_company, manual_title, jobs ( company, title )")
-    .eq("user_id", userId)
-    .limit(500);
-  if (applicationError) {
-    return NextResponse.json({ error: "Applications could not be read." }, { status: 503 });
-  }
-  const tracked = (applications ?? []).map(toTracked);
-
-  const results: { message_id: string; disposition: string }[] = [];
-  for (const message of [...parsed.messages].sort((a, b) => a.received_at.localeCompare(b.received_at))) {
-    const text = `${message.subject}\n${message.snippet}`;
-    const plan = planRecruitingUpdate(text, tracked);
-    if (plan.disposition === "ignored") {
-      results.push({ message_id: message.message_id, disposition: "ignored" });
-      continue;
-    }
-    const { data: event, error: eventError } = await admin
-      .from("email_events")
-      .insert({
-        user_id: userId,
-        application_id: plan.applicationId,
-        external_message_id: message.message_id,
-        sender: message.sender,
-        subject: message.subject || "Recruitment email",
-        raw_snippet: message.snippet.slice(0, 400),
-        detected_company: plan.company || "Unknown company",
-        detected_role: plan.role,
-        classified_stage: plan.stage,
-        action_required: plan.action,
-        deadline_at: ["assessment", "interview"].includes(plan.stage) ? roundTime(text, message.received_at) : null,
-        confidence_score: plan.confidence,
-        agent_trace_json: {
-          source: "apps_script",
-          received_at: message.received_at,
-          thread_id: message.thread_id,
-          round: roundName(text),
-          cancelled: cancelled(text),
-          category: plan.category,
-          disposition: plan.disposition,
-          model: "local",
-        },
-      })
-      .select("id")
-      .single();
-    if (eventError) {
-      if (eventError.code === "23505") {
-        results.push({ message_id: message.message_id, disposition: "duplicate" });
-        continue;
-      }
-      return NextResponse.json({ error: "The update could not be saved." }, { status: 503 });
-    }
-
-    let disposition = plan.disposition === "linked" ? "linked" : "review";
-    if (plan.disposition === "linked" && plan.applicationId && plan.nextStatus && event?.id) {
-      const { error: transitionError } = await admin.rpc("apply_application_transition", {
-        p_user_id: userId,
-        p_application_id: plan.applicationId,
-        p_job_id: null,
-        p_new_status: plan.nextStatus,
-        p_source: "email_confirmation",
-        p_email_event_id: event.id,
-        p_confidence: plan.confidence,
-        p_evidence: {
-          company: plan.company,
-          role: plan.role,
-          stage: plan.stage,
-          category: plan.category,
-          subject: message.subject,
-          source: "apps_script",
-        },
-        p_clear_applied_at: false,
-        p_allow_same_status_event: false,
-      });
-      if (!transitionError) {
-        disposition = "updated";
-        const current = tracked.find((item) => item.id === plan.applicationId);
-        if (current) {
-          current.status = plan.nextStatus;
-        }
-      }
-    }
-
-    if (plan.applicationId) {
-      const current = tracked.find((item) => item.id === plan.applicationId);
-      const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
-      const line = `[${stamp}] ${plan.category}: ${message.subject}`.slice(0, 240);
-      const notes = `${current?.notes ?? ""}\n${line}`.trim().slice(-4000);
-      await admin.from("applications").update({ notes }).eq("id", plan.applicationId).eq("user_id", userId);
-      if (current) {
-        current.notes = notes;
-      }
-    }
-    results.push({ message_id: message.message_id, disposition });
+  let results;
+  try {
+    results = await saveRecruitingMessages(admin, userId, parsed.messages, "apps_script");
+  } catch {
+    return NextResponse.json({ error: "The update could not be saved." }, { status: 503 });
   }
 
   const { error: successError } = await admin
@@ -228,22 +137,4 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "The sync could not be recorded." }, { status: 503 });
   }
   return NextResponse.json({ ok: true, kind: "sync", gmail_connected: false, results });
-}
-
-function toTracked(row: {
-  id: string;
-  status: TrackedApplication["status"];
-  notes: string | null;
-  manual_company: string | null;
-  manual_title: string | null;
-  jobs: { company?: string; title?: string } | { company?: string; title?: string }[] | null;
-}): TrackedApplication {
-  const job = Array.isArray(row.jobs) ? row.jobs[0] : row.jobs;
-  return {
-    id: row.id,
-    status: row.status,
-    notes: row.notes ?? "",
-    company: job?.company || row.manual_company || "",
-    title: job?.title || row.manual_title || "",
-  };
 }

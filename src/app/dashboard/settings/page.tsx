@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { Suspense } from "react";
 import { createReminder, reconcileStoredReminders, setReminderEmailPreference, signOut, updateReminder } from "@/app/dashboard/actions";
 import { emailScheduleLabel } from "@/lib/reminder-sync";
+import { GmailConnection } from "@/components/gmail-connection";
 import { AppsScriptSettings } from "@/components/apps-script-settings";
 import { ThemeChoiceControl } from "@/components/theme-choice";
 import { loadProfile, requireUser } from "@/lib/dashboard-data";
@@ -105,7 +106,7 @@ async function Settings({
       </section>
       <section>
         <h2 className="text-lg font-semibold">Connected accounts</h2>
-        <p className="mt-2 text-sm text-muted">Gmail is not connected. Disconnect is unavailable until a provider is configured.</p>
+        <div className="mt-3"><GmailConnection configuredHint={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)} /></div>
       </section>
       <AppsScriptSettings
         origin={`${proto}://${host}`}
@@ -251,7 +252,7 @@ async function loadMailSetup(
     const trace = row.agent_trace_json;
     const category = trace && typeof trace === "object" && "category" in trace ? String(trace.category ?? "review") : "review";
     const source = trace && typeof trace === "object" && "source" in trace ? trace.source : null;
-    if (source !== "apps_script") return [];
+    if (source !== "apps_script" && source !== "gmail_oauth") return [];
     const stage = String(row.classified_stage || "general_update") as MailStage;
     return [{
       id: String(row.id),

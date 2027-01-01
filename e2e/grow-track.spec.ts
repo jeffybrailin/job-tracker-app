@@ -151,7 +151,7 @@ test("reminder lifecycle, duplicate protection, themes, sidebar and mobile overf
 test("pasted recruitment email saves for review without changing an application by default", async ({ page }) => {
   await signIn(page);
   await page.goto("/dashboard/mail-agents");
-  await expect(page.getByText("No inbox is connected.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Gmail OAuth is not configured on this build.", { exact: false })).toBeVisible();
   await page.getByLabel("Sender").fill("recruiting@example.invalid");
   await page.getByLabel("Subject").fill("Application update");
   await page.getByLabel("Email", { exact: true }).fill("Company: Example Labs\nRole: Platform Engineer\nPlease schedule an interview for your application.");
@@ -309,4 +309,35 @@ test("Gmail round reminder is visible on mobile and desktop and opens review", a
   }
   await card.getByText("Review match").click();
   await expect(page).toHaveURL(/dashboard\/settings/);
+});
+
+test("Gmail preview panel connects, syncs and disconnects through mocked provider boundaries", async ({ page, request }) => {
+  const guest = await request.post("/api/gmail/connect", { headers:{origin:"http://127.0.0.1:4317"} });
+  expect(guest.status()).toBe(401);
+  let connected=false, syncs=0;
+  await page.route("**/api/gmail/status",route=>route.fulfill({json:{configured:true,connected,email:connected?"alex@example.invalid":null,lastSuccess:null}}));
+  await page.route("**/api/gmail/connect",route=>{
+    expect(route.request().method()).toBe("POST");
+    connected=true;
+    return route.fulfill({json:{url:"https://accounts.google.com/o/oauth2/v2/auth?fixture=1"}});
+  });
+  await page.route("https://accounts.google.com/o/oauth2/v2/auth?fixture=1",route=>route.fulfill({status:302,headers:{location:"http://127.0.0.1:4317/dashboard/mail-agents?gmail=connected"}}));
+  await page.route("**/api/gmail/sync",route=>{
+    syncs++;
+    return route.fulfill({json:{connected,imported:1,more:false}});
+  });
+  await page.route("**/api/gmail/disconnect",route=>{
+    connected=false;
+    return route.fulfill({json:{connected:false,revoked:true}});
+  });
+  await signIn(page);
+  await page.goto("/dashboard/mail-agents");
+  await page.getByRole("button",{name:"Connect Gmail",exact:true}).click();
+  await expect(page.getByText("alex@example.invalid",{exact:true}).last()).toBeVisible();
+  await expect.poll(()=>syncs).toBeGreaterThan(0);
+  // Auto sync can share a lock with manual sync, so wait until its visible result.
+  await expect(page.getByText("1 recruiting updates imported.",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Disconnect Gmail",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Connect Gmail",exact:true})).toBeVisible();
+  await expect(page.getByText("Gmail disconnected.",{exact:false})).toBeVisible();
 });

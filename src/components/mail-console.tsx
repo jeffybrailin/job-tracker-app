@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { GmailConnection } from "@/components/gmail-connection";
 import type { MailRow } from "@/lib/dashboard-data";
 
 type Step = { agent: string; latency_ms: number; confidence: number; summary: string };
@@ -63,14 +64,7 @@ export function MailConsole({
 
   return (
     <div className="space-y-5">
-      <section className="rounded-[10px] border border-rule bg-card p-5">
-        <h2 className="text-lg font-semibold text-ink">Gmail</h2>
-        <p className="mt-2 text-sm leading-6 text-muted">
-          {gmailConfigured
-            ? "Gmail account linking is not available in this build. No inbox is being read."
-            : "No inbox is connected. You can still import a recruitment email below. Optional Apps Script setup is in Settings and does not connect Gmail by itself."}
-        </p>
-      </section>
+      <GmailConnection configuredHint={gmailConfigured} />
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Recruitment updates" value={String(events.length)} />
         <Stat label="Applications linked" value={String(linked.size)} />

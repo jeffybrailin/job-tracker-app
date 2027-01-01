@@ -54,6 +54,10 @@ export type RoundEvent = {
   agent_trace_json: { thread_id?: string; source?: string; received_at?: string; round?: string; cancelled?: boolean; category?: string } | null;
 };
 
+export function isGmailSource(source: unknown) {
+  return source === "apps_script" || source === "gmail_oauth";
+}
+
 export function mailReminders(events: RoundEvent[], now: number) {
   const received = (e: RoundEvent) => Date.parse(e.agent_trace_json?.received_at || e.created_at);
   const stopped = new Set<string>();
@@ -61,7 +65,7 @@ export function mailReminders(events: RoundEvent[], now: number) {
   const results = [];
   for (const e of [...events].sort((a,b) => received(b) - received(a))) {
     const meta = e.agent_trace_json;
-    if (meta?.source !== "apps_script") continue;
+    if (!meta || !isGmailSource(meta.source)) continue;
     const thread = meta.thread_id ? "thread/" + meta.thread_id : null;
     if (thread && stopped.has(thread)) continue;
     const app = e.application_id || thread;
