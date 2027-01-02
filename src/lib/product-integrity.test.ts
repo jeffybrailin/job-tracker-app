@@ -171,6 +171,7 @@ describe("interface state", () => {
       "Overview",
       "Find jobs",
       "Internships",
+      "Student opportunities",
       "Startups",
       "Applications",
       "Career coach",
