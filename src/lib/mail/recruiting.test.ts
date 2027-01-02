@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assessIngestAuth, parseIngestRequest } from "./ingest-auth.ts";
 import { openSecret, sealSecret, signBody } from "./integration-secret.ts";
-import { safeRecruitingExcerpt } from "./schedule-excerpt.ts";
+import { safeRecruitingExcerpt, validatedScheduleLink } from "./schedule-excerpt.ts";
 import { RECRUITING_RULES, confirmReviewedEvent, planRecruitingUpdate } from "./recruiting.ts";
 import type { TrackedApplication } from "./recruiting.ts";
 
@@ -435,6 +435,81 @@ describe("Gmail dashboard reminders", () => {
     assert.equal(correct.applicationId,old.id);assert.equal(correct.nextStatus,"rejected");
     const spoof=planRecruitingUpdate("Application submitted: Capgemini's Software Engineer || Graduate Hiring",[],"unrelated@example.invalid");
     assert.notEqual(spoof.company,"Capgemini");
+    const incomplete=planRecruitingUpdate("Your IBM Application\nThank you.",[],"talent@ibm.com");
+    assert.equal(incomplete.company,"IBM");
+    assert.equal(incomplete.role,"");
+    assert.equal(incomplete.stage,"applied");
+    assert.equal(incomplete.disposition,"review");
+    assert.equal(incomplete.nextStatus,null);
+    const capRole=planRecruitingUpdate("Capgemini || Communication Assessment Test\nStart Date & Time: 2027 January, 6, 04:00 PM IST",[],"notifications@joinsuperset.com");
+    assert.equal(capRole.company,"Capgemini");
+    assert.equal(capRole.role,"");
+    assert.equal(capRole.nextStatus,null);
+  });
+
+  it("keeps campus forwards, same-company requisitions, and uncertain mail apart", () => {
+    const forwarded = "Fwd: You have successfully submitted your IBM job application - 654321 - Associate System Engineer\n---------- Forwarded message ---------\nFrom: Talent <talent@ibm.com>\nThank you for applying.";
+    const ibm = planRecruitingUpdate(forwarded, [], "placements@college.ac.in");
+    assert.equal(ibm.company, "IBM");
+    assert.equal(ibm.role, "Associate System Engineer");
+    assert.equal(ibm.reference, "654321");
+    assert.equal(ibm.disposition, "review");
+    assert.equal(ibm.nextStatus, null);
+    const cap = planRecruitingUpdate("Fwd: Application submitted: Capgemini's Analyst || 2027\n---------- Forwarded message ---------\nFrom: Superset <notifications@joinsuperset.com>", [], "coordinator@college.ac.in");
+    assert.equal(cap.company, "Capgemini");
+    assert.equal(cap.role, "Analyst");
+    const unlabeled = planRecruitingUpdate("Fwd: Campus placement update\n---------- Forwarded message ---------\nPlease check the notice.", [], "placements@college.ac.in");
+    assert.equal(unlabeled.company, "Unknown company");
+    assert.equal(unlabeled.disposition, "review");
+    assert.equal(unlabeled.nextStatus, null);
+    const first = { id: "tcs-1", company: "TCS", title: "Systems Engineer", status: "applied" as const, notes: "" };
+    const second = { id: "tcs-2", company: "TCS", title: "Digital Engineer", status: "interview" as const, notes: "" };
+    const tcs = planRecruitingUpdate("Application received for the Systems Engineer role at TCS.", [first, second], "careers@tcs.com");
+    assert.equal(tcs.applicationId, "tcs-1");
+    assert.notEqual(tcs.applicationId, "tcs-2");
+    const other = planRecruitingUpdate("Application received for the Digital Engineer role at TCS.", [first, second], "careers@tcs.com");
+    assert.equal(other.applicationId, "tcs-2");
+    const missingRole = planRecruitingUpdate("Application received\nThank you for applying.", [first, second], "careers@tcs.com");
+    assert.equal(missingRole.company, "TCS");
+    assert.equal(missingRole.role, "");
+    assert.equal(missingRole.applicationId, null);
+    assert.equal(missingRole.nextStatus, null);
+    for (const [sender, company] of [
+      ["talent@infosys.com", "Infosys"],
+      ["jobs@zohocorp.com", "Zoho"],
+      ["campus@accenture.com", "Accenture"],
+      ["hiring@cognizant.com", "Cognizant"],
+      ["tests@hackerrank.com", "HackerRank"],
+      ["tests@hackerearth.com", "HackerEarth"],
+      ["assessments@shl.com", "SHL"],
+    ] as const) {
+      const plan = planRecruitingUpdate("Your coding assessment is ready. Complete the online assessment.", [], sender);
+      assert.equal(plan.company, company, sender);
+      assert.equal(plan.stage, "assessment");
+      assert.equal(plan.nextStatus, null);
+    }
+    const shortlist = planRecruitingUpdate("You have been shortlisted for the Analyst role at Infosys.", [], "placements@college.edu.in");
+    assert.equal(shortlist.company, "Infosys");
+    assert.equal(shortlist.category, "shortlist");
+    assert.equal(shortlist.nextStatus, null);
+    const documents = planRecruitingUpdate("Please submit your documents by 6 January 2027, 5:00 PM IST.", [], "hr@example.com");
+    assert.equal(documents.category, "document_request");
+    assert.equal(documents.nextStatus, null);
+    assert.equal(roundTime("Please submit your documents by 6 January 2027, 5:00 PM IST.", "2027-01-01T10:00:00Z", "hr@example.com"), "2027-01-06T11:30:00.000Z");
+    const moved = planRecruitingUpdate("Your interview was rescheduled to 8 January 2027 at 11:00 AM IST.", [first], "careers@tcs.com");
+    assert.equal(moved.category, "reschedule");
+    assert.equal(moved.applicationId, first.id);
+    assert.equal(moved.nextStatus, "interview");
+    assert.equal(roundTime("Your interview was rescheduled to 8 January 2027 at 11:00 AM IST.", "2027-01-01T10:00:00Z", "careers@tcs.com"), "2027-01-08T05:30:00.000Z");
+    const cancelled = planRecruitingUpdate("The coding test scheduled for 6 January 2027 at 10:00 AM IST is cancelled.", [], "tests@hackerrank.com");
+    assert.equal(cancelled.nextStatus, null);
+    assert.equal(roundTime("The coding test scheduled for 6 January 2027 at 10:00 AM IST is cancelled.", "2027-01-01T10:00:00Z", "tests@hackerrank.com"), null);
+    const excerpt = safeRecruitingExcerpt("Fwd: assessment\n---------- Forwarded message ---------\nFrom: Talent <talent@ibm.com>\nInterview link https://meet.google.com/abc-defg-hij\nPassword: secret-fixture\nhttps://evil.example/private");
+    assert.match(excerpt, /meet\.google\.com\/abc-defg-hij/);
+    assert.doesNotMatch(excerpt, /secret-fixture|evil\.example/);
+    assert.equal(validatedScheduleLink(excerpt), "https://meet.google.com/abc-defg-hij");
+    assert.equal(validatedScheduleLink("https://meet.google.com/a https://zoom.us/j/1"), null);
+    assert.equal(roundTime("Interview soon", "2027-01-01T10:00:00Z"), null);
   });
 
   it("finds late schedule lines in a bounded excerpt and never retains credentials or links",()=>{
@@ -521,4 +596,92 @@ it("background sync freshness flags a missed trigger without claiming a message 
   assert.equal(backgroundSyncFreshness("2027-01-01T12:03:00Z", now), "stale");
   assert.equal(backgroundSyncFreshness("2027-01-01T11:15:00Z", now), "recent");
   assert.equal(backgroundSyncFreshness("2027-01-01T11:14:00Z", now), "stale");
+});
+
+it("recognizes a negative decision after a past test and suppresses legacy schedule entries", () => {
+  const subject="DeltaX / Telephonic Interview Update";
+  const raw_snippet="Thanks for attending our online aptitude test and interview. You have not been selected for the next round.";
+  const decision=planRecruitingUpdate(subject+"\n"+raw_snippet, [], "campus@mg.deltax.com");
+  assert.equal(decision.company,"DeltaX");
+  assert.equal(decision.stage,"rejected");
+  assert.equal(decision.nextStatus,null);
+  for(const source of ["gmail_oauth","apps_script"]){
+    const old:RoundEvent={id:"old",subject,raw_snippet,application_id:null,detected_company:"Unknown company",
+      classified_stage:"assessment",created_at:new Date(now).toISOString(),deadline_at:null,agent_trace_json:{source,thread_id:"test"}};
+    assert.deepEqual(mailReminders([old], now),[]);
+    assert.equal(mailReminders([{...old,raw_snippet:"If you are not selected, please contact us."}],now).length,1);
+  }
+});
+
+it("recovers receipt labels for display without guessing from a shared sender", async () => {
+  const {receiptLabel,senderDomain} = await import("./recruiting.ts");
+  const receipt = {subject:"Application received", sender:"jobs@example.org", detected_company:"Unknown company"};
+  assert.equal(receiptLabel(receipt),"");
+  assert.equal(senderDomain(receipt.sender),"example.org");
+  assert.equal(receiptLabel({...receipt,subject:"Your application at Example Labs for Software Engineer"}),"Example Labs");
+  assert.equal(receiptLabel({...receipt,sender:"campus@mg.deltax.com"}),"DeltaX");
+  assert.equal(receiptLabel({...receipt,detected_company:"Acme"}),"Acme");
+});
+
+it("shows explicit receipt employers even on historical unknown rows", async () => {
+  const {receiptLabel,companyName}=await import("./recruiting.ts");
+  const row={subject:"Your application for Developer at Example Labs",detected_company:"UNKNOWN COMPANY "};
+  assert.equal(receiptLabel(row),"Example Labs");
+  assert.equal(receiptLabel({...row,subject:"Receipt",raw_snippet:"Your application was sent to Bright Labs."}),"Bright Labs");
+  assert.equal(companyName(" Unknown  Company "),"");
+  assert.equal(receiptLabel({...row,detected_company:"Confirmed Ltd"}),"Confirmed Ltd");
+});
+
+it("shows receipt and interview times without import time even during a late backfill", async () => {
+  const {mailTiming}=await import("./rounds.ts");
+  const row={subject:"Interview tomorrow at 3 PM IST",classified_stage:"interview",
+    agent_trace_json:{received_at:"2027-01-01T05:00:00Z"},created_at:"2027-01-10T06:00:00Z",deadline_at:null};
+  const result=mailTiming(row);
+  assert.equal(result.due,"2027-01-02T09:30:00.000Z");
+  assert.equal("imported" in result, false);
+  assert.ok(result.received);
+  assert.match(result.schedule,/Interview .*IST/);
+  const legacy=mailTiming({...row,agent_trace_json:null});
+  assert.equal(legacy.received,null);
+  assert.equal(legacy.due,null);
+  assert.match(legacy.schedule,/Schedule not confirmed/);
+  assert.equal(mailTiming({...row,classified_stage:"rejected",deadline_at:result.due}).schedule,"");
+  assert.match(mailTiming({...row,subject:"Interview cancelled",deadline_at:result.due}).schedule,/Schedule changed/);
+});
+
+it("keeps a job alert private and does not mark an application", () => {
+  const existing = { id: "stripe-1", company: "Example Labs", title: "Embedded Engineer", status: "saved" as const, notes: "" };
+  const alert = planRecruitingUpdate(
+    "New jobs for you\nTitle: Embedded Engineer\nCompany: Example Labs\nLocation: Kochi\nhttps://www.linkedin.com/jobs/view/123\nhttps://www.linkedin.com/comm/feed/unsubscribe",
+    [existing],
+    "jobs-noreply@linkedin.com",
+  );
+  assert.equal(alert.category, "job_alert");
+  assert.equal(alert.stage, "general_update");
+  assert.equal(alert.nextStatus, null);
+  assert.equal(alert.applicationId, null);
+  assert.equal(alert.company, "Example Labs");
+  assert.equal(alert.role, "Embedded Engineer");
+  assert.equal(alert.listings?.length, 1);
+  assert.equal(alert.listings?.[0].location, "Kochi");
+  assert.equal(alert.listings?.[0].applyUrl, "https://www.linkedin.com/jobs/view/123");
+  assert.equal(alert.listings?.[0].publishedAt, null);
+  assert.equal(alert.listings?.[0].source, "linkedin");
+  const dated = planRecruitingUpdate(
+    "Job alert from LinkedIn\nTitle: Analyst\nCompany: Acme\nPosted: 2027-01-02\nhttps://www.linkedin.com/jobs/view/9",
+    [],
+    "jobs-noreply@linkedin.com",
+  );
+  assert.equal(dated.listings?.[0].publishedAt, "2027-01-02");
+  const invented = planRecruitingUpdate("Job alert from LinkedIn\nPosted: 2027-13-40\nhttps://www.linkedin.com/jobs/view/9", [], "jobs-noreply@linkedin.com");
+  assert.equal(invented.listings?.[0].publishedAt, null);
+  const mixed = planRecruitingUpdate("Your job alert\nSenior Engineer role in Bengaluru\nhttps://www.linkedin.com/jobs/view/9", [existing], "jobs-noreply@linkedin.com");
+  assert.equal(mixed.category, "job_alert");
+  assert.equal(mixed.applicationId, null);
+  assert.equal(mixed.nextStatus, null);
+  const interview = planRecruitingUpdate("Your interview is confirmed for Monday.", [existing], "jobs-noreply@linkedin.com");
+  assert.equal(interview.category, "interview");
+  const receipt = planRecruitingUpdate("Thank you for applying to Stripe. We received your application.", [existing], "jobs-noreply@linkedin.com");
+  assert.equal(receipt.stage, "applied");
+  assert.notEqual(receipt.category, "job_alert");
 });

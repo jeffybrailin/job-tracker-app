@@ -155,6 +155,7 @@ test("email tracking renders recent activity without a manual import and isolate
   await signIn(page);
   await page.goto("/dashboard/mail-agents");
   await expect(page.getByRole("heading",{name:"Email tracking",exact:true})).toBeVisible();
+  await expect(page.getByText("Gmail OAuth is not configured on this build.",{exact:false})).toBeVisible();
   await expect(page.getByTestId("mail-events-ready")).toBeVisible();
   await expect(page.getByRole("heading",{name:"Recruitment updates"})).toBeVisible();
   await expect(page.getByText("No recruitment updates yet")).toBeVisible();
@@ -199,6 +200,7 @@ test("internships, startups, copilot, resume versions, and match explanations", 
       await expect(page.getByRole("link", { name: "Deadline calendar" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
       await page.goto("/dashboard/live-jobs");
+      await page.getByText("Filters", { exact: true }).click();
       await expect(page.getByRole("link", { name: "Verified recently" })).toBeVisible();
       await expect(page.getByRole("link", { name: "Fresher-friendly" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
@@ -243,9 +245,14 @@ test("IT-first Explore exposes source health and filters across the stored catal
   await expect(page.getByText("Platform Engineer", { exact: true })).toBeVisible();
   await expect(page.getByText("Cybersecurity Engineer", { exact: true })).toBeVisible();
   await expect(page.getByText("Software Sales Executive", { exact: true })).toHaveCount(0);
+  await page.getByText("Filters", { exact: true }).click();
+  await page.getByRole("link", { name: "Worldwide →" }).click();
+  await expect(page).toHaveURL(/freshness=updates/);
+  await expect(page.getByText("Software Sales Executive", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Reset", exact: true }).click();
   await page.getByText("Job source connections", { exact: true }).click();
   await expect(page.getByText("1 healthy / 1 enabled boards", { exact: true })).toBeVisible();
-  await page.getByText("More filters", { exact: true }).click();
+  await page.getByText("Filters", { exact: true }).click();
   await page.getByLabel("IT specialization").selectOption("security");
   await page.getByRole("combobox", { name: "Source", exact: true }).selectOption("lever");
   await page.getByRole("combobox", { name: "Availability", exact: true }).selectOption("confirmed");
@@ -253,10 +260,14 @@ test("IT-first Explore exposes source health and filters across the stored catal
   await expect(page.getByText("Cybersecurity Engineer", { exact: true })).toBeVisible();
   await expect(page.getByText("Platform Engineer", { exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Reset", exact: true }).click();
+  await page.getByText("Filters", { exact: true }).click();
   await page.getByRole("link", { name: "Fresh today" }).click();
+  await expect(page.getByLabel("Quick filters")).toBeHidden();
   await expect(page).toHaveURL(/freshness=today/);
   await expect(page.getByText(/Published \d{4}-\d{2}-\d{2}/).first()).toBeVisible();
   await page.getByRole("link", { name: "Reset", exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard\/live-jobs$/);
+  await expect(page.getByText("Filters", { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByText("Platform Engineer", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -320,12 +331,13 @@ test("Gmail round reminder is visible on mobile and desktop and opens review", a
     { id: "mock", company: "IBM", title: "Round 1 · Assessment", due: Date.now() + 1800000, review: true },
   ] }));
   await signIn(page);
-  const card = page.getByRole("complementary", { name: "Gmail reminders" });
+  const card = page.getByRole("complementary", { name: "Today's Schedule" });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 850 });
     await expect(card).toContainText("IBM");
     await expect(card).toContainText("Round 1 · Assessment");
     await expect(card).toContainText("IST");
+    await expect(card).toContainText("1 hour");
     await expect(card).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
@@ -335,6 +347,39 @@ test("Gmail round reminder is visible on mobile and desktop and opens review", a
   await expect(automatic).toContainText("Automatic from Gmail");
   await expect(automatic).toContainText("IBM");
   await expect(page.getByRole("button",{name:"Add reminder"})).not.toBeVisible();
+});
+
+test("Gmail preview panel connects, syncs and disconnects through mocked provider boundaries", async ({ page, request }) => {
+  const guest = await request.post("/api/gmail/connect", { headers: { origin: "http://127.0.0.1:4317" } });
+  expect(guest.status()).toBe(401);
+  let connected = false;
+  let syncs = 0;
+  await page.route("**/api/gmail/status", (route) => route.fulfill({ json: { configured: true, connected, email: connected ? "alex@example.invalid" : null, lastSuccess: null, counters: { scanned: 0, imported: 0, duplicate: 0, ignored: 0, lastError: null }, pendingReview: 0 } }));
+  await page.route("**/api/gmail/connect", (route) => {
+    expect(route.request().method()).toBe("POST");
+    connected = true;
+    return route.fulfill({ json: { url: "https://accounts.google.com/o/oauth2/v2/auth?fixture=1" } });
+  });
+  await page.route("https://accounts.google.com/o/oauth2/v2/auth?fixture=1", (route) => route.fulfill({ status: 302, headers: { location: "http://127.0.0.1:4317/dashboard/mail-agents?gmail=connected" } }));
+  await page.route("**/api/gmail/sync", (route) => {
+    syncs += 1;
+    return route.fulfill({ json: { connected, imported: 1, more: false } });
+  });
+  await page.route("**/api/gmail/disconnect", (route) => {
+    connected = false;
+    return route.fulfill({ json: { connected: false, revoked: true } });
+  });
+  await signIn(page);
+  await page.goto("/dashboard/mail-agents");
+  await page.getByRole("button", { name: "Connect Gmail", exact: true }).click();
+  await expect(page.getByText("alex@example.invalid", { exact: true }).last()).toBeVisible();
+  await expect.poll(() => syncs).toBeGreaterThan(0);
+  await expect(page.getByRole("button", { name: "Sync now" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Import email" })).toHaveCount(0);
+  await expect(page.getByText("1 recruitment update received automatically.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Disconnect Gmail", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Connect Gmail", exact: true })).toBeVisible();
+  await expect(page.getByText("Gmail disconnected.", { exact: false })).toBeVisible();
 });
 
 test("synced recruitment mail populates Settings and detected submissions automatically, per account",async({page,browser,request})=>{

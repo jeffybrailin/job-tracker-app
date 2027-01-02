@@ -33,7 +33,7 @@ async function LiveJobs({
     experience: one(params.experience),
     freshness: one(params.freshness) || "active",
     category,
-    sort: one(params.sort) || "published",
+    sort: one(params.sort) || (String(one(params.freshness) || "").startsWith("discovered") ? "discovered" : "published"),
     country: one(params.country),
     field: one(params.field),
     funding: one(params.funding),
@@ -51,6 +51,8 @@ async function LiveJobs({
     paid: one(params.paid) === "yes" ? "yes" : "",
     outside: one(params.outside) === "India" ? "India" : "",
     verified: one(params.verified) === "7d" ? "7d" : "",
+    company: one(params.company).slice(0, 80),
+    direct: one(params.direct) === "employer" ? "employer" : "",
   };
   const page = Math.max(1, Number(one(params.page)) || 1);
   const { user } = await requireUser();
@@ -89,16 +91,12 @@ async function LiveJobs({
       return [job.id, lines.slice(0, 3)];
     }),
   );
-  const storedToday = jobs.filter((job) => {
-    const discovered = Date.parse(job.discovered_at || "");
-    return !Number.isNaN(discovered) && now - discovered < 24 * 60 * 60 * 1000;
-  }).length;
   const statuses = Object.fromEntries([...tracked].map(([id, row]) => [id, row.status]));
   const applicationIds = Object.fromEntries([...tracked].map(([id, row]) => [id, row.applicationId]));
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-      <ExploreIntro storedToday={storedToday} />
+      <ExploreIntro />
       <div className="mt-6">
         <LiveJobsBoard
           jobs={jobs}

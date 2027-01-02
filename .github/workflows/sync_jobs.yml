@@ -3,8 +3,11 @@ name: Sync permitted opportunity sources
 on:
   schedule:
     # GitHub may delay or skip scheduled runs. These times are not guaranteed.
+    # A full board pass measured about 54 minutes on 2027-01-02, and the job
+    # stops itself at 78 minutes. Every 3 hours finishes before the next tick.
+    # An hourly schedule would overlap that stop on the free runner.
     # Both schedules read the same permitted boards until a separate research source is allowed.
-    - cron: "0 */4 * * *"
+    - cron: "0 */3 * * *"
     - cron: "0 3 * * 0"
   workflow_dispatch:
 

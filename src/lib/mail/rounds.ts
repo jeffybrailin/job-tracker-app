@@ -1,3 +1,5 @@
+import { storedRejection, validatedScheduleLink } from "./schedule-excerpt.ts";
+
 const months = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
 const month = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
 const ordinal = "\\d{1,2}(?:st|nd|rd|th)?";
@@ -122,30 +124,66 @@ export function mailReminders(events:RoundEvent[],now:number) {
   for(const e of [...events].sort((a,b)=>received(b)-received(a))){
     const meta=e.agent_trace_json;
     if(!meta||!isGmailSource(meta.source))continue;
+    if(meta.category==="job_alert")continue;
     const thread=meta.thread_id?"thread/"+meta.thread_id:null;
     if(thread&&stopped.has(thread))continue;
     const app=e.application_id||thread;
     if(app&&stopped.has(app))continue;
+    if(e.classified_stage==="rejected" || storedRejection(e)) {
+      if(thread) stopped.add(thread);
+      if(app) stopped.add(app);
+      continue;
+    }
     if(thread&&(meta.cancelled||meta.category==="reschedule"||["offer","rejected"].includes(e.classified_stage)))stopped.add(thread);
     if(app&&["offer","rejected"].includes(e.classified_stage))stopped.add(app);
     const round=meta.round||roundName(e.subject);
     const stage=e.classified_stage;
     const meeting=stage==="assessment"||stage==="interview";
-    if(!meeting&&!meta.cancelled&&stage!=="applied")continue;
+    const documentDue=meta.category==="document_request";
+    const shortlist=meta.category==="shortlist";
+    if(!meeting&&!meta.cancelled&&stage!=="applied"&&!documentDue&&!shortlist)continue;
     const key=app?app+"/"+(round||stage):e.id;
     if(seen.has(key))continue;
     seen.add(key);
     if(app&&(meta.cancelled||meta.category==="reschedule")&&!round)stopped.add(app);
     // Recover date/time from already-synced snippets without reading Gmail again
     // or duplicating manual reminder rows. Stored exact legacy times remain valid.
-    const schedule=meeting&&!meta.cancelled?roundSchedule(e.subject+"\n"+(e.raw_snippet??""),meta.received_at||e.created_at,e.sender??""):emptySchedule;
+    const evidence=e.subject+"\n"+(e.raw_snippet??"");
+    const schedule=(meeting||documentDue||shortlist)&&!meta.cancelled?roundSchedule(evidence,meta.received_at||e.created_at,e.sender??""):emptySchedule;
     const stored=e.deadline_at&&!meta.cancelled?Date.parse(e.deadline_at):NaN;
     const due=schedule.due?Date.parse(schedule.due):Number.isFinite(stored)?stored:null;
     if(due!==null?due<now-60*60000:schedule.date?Date.parse(schedule.date+"T23:59:59+05:30")<now:received(e)<now-7*dayMs)continue;
-    const title=meta.cancelled?"Schedule changed":stage==="applied"?"Application received":[round,stage==="assessment"?"Assessment":"Interview"].filter(Boolean).join(" · ");
+    const title=meta.cancelled?"Schedule changed":stage==="applied"?"Application received":documentDue?"Document deadline":shortlist?[round,"Shortlisted"].filter(Boolean).join(" · "):[round,stage==="assessment"?"Assessment":"Interview"].filter(Boolean).join(" · ");
+    const link=validatedScheduleLink(evidence);
     results.push({id:e.id,title,company:e.detected_company==="Unknown company"?e.subject:e.detected_company,
       due,scheduledDate:schedule.date,assumedIst:!!(schedule.assumedIst&&schedule.due),kind:stage,
-      review:!e.application_id,checkTime:meeting&&due===null,changed:!!meta.cancelled});
+      review:!e.application_id,checkTime:(meeting||documentDue)&&due===null,changed:!!meta.cancelled,link});
   }
   return results.sort((a,b)=>(a.due??(a.scheduledDate?Date.parse(a.scheduledDate):Infinity))-(b.due??(b.scheduledDate?Date.parse(b.scheduledDate):Infinity)));
+}
+
+const istStamp = new Intl.DateTimeFormat("en-IN", {
+  dateStyle:"medium", timeStyle:"short", timeZone:"Asia/Kolkata"
+});
+function stamp(value?:string|null) {
+  return value && Number.isFinite(Date.parse(value)) ? istStamp.format(new Date(value))+" IST" : null;
+}
+
+export function mailTiming(row: Omit<RoundEvent,"application_id"|"id"|"detected_company">) {
+  const meta = row.agent_trace_json;
+  const received = stamp(meta?.received_at);
+  const evidence = row.subject + "\n" + (row.raw_snippet ?? "");
+  const meeting = ["assessment","interview"].includes(row.classified_stage);
+  const rejected = row.classified_stage === "rejected" || storedRejection(row);
+  const changed = meta?.cancelled || cancelled(evidence);
+  const parsed = meeting && received && !changed && !rejected
+    ? roundSchedule(evidence,meta?.received_at ?? "",row.sender ?? "") : emptySchedule;
+  const due = rejected || changed ? null : parsed.due ?? (stamp(row.deadline_at) ? row.deadline_at : null);
+  const label = meeting ? (row.classified_stage==="assessment" ? "Assessment" : "Interview") : "Deadline";
+  let schedule = "";
+  if (!rejected && changed) schedule = "Schedule changed — check original email";
+  else if (due) schedule = label+(meeting ? " scheduled" : "")+" · "+stamp(due)+(parsed.assumedIst ? " (IST assumed — verify)" : "");
+  else if (parsed.date) schedule = label+" · "+parsed.date+" · Time not confirmed — check original email";
+  else if (meeting && !rejected) schedule = "Schedule not confirmed — check original email";
+  return { received, schedule, due };
 }

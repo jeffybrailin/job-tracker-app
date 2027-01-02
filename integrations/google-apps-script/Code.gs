@@ -20,7 +20,9 @@ var GROW_TRACK_PHRASES = [
   "new interview time",
   "online assessment",
   "hackerrank",
+  "hackerearth",
   "codility",
+  "shl assessment",
   "coding challenge",
   "assessment link",
   "aptitude test",
@@ -51,6 +53,7 @@ var GROW_TRACK_PHRASES = [
   "we have received your application",
   "application submitted",
   "successfully submitted your ibm job application",
+  "your ibm application",
   "application has been submitted successfully",
   "upload your",
   "submit your documents",
@@ -62,6 +65,7 @@ var GROW_TRACK_PHRASES = [
   "wanted to check in",
   "application: next steps",
   "application next steps",
+  "shortlisted",
 ];
 
 var GROW_TRACK_MAX_CANDIDATES = 10;
@@ -291,7 +295,7 @@ function installTrigger_() {
 function searchQuery_(fromMs,toMs) {
   var start = Math.floor((fromMs||searchAfterDate_().getTime())/1000);
   var end = Math.ceil((toMs||Date.now())/1000);
-  return "-in:spam -in:trash -in:sent -in:drafts {label:GrowTrack subject:round subject:shortlisted subject:application subject:interview subject:assessment subject:aptitude subject:placement subject:recruitment subject:\"written test\" subject:\"group discussion\" subject:offer subject:rescheduled subject:transcript subject:\"following up\" subject:\"coding challenge\"} after:" + start + " before:" + end;
+  return "-in:spam -in:trash -in:sent -in:drafts {label:GrowTrack subject:round subject:shortlisted subject:application subject:interview subject:assessment subject:aptitude subject:placement subject:recruitment subject:\"written test\" subject:\"group discussion\" subject:offer subject:rescheduled subject:transcript subject:\"following up\" subject:\"coding challenge\" subject:ibm subject:capgemini subject:tcs subject:infosys subject:zoho subject:accenture subject:cognizant subject:hackerearth subject:shl subject:superset} after:" + start + " before:" + end;
 }
 
 function searchAfterDate_() {
@@ -321,6 +325,15 @@ function plainText_(part) {
   return "";
 }
 
+function keepLink_(raw) {
+  var trimmed = String(raw || "").replace(/[),.;]+$/, "");
+  var match = trimmed.match(/^https:\/\/([^\/?#]+)([^\s]*)$/i);
+  if (!match || trimmed.length > 180 || trimmed.indexOf("@") !== -1) return "[link omitted]";
+  var host = match[1].toLowerCase();
+  if (!/^(?:meet\.google\.com|teams\.microsoft\.com|(?:[\w-]+\.)?zoom\.us|(?:[\w-]+\.)?hackerrank\.com|(?:[\w-]+\.)?hackerearth\.com|(?:[\w-]+\.)?shl\.com|(?:[\w-]+\.)?joinsuperset\.com|(?:[\w-]+\.)?codility\.com)$/.test(host)) return "[link omitted]";
+  return trimmed;
+}
+
 function snippetFrom_(plain) {
   var raw = String(plain || "");
   var text = raw.slice(0, 24000)
@@ -330,11 +343,12 @@ function snippetFrom_(plain) {
   var lines = text.split("\n"), kept = [], skipValue = false;
   var schedule = /\b(?:date|time|schedule|reporting|test slot|deadline|postponed|cancelled|canceled|rescheduled|today|tomorrow|IST|UTC|GMT|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b|\b\d{1,4}[./-]\d{1,2}[./-]\d{2,4}\b|\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)\b/i;
   for(var i=0;i<lines.length;i++){
-    if(/^\s*>|^\s*On .+ wrote:|^\s*-+\s*Forwarded message/i.test(lines[i]))break;
+    if(/^\s*>|^\s*On .+ wrote:/i.test(lines[i]))break;
+    if(/^\s*-+\s*Forwarded message/i.test(lines[i]))continue;
     if(!lines[i].trim())continue;
     if(skipValue){skipValue=false;if(!schedule.test(lines[i]))continue;}
     if(/\b(?:password|passcode|otp|access token|login id|user\s*name|candidate id|verification code|secret|pin)\b/i.test(lines[i])){skipValue=/[:=]\s*$|^\s*(?:password|passcode|otp|login id|user\s*name|candidate id|verification code|access token|secret|pin)\s*$/i.test(lines[i]);continue;}
-    var clean=lines[i].replace(/https?:\/\/\S+/gi,"[link omitted]").replace(/\s+/g," ").trim();
+    var clean=lines[i].replace(/https?:\/\/\S+/gi,keepLink_).replace(/\s+/g," ").trim();
     if(clean)kept.push(clean);
   }
   var all=kept.join(" ");

@@ -1,5 +1,6 @@
 "use server";
 
+import { storedRejection } from "@/lib/mail/schedule-excerpt";
 import { lookup } from "node:dns/promises";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -1026,7 +1027,7 @@ export async function confirmMailReview(formData: FormData) {
   }
   const { data: event, error: eventError } = await supabase
     .from("email_events")
-    .select("id, application_id, classified_stage, confidence_score, detected_company, detected_role, subject, agent_trace_json")
+    .select("id, application_id, classified_stage, confidence_score, detected_company, detected_role, subject, raw_snippet, agent_trace_json")
     .eq("id", eventId)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -1038,12 +1039,14 @@ export async function confirmMailReview(formData: FormData) {
     .maybeSingle();
   const trace = event?.agent_trace_json;
   const source = trace && typeof trace === "object" && "source" in trace ? trace.source : null;
+  const category = trace && typeof trace === "object" && "category" in trace ? String(trace.category ?? "") : "";
+  if (category === "job_alert") redirect("/dashboard/settings?notice=review");
   const decision = confirmReviewedEvent({
     eventOwned: !eventError && Boolean(event),
     alreadyLinked: Boolean(event?.application_id),
     applicationOwned: !applicationError && Boolean(application) && (source === "apps_script" || source === "gmail_oauth"),
     currentStatus: (application?.status ?? "saved") as ApplicationStatus,
-    stage: (event?.classified_stage ?? "general_update") as MailStage,
+    stage: event && storedRejection(event) ? "rejected" : (event?.classified_stage ?? "general_update") as MailStage,
     confidence: Number(event?.confidence_score ?? 0),
   });
   if (!decision.ok || !event || !application) redirect("/dashboard/settings?notice=review");
@@ -1066,7 +1069,7 @@ export async function confirmMailReview(formData: FormData) {
       evidence: {
         company: event.detected_company,
         role: event.detected_role,
-        stage: event.classified_stage,
+        stage: storedRejection(event) ? "rejected" : event.classified_stage,
         subject: event.subject,
         source: source === "gmail_oauth" ? "gmail_oauth_review" : "apps_script_review",
       },

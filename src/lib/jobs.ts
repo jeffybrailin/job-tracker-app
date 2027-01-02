@@ -29,6 +29,7 @@ export const INDIA_CITIES = [
   "Mumbai",
   "Delhi NCR",
   "Coimbatore",
+  "Kochi",
   "Remote India",
 ] as const;
 

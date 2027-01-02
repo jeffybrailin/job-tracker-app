@@ -384,11 +384,19 @@ export function sourceProvenance(input: {
 
 export function publicationSince(kind: string, now: number): string | null {
   if (kind === "today") {
-    const start = new Date(now);
-    start.setUTCHours(0, 0, 0, 0);
-    return start.toISOString();
+    const istOffset = 330 * 60_000;
+    return new Date(Math.floor((now + istOffset) / DAY) * DAY - istOffset).toISOString();
   }
   return freshnessWindow(kind, now).since;
+}
+
+/** Discovery windows count first storage. They do not rewrite the employer publication date. */
+export function discoveryWindowKind(kind: string): string | null {
+  if (kind === "discovered") return "today";
+  if (kind === "discovered24") return "24h";
+  if (kind === "discovered3d") return "3d";
+  if (kind === "discovered7d") return "7d";
+  return null;
 }
 
 export function freshnessWindow(kind: string, now: number) {

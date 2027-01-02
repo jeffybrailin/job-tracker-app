@@ -1,9 +1,13 @@
+import { mailTiming } from "@/lib/mail/rounds";
+import { receiptLabel, senderDomain } from "@/lib/mail/recruiting";
+import { storedRejection } from "@/lib/mail/schedule-excerpt";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { Suspense } from "react";
 import { createReminder, reconcileStoredReminders, setReminderEmailPreference, signOut, updateReminder } from "@/app/dashboard/actions";
 import { emailScheduleLabel } from "@/lib/reminder-sync";
 import { AccountDeletion } from "@/components/account-deletion";
+import { GmailConnection } from "@/components/gmail-connection";
 import { AppsScriptSettings } from "@/components/apps-script-settings";
 import { MailReminders } from "@/components/mail-reminders";
 import { ThemeChoiceControl } from "@/components/theme-choice";
@@ -104,7 +108,8 @@ async function Settings({
       </section>
       <section>
         <h2 className="text-lg font-semibold">Connected accounts</h2>
-        <p className="mt-2 text-sm text-muted">Direct Gmail authorization is available in the private preview. Background tracking status is below.</p>
+        <div className="mt-3"><GmailConnection configuredHint={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)} /></div>
+        <p className="mt-2 text-sm text-muted">Apps Script background tracking stays below and is independent of Connect Gmail.</p>
       </section>
       <AppsScriptSettings
         origin={`${proto}://${host}`}
@@ -230,7 +235,7 @@ async function loadMailSetup(
     .maybeSingle();
   const { data: rows, error: pendingError } = await supabase
     .from("email_events")
-    .select("id, subject, detected_company, detected_role, classified_stage, agent_trace_json, created_at")
+    .select("id, subject, sender, raw_snippet, detected_company, detected_role, classified_stage, deadline_at, agent_trace_json, created_at")
     .eq("user_id", userId)
     .is("application_id", null)
     .not("external_message_id", "is", null)
@@ -256,18 +261,34 @@ async function loadMailSetup(
     .limit(40);
   const pending = (rows ?? []).flatMap((row) => {
     const trace = row.agent_trace_json;
-    const category = trace && typeof trace === "object" && "category" in trace ? String(trace.category ?? "review") : "review";
+    const category = storedRejection(row) ? "rejection" : trace && typeof trace === "object" && "category" in trace ? String(trace.category ?? "review") : "review";
     const source = trace && typeof trace === "object" && "source" in trace ? trace.source : null;
     if (source !== "apps_script" && source !== "gmail_oauth") return [];
-    const stage = String(row.classified_stage || "general_update") as MailStage;
+    const stage = storedRejection(row) ? "rejected" : String(row.classified_stage || "general_update") as MailStage;
+    const listings = trace && typeof trace === "object" && "listings" in trace && Array.isArray(trace.listings)
+      ? trace.listings.flatMap((item: unknown) => {
+          if (!item || typeof item !== "object") return [];
+          const row = item as Record<string, unknown>;
+          const applyUrl = typeof row.applyUrl === "string" && row.applyUrl.startsWith("https://") ? row.applyUrl : "";
+          return [{
+            company: typeof row.company === "string" ? row.company : "",
+            title: typeof row.title === "string" ? row.title : "",
+            location: typeof row.location === "string" ? row.location : "",
+            applyUrl,
+            publishedAt: typeof row.publishedAt === "string" ? row.publishedAt : "",
+            source: typeof row.source === "string" ? row.source : "",
+          }];
+        }).slice(0, 20)
+      : [];
     return [{
       id: String(row.id),
       subject: String(row.subject || "Recruitment email"),
-      company: String(row.detected_company || "Unknown company"),
+      company: receiptLabel(row) || (senderDomain(row.sender) ? "From " + senderDomain(row.sender) : "Company not confirmed"),
       role: String(row.detected_role || "Role not stated"),
-      proposedStatus: PROPOSED_STATUS_LABEL[stage] ?? "Ambiguous recruitment update",
+      proposedStatus: category === "job_alert" ? "Job alert, not an application" : PROPOSED_STATUS_LABEL[stage] ?? "Ambiguous recruitment update",
       category,
-      createdAt: formatStamp(row.created_at) ?? "",
+      listings,
+      timing: mailTiming(row),
     }];
   });
   const applications = (applicationRows ?? []).map((row) => {
@@ -296,5 +317,5 @@ function formatStamp(value: string | null) {
     timeZone: "Asia/Kolkata",
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(date);
+  }).format(date) + " IST";
 }

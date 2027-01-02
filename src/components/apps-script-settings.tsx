@@ -1,5 +1,7 @@
 "use client";
 
+import { MailTiming } from "@/components/mail-timing";
+import type { mailTiming } from "@/lib/mail/rounds";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { confirmMailReview } from "@/app/dashboard/actions";
@@ -12,7 +14,8 @@ type PendingUpdate = {
   role: string;
   proposedStatus: string;
   category: string;
-  createdAt: string;
+  listings?: { company: string; title: string; location: string; applyUrl: string; publishedAt: string; source: string }[];
+  timing: ReturnType<typeof mailTiming>;
 };
 
 type OwnedApplication = {
@@ -99,7 +102,7 @@ export function AppsScriptSettings({
       <h2 className="text-lg font-semibold">Background tracking (Apps Script)</h2>
       <p className="mt-2 text-sm leading-6 text-muted">
         Optional and free. The script runs in your Google account, reads recruiting mail only, and sends a short subject and snippet.
-        Direct Gmail authorization is a separate private preview. A credential alone does not verify a mailbox sync.
+        This is separate from direct Gmail authorization. A credential by itself does not verify a mailbox sync.
       </p>
       {!storageReady ? <p className="mt-2 text-sm text-warn">Recruitment email storage is not ready yet.</p> : null}
       <div className="mt-3 space-y-2 text-sm">
@@ -142,17 +145,41 @@ export function AppsScriptSettings({
         <p className="mt-1 text-sm text-muted">Outgoing reminder delivery is separate and does not use this mailbox credential.</p>
       </div>
       <div className="mt-4">
+        <h3 className="text-sm font-semibold">Private job alerts</h3>
+        <p className="mt-2 text-sm text-muted">Alerts extracted from your mailbox stay on your account. They are not added to the shared catalog and they do not mark a job as applied.</p>
+        {pending.filter((item) => item.category === "job_alert").length === 0 ? (
+          <p className="mt-2 text-sm text-muted">No job alerts are saved from this mailbox.</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-rule border border-rule">
+            {pending.filter((item) => item.category === "job_alert").map((item) => (
+              <li key={item.id} className="px-3 py-3 text-sm">
+                <p className="text-ink">{item.subject}</p>
+                <p className="text-[13px] text-muted">{item.proposedStatus}</p>
+                {(item.listings ?? []).map((listing) => (
+                  <p key={listing.applyUrl || listing.title} className="mt-1 text-[13px] text-muted">
+                    {[listing.title, listing.company, listing.location].filter(Boolean).join(" · ") || "Listing details were not stated"}
+                    {listing.publishedAt ? ` · Posted ${listing.publishedAt}` : ""}
+                    {listing.source ? ` · ${listing.source}` : ""}
+                    {listing.applyUrl ? <> · <a className="underline" href={listing.applyUrl} target="_blank" rel="noopener noreferrer">Original posting</a></> : null}
+                  </p>
+                ))}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="mt-4">
         <h3 className="text-sm font-semibold">Review pending updates</h3>
-        {pending.length === 0 ? (
+        {pending.filter((item) => item.category !== "job_alert").length === 0 ? (
           <p className="mt-2 text-sm text-muted">No Apps Script updates are waiting for review.</p>
         ) : (
           <ul className="mt-2 divide-y divide-rule border border-rule">
-            {pending.map((item) => (
+            {pending.filter((item) => item.category !== "job_alert").map((item) => (
               <li key={item.id} className="px-3 py-3 text-sm">
                 <p className="text-ink">{item.company}</p>
                 <p className="text-[13px] text-muted">{item.role}</p>
                 <p className="text-[13px] text-muted">Proposed status: {item.proposedStatus}</p>
-                <p className="text-[13px] text-muted">{item.category} · {item.createdAt}</p>
+                <MailTiming timing={item.timing} />
                 {applications.length === 0 ? (
                   <p className="mt-2 text-[13px] text-muted">Save an application before confirming a match. This does not create one.</p>
                 ) : (

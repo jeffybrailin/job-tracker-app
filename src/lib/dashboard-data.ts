@@ -1,3 +1,5 @@
+import { receiptLabel, senderDomain } from "@/lib/mail/recruiting";
+import { storedRejection } from "@/lib/mail/schedule-excerpt";
 import { connection } from "next/server";
 import { cache } from "react";
 import { redirect } from "next/navigation";
@@ -5,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { needsHistoryReview, needsSubmissionReview } from "@/lib/application-status";
 import { EXPERIENCE_BANDS, mapJob } from "@/lib/jobs";
 import { BOARD_PROVIDERS, IT_TITLE_EXCLUSIONS, itTitleFilter, normalizeItFamily, normalizeItLevel, normalizeProvider } from "@/lib/it-discovery";
-import { freshnessWindow, publicationSince } from "@/lib/health";
+import { discoveryWindowKind, freshnessWindow, publicationSince } from "@/lib/health";
 import { followedOrgUpdates, savedClosingSoon } from "@/lib/home-queues";
 import { categoryTypes, defaultCityForCategory, FUNDING_TYPES, RESEARCH_FIELD_TAGS, type ExploreCategory } from "@/lib/opportunity";
 import { emptyLinks, parseLinks } from "@/lib/profile";
@@ -118,6 +120,8 @@ export type JobSearch = {
   itLevel?: string;
   provider?: string;
   verified?: string;
+  company?: string;
+  direct?: string;
 };
 
 function searchToken(value: string | undefined) {
@@ -182,6 +186,14 @@ export async function searchJobs(query: JobSearch = {}) {
   }
   const provider = normalizeProvider(query.provider);
   if (provider) request = request.eq("source_ats", provider);
+  const company = searchToken(query.company);
+  if (company) request = request.ilike("company", `%${company}%`);
+  if (query.direct === "employer") {
+    request = request.in("source_ats", [
+      "greenhouse", "lever", "ashby", "smartrecruiters", "workable",
+      "teamtailor", "recruitee", "personio", "official_page", "jsonld", "career-site",
+    ]);
+  }
   if (category === "it") {
     request = request.or(itTitleFilter(normalizeItFamily(query.itFamily)));
     for (const excluded of IT_TITLE_EXCLUSIONS) request = request.not("title", "ilike", `%${excluded}%`);
@@ -218,13 +230,27 @@ export async function searchJobs(query: JobSearch = {}) {
   if (query.verified === "7d") {
     request = request.eq("verification_status", "verified_source").gte("health_checked_at", new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString());
   }
-  const window = freshnessWindow(query.freshness || "active", now);
-  const publishedSince = publicationSince(query.freshness || "active", now);
-  if (publishedSince) {
-    request = request.gte("published_at", publishedSince);
+  const freshness = query.freshness || "active";
+  const discoveredAs = discoveryWindowKind(freshness);
+  const window = freshnessWindow(discoveredAs || freshness, now);
+  const publishedSince = discoveredAs ? null : publicationSince(freshness, now);
+  const updates = freshness === "updates";
+  const until = new Date(now).toISOString();
+  if (updates) {
+    const since = publicationSince("24h", now);
+    const recent = (column: string) => `and(${column}.gte.${since},${column}.lte.${until})`;
+    request = request.or([
+      recent("published_at"), recent("discovered_at"),
+      `and(discovered_at.is.null,created_at.gte.${since},created_at.lte.${until})`,
+    ].join(","));
+  } else if (discoveredAs) {
+    const since = publicationSince(discoveredAs, now);
+    if (since) request = request.gte("discovered_at", since).lte("discovered_at", until);
+  } else if (publishedSince) {
+    request = request.gte("published_at", publishedSince).lte("published_at", until);
   }
   const availabilityHides = query.availability === "closed" || query.availability === "expired" || query.availability === "paused";
-  if ((category === "for-you" || (category === "it" && window.stale === "hide")) && !query.availability) {
+  if ((updates || category === "for-you" || (category === "it" && window.stale === "hide")) && !query.availability) {
     request = request
       .not("listing_status", "in", "(closed,expired,removed)")
       .or("availability_state.is.null,availability_state.not.in.(closed,expired,paused)");
@@ -459,7 +485,7 @@ export async function loadDesk(userId: string) {
     supabase
       .from("email_events")
       .select(
-        "id, application_id, agent_trace_json, subject, detected_company, detected_role, classified_stage, action_required, deadline_at, confidence_score, created_at",
+        "id, application_id, agent_trace_json, subject, sender, raw_snippet, detected_company, detected_role, classified_stage, action_required, deadline_at, confidence_score, created_at",
       )
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
@@ -509,7 +535,7 @@ export async function loadDesk(userId: string) {
   for (const row of events.data ?? []) {
     if (row.application_id && !companyByApp.has(row.application_id)) {
       companyByApp.set(row.application_id, {
-        company: row.detected_company,
+        company: receiptLabel(row),
         role: row.detected_role,
       });
     }
@@ -540,10 +566,10 @@ export async function loadDesk(userId: string) {
     id: row.id,
     fromGmail: ["apps_script","gmail_oauth"].includes(row.agent_trace_json?.source??""),
     subject: row.subject,
-    company: row.detected_company,
+    company: receiptLabel(row) || senderDomain(row.sender) || "Company not confirmed",
     role: row.detected_role,
-    stage: row.classified_stage,
-    action: row.action_required,
+    stage: storedRejection(row) ? "rejected" : row.classified_stage,
+    action: storedRejection(row) ? "No reply required." : row.action_required,
     deadline: row.deadline_at,
     confidence: row.confidence_score,
     created_at: row.created_at,
