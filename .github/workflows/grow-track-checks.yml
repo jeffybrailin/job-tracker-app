@@ -48,6 +48,7 @@ jobs:
           GROW_TRACK_DISPOSABLE_DB: 'true'
           GROW_TRACK_FIXTURE_CONTAINER_ID: ${{ job.services.postgres.id }}
           REMINDER_QUEUE_RESTART: '1'
+          GROW_TRACK_RECOVERY_DRILL: 'true'
         run: npm run test:reminder-db
       - run: npm run build
       - name: Install Chromium
