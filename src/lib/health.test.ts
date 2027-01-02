@@ -132,7 +132,9 @@ describe("opportunity health", () => {
     assert.equal(freshnessWindow("older", now).stale, "only");
     assert.equal(freshnessWindow("any", now).stale, "include");
     assert.equal(publicationSince("active", now), null);
-    assert.equal(publicationSince("today", Date.parse("2026-12-27T15:04:00.000Z")), "2026-12-27T00:00:00.000Z");
+    assert.equal(publicationSince("today", Date.parse("2026-12-27T15:04:00.000Z")), "2026-12-26T18:30:00.000Z");
+    assert.equal(publicationSince("today", Date.parse("2027-01-01T18:29:59Z")), "2026-12-31T18:30:00.000Z");
+    assert.equal(publicationSince("today", Date.parse("2027-01-01T18:30:00Z")), "2027-01-01T18:30:00.000Z");
     assert.equal(publicationSince("24h", Date.parse("2026-12-27T15:04:00.000Z")), "2026-12-26T15:04:00.000Z");
     assert.equal(sourceProvenance({ sourceAts: "greenhouse", verificationStatus: "verified_source", organizationType: "employer" }), "Authorized job provider");
     assert.equal(sourceProvenance({ sourceAts: "official_page", verificationStatus: "verified_source", organizationType: "university" }), "Official university announcement");

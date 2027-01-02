@@ -89,16 +89,12 @@ async function LiveJobs({
       return [job.id, lines.slice(0, 3)];
     }),
   );
-  const storedToday = jobs.filter((job) => {
-    const discovered = Date.parse(job.discovered_at || "");
-    return !Number.isNaN(discovered) && now - discovered < 24 * 60 * 60 * 1000;
-  }).length;
   const statuses = Object.fromEntries([...tracked].map(([id, row]) => [id, row.status]));
   const applicationIds = Object.fromEntries([...tracked].map(([id, row]) => [id, row.applicationId]));
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-      <ExploreIntro storedToday={storedToday} />
+      <ExploreIntro />
       <div className="mt-6">
         <LiveJobsBoard
           jobs={jobs}

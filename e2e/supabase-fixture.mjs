@@ -24,7 +24,7 @@ const tables = {
   jobs: [baseJob,
     { ...baseJob, id: closedId, external_id: "fixture:closed", title: "Closed Research Role", description_snippet: "Study ecology and land use.", availability_state: "closed", listing_status: "closed" },
     { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000033", external_id: "fixture:security", title: "Cybersecurity Engineer", company: "Secure Fixture", source_ats: "lever" },
-    { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000034", external_id: "fixture:sales", title: "Software Sales Executive", company: "Sales Fixture" },
+    { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000034", published_at: null, external_id: "fixture:sales", title: "Software Sales Executive", company: "Sales Fixture" },
     { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000035", external_id: "fixture:intern", title: "Summer Research Intern", company: "Example Institute", country: "Switzerland", location: "Geneva, Switzerland", city: null, opportunity_type: "research_internship", eligibility_for_india: "stated_open", official_source_url: "https://careers.example.org/interns/summer", duration_text: "8 weeks", funding_details: "Stipend stated by the institute", accommodation_support: "not stated", travel_support: "not stated", application_deadline: "2027-03-01T00:00:00.000Z", organization_id: startupId },
     { ...baseJob, id: "c0ffee00-0000-4000-8000-000000000036", external_id: "fixture:restricted", title: "Restricted Fellowship", company: "Example Institute", country: "Switzerland", location: "Zurich, Switzerland", city: null, opportunity_type: "fellowship", eligibility_for_india: "stated_restricted", official_source_url: "https://careers.example.org/fellowships/restricted", duration_text: "10 weeks", funding_details: null, application_deadline: "2027-02-01T00:00:00.000Z" },
   ],
@@ -79,6 +79,12 @@ function orTerms(expression) {
 function matches(row, field, expr) {
   if (field === "or") {
     return orTerms(expr).some((term) => {
+      if (term.startsWith("and(")) {
+        return orTerms(term.slice(3)).every((part) => {
+          const dot = part.indexOf(".");
+          return dot > 0 && matches(row, part.slice(0, dot), part.slice(dot + 1));
+        });
+      }
       const split = term.indexOf(".");
       return split > 0 && matches(row, term.slice(0, split), term.slice(split + 1));
     });

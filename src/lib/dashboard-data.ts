@@ -222,11 +222,20 @@ export async function searchJobs(query: JobSearch = {}) {
   }
   const window = freshnessWindow(query.freshness || "active", now);
   const publishedSince = publicationSince(query.freshness || "active", now);
-  if (publishedSince) {
-    request = request.gte("published_at", publishedSince);
+  const updates = query.freshness === "updates";
+  const until = new Date(now).toISOString();
+  if (updates) {
+    const since = publicationSince("24h", now);
+    const recent = (column: string) => `and(${column}.gte.${since},${column}.lte.${until})`;
+    request = request.or([
+      recent("published_at"), recent("discovered_at"),
+      `and(discovered_at.is.null,created_at.gte.${since},created_at.lte.${until})`,
+    ].join(","));
+  } else if (publishedSince) {
+    request = request.gte("published_at", publishedSince).lte("published_at", until);
   }
   const availabilityHides = query.availability === "closed" || query.availability === "expired" || query.availability === "paused";
-  if ((category === "for-you" || (category === "it" && window.stale === "hide")) && !query.availability) {
+  if ((updates || category === "for-you" || (category === "it" && window.stale === "hide")) && !query.availability) {
     request = request
       .not("listing_status", "in", "(closed,expired,removed)")
       .or("availability_state.is.null,availability_state.not.in.(closed,expired,paused)");

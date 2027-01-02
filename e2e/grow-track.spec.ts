@@ -200,6 +200,7 @@ test("internships, startups, copilot, resume versions, and match explanations", 
       await expect(page.getByRole("link", { name: "Deadline calendar" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
       await page.goto("/dashboard/live-jobs");
+      await page.getByText("Filters", { exact: true }).click();
       await expect(page.getByRole("link", { name: "Verified recently" })).toBeVisible();
       await expect(page.getByRole("link", { name: "Fresher-friendly" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
@@ -244,9 +245,14 @@ test("IT-first Explore exposes source health and filters across the stored catal
   await expect(page.getByText("Platform Engineer", { exact: true })).toBeVisible();
   await expect(page.getByText("Cybersecurity Engineer", { exact: true })).toBeVisible();
   await expect(page.getByText("Software Sales Executive", { exact: true })).toHaveCount(0);
+  await page.getByText("Filters", { exact: true }).click();
+  await page.getByRole("link", { name: "Worldwide →" }).click();
+  await expect(page).toHaveURL(/freshness=updates/);
+  await expect(page.getByText("Software Sales Executive", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Reset", exact: true }).click();
   await page.getByText("Job source connections", { exact: true }).click();
   await expect(page.getByText("1 healthy / 1 enabled boards", { exact: true })).toBeVisible();
-  await page.getByText("More filters", { exact: true }).click();
+  await page.getByText("Filters", { exact: true }).click();
   await page.getByLabel("IT specialization").selectOption("security");
   await page.getByRole("combobox", { name: "Source", exact: true }).selectOption("lever");
   await page.getByRole("combobox", { name: "Availability", exact: true }).selectOption("confirmed");
@@ -254,7 +260,9 @@ test("IT-first Explore exposes source health and filters across the stored catal
   await expect(page.getByText("Cybersecurity Engineer", { exact: true })).toBeVisible();
   await expect(page.getByText("Platform Engineer", { exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Reset", exact: true }).click();
+  await page.getByText("Filters", { exact: true }).click();
   await page.getByRole("link", { name: "Fresh today" }).click();
+  await expect(page.getByLabel("Quick filters")).toBeHidden();
   await expect(page).toHaveURL(/freshness=today/);
   await expect(page.getByText(/Published \d{4}-\d{2}-\d{2}/).first()).toBeVisible();
   await page.getByRole("link", { name: "Reset", exact: true }).click();

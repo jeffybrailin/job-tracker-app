@@ -131,8 +131,31 @@ export function LiveJobsBoard({
           <Button type="submit" className="min-w-0 flex-1 px-2">Search</Button>
           <Link href="/dashboard/live-jobs" className="inline-flex h-10 shrink-0 items-center rounded-lg border border-rule px-3 text-sm text-muted">Reset</Link>
         </div>
-        <details className="col-span-full border-t border-rule pt-3" open={Boolean(filters.itFamily || filters.itLevel || filters.experience || filters.freshness !== "active" || filters.sort !== "published" || filters.provider || filters.availability || filters.country || filters.field || filters.funding || filters.eligibility || filters.degree || filters.duration || filters.stipend || filters.arrangement || filters.deadline || filters.starts) || undefined}>
-          <summary className="cursor-pointer text-sm font-medium text-muted">More filters</summary>
+        <details className="col-span-full min-w-0 border-t border-rule pt-3">
+          <summary className="cursor-pointer text-sm font-medium text-muted">Filters{[filters.itFamily, filters.itLevel, filters.experience, filters.freshness !== "active", filters.sort !== "published", filters.provider, filters.availability, filters.country, filters.field, filters.funding, filters.eligibility, filters.degree, filters.duration, filters.stipend, filters.arrangement, filters.deadline, filters.starts, filters.verified, filters.paid, filters.outside].some(Boolean) && " · Active"}</summary>
+          <p className="mt-2 text-sm text-muted">Latest updates across all categories in the past 24 hours</p>
+          <div className="mt-2 flex flex-wrap gap-4 text-sm font-medium text-ink">
+            <Link className="hover:underline" href="/dashboard/live-jobs?category=all&city=india&freshness=updates&sort=discovered">India →</Link>
+            <Link className="hover:underline" href="/dashboard/live-jobs?category=all&city=all&freshness=updates&sort=discovered">Worldwide →</Link>
+          </div>
+          <nav aria-label="Quick filters" className="my-4 flex flex-wrap gap-2">
+            {QUICK_FILTERS.map((item) => {
+              const active = quickActive(filters, item.patch);
+              return (
+                <Link
+                  key={item.label}
+                  href={quickHref(filters, item.patch)}
+                  aria-current={active ? "page" : undefined}
+                  className={`shrink-0 rounded-full px-3 py-2 text-xs font-medium ${active ? "bg-primary text-on-primary" : "border border-rule bg-card text-muted hover:border-primary"}`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+          <p className="text-xs text-muted">LinkedIn listings are separate from this catalog.{" "}
+            <a target="_blank" rel="noopener noreferrer" className="underline" href={`https://www.linkedin.com/jobs/search/?${new URLSearchParams({keywords: filters.q || "", location: filters.city === "india" ? "India" : filters.city === "all" ? filters.country || "Worldwide" : filters.city, f_TPR: "r86400"})}`}>Search LinkedIn · past 24 hours ↗</a>
+          </p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {category === "it" ? <>
           <label className="min-w-0 text-sm text-ink">IT specialization
@@ -158,7 +181,8 @@ export function LiveJobsBoard({
         <label className="min-w-0 text-sm text-ink">Freshness
           <select name="freshness" defaultValue={filters.freshness || "active"} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
             <option value="active">Active</option>
-            <option value="today">Published today</option>
+            <option value="updates">Published or added in 24 hours</option>
+            <option value="today">Published today (IST)</option>
             <option value="24h">Published in the last 24 hours</option>
             <option value="3d">Published in the last 3 days</option>
             <option value="7d">Published in the last 7 days</option>
@@ -252,25 +276,12 @@ export function LiveJobsBoard({
           </div>
         </details>
       </form>
-      <nav aria-label="Quick filters" className="my-4 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap">
-        {QUICK_FILTERS.map((item) => {
-          const active = quickActive(filters, item.patch);
-          return (
-            <Link
-              key={item.label}
-              href={quickHref(filters, item.patch)}
-              aria-current={active ? "page" : undefined}
-              className={`shrink-0 rounded-full px-3 py-2 text-xs font-medium ${active ? "bg-primary text-on-primary" : "border border-rule bg-card text-muted hover:border-primary"}`}
-            >
-              {item.label}
-            </Link>
-          );
-        })}
-      </nav>
       <div className="mt-4 flex items-center justify-between">
         <h2 className="text-lg font-bold">{total.toLocaleString("en-IN")} {total === 1 ? "opportunity" : "opportunities"}</h2>
         {pages > 1 && <span className="text-sm text-muted">Page {page} of {pages}</span>}
       </div>
+      {filters.freshness === "today" && <p className="mt-2 text-sm text-muted">Published today starts at midnight IST. Jobs without a publication date are excluded.{filters.availability === "confirmed" && " Only openings verified within 7 days are included."}</p>}
+      {filters.freshness === "updates" && <p className="mt-2 text-sm text-muted">Published by employers or first added to Grow Track in the past 24 hours.</p>}
       {category === "for-you" && !forYouReady ? (
         <p className="mt-3 rounded-[10px] border border-rule bg-card px-4 py-4 text-sm text-muted">
           Add skills, research interests, or preferred roles on your profile. For you only uses details you choose to enter.
@@ -489,7 +500,7 @@ function calendarDay(value: string | null | undefined) {
   if (!value) return null;
   const parsed = Date.parse(value);
   if (Number.isNaN(parsed)) return null;
-  return new Date(parsed).toISOString().slice(0, 10);
+  return new Date(parsed + 330 * 60_000).toISOString().slice(0, 10);
 }
 
 function timingFacts(job: Job) {

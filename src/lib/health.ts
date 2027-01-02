@@ -384,9 +384,8 @@ export function sourceProvenance(input: {
 
 export function publicationSince(kind: string, now: number): string | null {
   if (kind === "today") {
-    const start = new Date(now);
-    start.setUTCHours(0, 0, 0, 0);
-    return start.toISOString();
+    const istOffset = 330 * 60_000;
+    return new Date(Math.floor((now + istOffset) / DAY) * DAY - istOffset).toISOString();
   }
   return freshnessWindow(kind, now).since;
 }
