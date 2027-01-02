@@ -105,11 +105,13 @@ export async function POST(request: Request) {
   let model = "local";
   const providers = providerOrder(body?.ai_consent, body?.ai_provider, "configured");
   if (providers.length) {
-    const source = [...answer.paragraphs, ...answer.items].join("\n").slice(0, 6000);
+    // Keep the local selection disclaimer in the UI, outside the rewrite input.
+    const notes = task === "explain_job" ? answer.paragraphs.slice(0, 1) : answer.paragraphs;
+    const source = [...notes, ...answer.items].join("\n").slice(0, 6000);
     const result = await generate(providers,
-      'Rephrase only the supplied notes. Return JSON {"paragraphs":["..."]}. Do not add eligibility, a guarantee, an employer, a skill, or a date that is not in the notes.',
+      'Rephrase only the supplied notes in one to three short paragraphs under 400 characters each. Omit disclaimers and predictions. Return JSON {"paragraphs":["..."]}. Do not add eligibility, a guarantee, an employer, a skill, or a date that is not in the notes.',
       source, parsed => acceptCopilotRewrite(parsed.paragraphs, source),
-      undefined, undefined, reason => { fallbackReason = reason; });
+      undefined, undefined, reason => { fallbackReason = reason; }, "career-notes");
     if (result) {
       wording = result.value;
       model = result.provider;

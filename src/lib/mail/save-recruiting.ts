@@ -1,6 +1,6 @@
 import { safeRecruitingExcerpt } from "./schedule-excerpt";
 import { cancelled, roundName, roundTime } from "./rounds";
-import { planRecruitingUpdate, type TrackedApplication } from "./recruiting";
+import { historicalMatch, planRecruitingUpdate, type TrackedApplication } from "./recruiting";
 import type { IngestMessage } from "./ingest-auth";
 import type { createAdminClient } from "@/lib/supabase/admin";
 
@@ -158,6 +158,8 @@ export async function saveRecruitingMessages(admin: ReturnType<typeof createAdmi
     results.push({ message_id: message.message_id, disposition });
   }
 
+  // Recheck older receipts when new applications have been tracked since import.
+  if (tracked.length && tracked.length < 500) await reconcileRecruitingHistory(admin, userId, tracked).catch(() => null);
   return results;
 }
 
@@ -177,4 +179,37 @@ function toTracked(row: {
     company: job?.company || row.manual_company || "",
     title: job?.title || row.manual_title || "",
   };
+}
+
+export async function reconcileRecruitingHistory(
+  client: ReturnType<typeof createAdminClient>,
+  userId: string,
+  known?: TrackedApplication[],
+) {
+  let apps = known;
+  if (!apps) {
+    const {data, error} = await client.from("applications")
+      .select("id, status, notes, manual_company, manual_title, jobs ( company, title )")
+      .eq("user_id",userId).is("removed_at",null).limit(500);
+    if (error || !data || data.length >= 500) throw new Error("Incomplete application data");
+    apps = data.map(toTracked);
+  }
+  const {data, error} = await client.from("email_events")
+    .select("id, detected_company, detected_role, confidence_score, agent_trace_json")
+    .eq("user_id",userId).is("application_id",null).not("external_message_id","is",null)
+    .gte("confidence_score",90).order("created_at",{ascending:false}).limit(200);
+  if (error || !data) throw new Error("Could not read recruitment records");
+  const groups = new Map<string,string[]>();
+  for (const event of data) {
+    const id = historicalMatch(event, apps);
+    if (id) groups.set(id, [...(groups.get(id) ?? []), event.id]);
+  }
+  let count = 0;
+  for (const [id,ids] of [...groups].slice(0, 12)) {
+    const result = await client.from("email_events").update({application_id:id})
+      .eq("user_id",userId).is("application_id",null).in("id",ids).select("id");
+    if (result.error) throw new Error("Could not save matches");
+    count += result.data?.length ?? 0;
+  }
+  return count;
 }

@@ -24,7 +24,7 @@ async function Overview() {
   const { user } = await requireUser();
   const now = await requestTime();
   const [desk, jobs, profile, queues, activity, arrivals] = await Promise.all([
-    loadDesk(user.id),
+    loadDesk(user.id, true),
     loadJobs(),
     loadProfile(user.id),
     loadHomeQueues(user.id, now),
@@ -36,7 +36,7 @@ async function Overview() {
   const showSetup = !student || (student.onboardingStatus === "" && !guided);
   const drops = jobs.filter((job) => !job.is_stale && !["closed", "expired", "removed"].includes(job.listing_status) && !["closed", "expired", "removed"].includes(job.availability_state ?? "")).slice(0, 5);
   const recommended = guided && student
-    ? (await searchJobs({
+    ? (await searchJobs({ skipCount: true,
         q: student.skills.slice(0, 3).join(" or ") || student.preferredRoles[0] || student.lookingFor[0] || "",
         category: "for-you",
         city: "all",

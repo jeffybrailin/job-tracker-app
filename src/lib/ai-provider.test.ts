@@ -120,3 +120,16 @@ test("AI import preserves Resume Studio contact, certification and achievement e
   assert.deepEqual(result.resume.certifications, ["SQL Fundamentals"]);
   assert.deepEqual(result.resume.achievements, ["College coding contest"]);
 });
+
+test("Groq coach requests strict paragraphs and still rejects unsupported claims", async () => {
+  for (const line of ["Practice SQL.", "You are eligible"]) {
+    const result = await generate(["groq"], "edit", "Practice SQL.",
+      p => acceptCopilotRewrite(p.paragraphs, "Practice SQL."), keys, async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        if (!body.response_format.json_schema?.strict ||
+            body.response_format.json_schema.schema.required[0] !== "paragraphs") throw new Error("Missing strict schema");
+        return groq({ paragraphs: [line] });
+      }, undefined, "career-notes");
+    assert.equal(result?.provider, line === "Practice SQL." ? "groq" : undefined);
+  }
+});

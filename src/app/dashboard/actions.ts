@@ -1,5 +1,6 @@
 "use server";
 
+import { reconcileRecruitingHistory } from "@/lib/mail/save-recruiting";
 import { storedRejection } from "@/lib/mail/schedule-excerpt";
 import { lookup } from "node:dns/promises";
 import { revalidatePath } from "next/cache";
@@ -1487,4 +1488,12 @@ export async function signOut() {
   const supabase = await createClient();
   await supabase.auth.signOut();
   redirect("/");
+}
+
+export async function matchStoredMail() {
+  const {supabase,user} = await requireActionUser();
+  const count = await reconcileRecruitingHistory(supabase,user.id).catch(() => null);
+  revalidatePath("/dashboard/settings");
+  revalidatePath("/dashboard");
+  redirect("/dashboard/settings?notice=" + (count === null ? "match-error" : "matched&linked=" + count));
 }

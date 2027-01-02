@@ -13,7 +13,7 @@ export default function CopilotPage() {
 
 async function Copilot() {
   await requireUser();
-  const catalog = await searchJobs({ page: 1, pageSize: 20, city: "all", freshness: "active", category: "for-you" });
+  const catalog = await searchJobs({ skipCount: true, page: 1, pageSize: 20, city: "all", freshness: "active", category: "for-you" });
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
       <PageHeader
