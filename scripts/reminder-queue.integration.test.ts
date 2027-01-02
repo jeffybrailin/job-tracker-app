@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import pg from "pg";
+import { assertDisposableDatabase, requireFixtureContainerId } from "./disposable-db-guard.ts";
 import { runReminderBatch } from "../src/lib/reminder-batch.ts";
 import { createSqlReminderQueue, type ReminderSqlExecutor } from "../src/lib/reminder-queue-sql.ts";
 
@@ -21,6 +22,8 @@ if (!url) {
   console.log("SKIPPED reminder queue integration: DATABASE_URL is not set");
   process.exit(0);
 }
+
+assertDisposableDatabase(url, process.env.GROW_TRACK_DISPOSABLE_DB);
 
 function executor(client: InstanceType<typeof Client>): ReminderSqlExecutor {
   return {
@@ -117,10 +120,10 @@ async function expectDenied(client: InstanceType<typeof Client>, userId: string,
 }
 
 async function restartDisposablePostgres() {
-  const listed = await exec("docker", ["ps", "--format", "{{.ID}}\t{{.Image}}\t{{.Ports}}"]);
-  const line = listed.stdout.split(/\r?\n/).find((item) => item.includes("5432") && item.toLowerCase().includes("postgres"));
-  if (!line) throw new Error("disposable postgres container was not found");
-  await exec("docker", ["restart", line.split("\t")[0]]);
+  const fixtureId = requireFixtureContainerId(process.env.GROW_TRACK_FIXTURE_CONTAINER_ID);
+  const inspected = await exec("docker", ["inspect", "--format", "{{.Config.Image}}", fixtureId]);
+  if (!/^postgres(?::|@|$)/.test(inspected.stdout.trim())) throw new Error("selected fixture is not a Postgres container");
+  await exec("docker", ["restart", fixtureId]);
   const deadline = Date.now() + 30_000;
   let last: unknown = new Error("postgres did not return");
   while (Date.now() < deadline) {

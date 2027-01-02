@@ -1,3 +1,4 @@
+import { assertDisposableDatabase, requireFixtureContainerId } from "../../scripts/disposable-db-guard.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -230,3 +231,18 @@ function sampleJob(patch: Partial<Job>): Job {
     ...patch,
   };
 }
+
+
+it("production database URLs cannot enter destructive integration fixtures", () => {
+  const safe = "postgres://postgres:fixture@127.0.0.1:5432/reminder_queue";
+  assert.equal(assertDisposableDatabase(safe, "true").hostname, "127.0.0.1");
+  for (const blocked of [
+    "postgres://postgres:fixture@db.example.invalid:5432/reminder_queue",
+    "postgres://postgres:fixture@localhost:5432/postgres",
+    "postgres://postgres:fixture@localhost:5432/reminder_queue?host=db.example.invalid",
+    "postgres://postgres:fixture@localhost/reminder_queue"
+  ]) assert.throws(() => assertDisposableDatabase(blocked, "true"), /Refusing database integration test/);
+  assert.throws(() => assertDisposableDatabase(safe, undefined), /Refusing database integration test/);
+  assert.throws(() => requireFixtureContainerId("postgres"), /explicitly selected/);
+  assert.equal(requireFixtureContainerId("123456abcdef"), "123456abcdef");
+});

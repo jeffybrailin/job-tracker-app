@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import pg from "pg";
+import { assertDisposableDatabase } from "./disposable-db-guard.ts";
 
 const { Client } = pg;
 const url = process.env.DATABASE_URL ?? "";
@@ -15,6 +16,8 @@ if (!url) {
   console.log("SKIPPED account isolation: DATABASE_URL is not set");
   process.exit(0);
 }
+
+assertDisposableDatabase(url, process.env.GROW_TRACK_DISPOSABLE_DB);
 
 function denied(error: unknown) {
   return Boolean(error && typeof error === "object" && "code" in error && error.code === "42501");
@@ -77,7 +80,35 @@ async function main() {
   const files = readdirSync("supabase/migrations").filter((name) => name.endsWith(".sql")).sort();
   for (const file of files) {
     try {
+      if (file === "20270102133000_restrict_auto_rls_trigger_execute.sql") {
+        // Model the platform-owned event trigger in this disposable database.
+        // Limit the test stub to the isolated probe table.
+        await admin.query(`
+          create function public.rls_auto_enable() returns event_trigger language plpgsql security definer
+          set search_path=pg_catalog,public as $$
+          begin
+            if to_regclass('public.gt_rls_trigger_probe') is not null then
+              alter table public.gt_rls_trigger_probe enable row level security;
+            end if;
+          end $$;
+          create event trigger ensure_rls on ddl_command_end when tag in ('CREATE TABLE')
+          execute function public.rls_auto_enable();
+          grant execute on function public.rls_auto_enable() to PUBLIC, anon, authenticated;
+        `);
+      }
       await admin.query(readFileSync(`supabase/migrations/${file}`, "utf8"));
+      if (file === "20270102133000_restrict_auto_rls_trigger_execute.sql") {
+        const grants = await admin.query(`
+          select has_function_privilege('anon','public.rls_auto_enable()','EXECUTE') as anon_execute,
+            has_function_privilege('authenticated','public.rls_auto_enable()','EXECUTE') as authenticated_execute
+        `);
+        assert.equal(grants.rows[0].anon_execute, false);
+        assert.equal(grants.rows[0].authenticated_execute, false);
+        await admin.query("create table public.gt_rls_trigger_probe (id int)");
+        const enabled = await admin.query("select relrowsecurity from pg_class where oid='public.gt_rls_trigger_probe'::regclass");
+        assert.equal(enabled.rows[0].relrowsecurity, true);
+        await admin.query("drop table public.gt_rls_trigger_probe");
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "migration failed";
       throw new Error(`${file}: ${message}`);
