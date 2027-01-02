@@ -6,7 +6,8 @@ import { profileCorpus } from "@/lib/ats/score";
 import { useResumeVersion } from "@/app/dashboard/actions";
 import { ResumeUpload } from "@/components/resume-upload";
 import { Button } from "@/components/ui/button";
-import { resumeReadability, tailoredResumeText } from "@/lib/career-platform";
+import { ResumeDraft } from "@/components/resume-draft";
+import { resumeReadability } from "@/lib/career-platform";
 import type { GitHubData, ParsedResume, ResumeVersion, TailoredBullet } from "@/lib/types/database";
 
 type ScoreResponse = {
@@ -27,6 +28,7 @@ export type StudioJob = {
   city: string;
   experience_band: string;
   role_category: string;
+  required_skills?: string[];
   description_snippet: string | null;
 };
 
@@ -73,13 +75,14 @@ export function AtsStudio({
     setTargetCompany(job.company);
     setTargetRole(job.title);
     setJd(
-      `${job.title} at ${job.company}\n${job.city} · ${job.experience_band} · ${job.role_category}\n\n${job.description_snippet ?? ""}`,
+      `${job.title} at ${job.company}\n${job.city} · ${job.experience_band} · ${job.role_category}\n\n${job.description_snippet ?? ""}\n${job.required_skills?.length ? "Required skills: " + job.required_skills.join(", ") : ""}`,
     );
   }
 
   async function score() {
     if (pending) return;
     setPending(true);
+    setResult(null);
     setCopied("");
     try {
       const response = await fetch("/api/agents/ats-tailor", {
@@ -113,17 +116,6 @@ export function AtsStudio({
   async function copy(label: string, value: string) {
     await navigator.clipboard.writeText(value);
     setCopied(label);
-  }
-
-  function downloadResume() {
-    const text = tailoredResumeText(currentResume, result && !result.error ? { summary: result.tailored_summary, bullets: result.bullets } : undefined);
-    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "grow-track-resume.txt";
-    link.click();
-    URL.revokeObjectURL(url);
   }
 
   const markdown = result
@@ -173,7 +165,7 @@ export function AtsStudio({
           <label className="mt-4 block text-sm text-ink">
             Select a listing
             <select
-              value={selectedJob}
+              disabled={pending} value={selectedJob}
               onChange={(event) => chooseJob(event.target.value)}
               className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm"
             >
@@ -192,11 +184,11 @@ export function AtsStudio({
           </label>
           </div>
           <label className="mt-3 block text-sm">Job description
-            <textarea value={jd} onChange={(event) => { setJd(event.target.value); setResult(null); }} rows={5} placeholder="Paste the job requirements here…" className="mt-1 w-full rounded-[9px] border border-rule bg-paper px-3 py-2 text-sm leading-6" />
+            <textarea disabled={pending} maxLength={12000} value={jd} onChange={(event) => { setJd(event.target.value); setResult(null); }} rows={5} placeholder="Paste the job requirements here…" className="mt-1 w-full rounded-[9px] border border-rule bg-paper px-3 py-2 text-sm leading-6" />
           </label>
           <label className="mt-3 flex items-start gap-2 text-sm text-muted">
-            <input className="mt-1" type="checkbox" checked={assist} onChange={(event) => setAssist(event.target.checked)} />
-            Share relevant resume text and this description with Gemini for writing suggestions (optional).
+            <input className="mt-1" disabled={pending} type="checkbox" checked={assist} onChange={(event) => { setAssist(event.target.checked); setResult(null); }} />
+            Use Gemini to tailor my summary and bullets. Share resume evidence and this JD for this analysis. Leave unchecked for local tailoring.
           </label>
           <Button type="button" className="mt-4 w-full" loading={pending} disabled={!hasEvidence || jd.trim().length < 40} onClick={score}>
             Analyze resume
@@ -210,10 +202,10 @@ export function AtsStudio({
           ) : null}
         </section>
         <section aria-live="polite" className="min-w-0 rounded-2xl border border-rule bg-card p-5 lg:col-span-2">
-          <h2 className="flex items-center gap-3 text-lg font-bold"><Step>3</Step>Estimated match</h2>
-          {result && !result.error ? <p className="mt-4 text-3xl font-bold text-primary">{result.ats_score}/100</p> : null}
+          <h2 className="flex items-center gap-3 text-lg font-bold"><Step>3</Step>Profile match</h2>
+          {result && !result.error ? <p className="mt-4 text-lg font-bold text-primary">{result.ats_score}/100</p> : null}
           <p className="mt-2 text-sm text-muted">
-            {result && !result.error ? "This is Grow Track’s estimate. Only add skills you can demonstrate." : "Analyze your resume to see matching keywords, gaps and suggested edits."}
+            {result && !result.error ? "This profile estimate includes linked GitHub evidence. See the resume-only ATS comparison below." : "Analyze your resume to see matching keywords, gaps and suggested edits."}
           </p>
           {result && !result.error ? (
             <>
@@ -229,6 +221,10 @@ export function AtsStudio({
                   <span key={word} className="rounded-md bg-stale/15 px-2 py-0.5 text-xs text-stale">{word}</span>
                 ))}
               </div>
+              {assist && result.model === "local" && <p role="status" className="mt-3 text-sm text-muted">No usable AI edits returned. Local tailoring applied.</p>}
+              {hasResume && <ResumeDraft resume={currentResume} jd={jd} summary={result.tailored_summary} bullets={result.bullets} />}
+              <details open className="mt-6">
+              <summary className="cursor-pointer text-sm font-semibold">Review wording suggestions</summary>
               <h3 className="mt-6 text-base font-semibold text-ink">Suggested summary</h3>
               <p className="mt-2 text-sm leading-6">{result.tailored_summary}</p>
               <h3 className="mt-6 text-base font-semibold text-ink">Suggested bullets</h3>
@@ -243,9 +239,10 @@ export function AtsStudio({
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <Button type="button" variant="outline" size="sm" onClick={() => copy("Markdown", markdown)}>Copy Markdown</Button>
                 <Button type="button" variant="outline" size="sm" onClick={() => copy("plain text", plain)}>Copy plain text</Button>
-                <Button type="button" variant="outline" size="sm" onClick={downloadResume}>Download text resume</Button>
+
                 {copied ? <span className="text-xs text-fresh">Copied {copied}</span> : null}
               </div>
+              </details>
             </>
           ) : null}
         </section>

@@ -1,3 +1,4 @@
+import { documentMatch, groundedEdit, resumeCopy, targetTerms } from "./ats/tailoring.ts";
 import assert from "node:assert/strict";
 import { deflateRawSync } from "node:zlib";
 import { describe, it } from "node:test";
@@ -143,5 +144,32 @@ describe("career platform", () => {
     const compressed = Buffer.concat([header, fileName, stored]);
     assert.match(docxToText(compressed), /Python and SQL/);
     assert.throws(() => docxToText(zipStore("other.xml", Buffer.from("not a resume document with enough text"))), /readable document text/);
+  });
+});
+
+describe("Resume tailoring", () => {
+  it("scores actual document terms and evidence without rewarding duplicates", () => {
+    const terms = targetTerms("Required skills: Python, SQL, C++ and C#.");
+    assert.equal(documentMatch("", terms).score, 0);
+    assert.equal(documentMatch("Python SQL C++ C#", terms).score, 75);
+    assert.equal(documentMatch("- Python SQL C++ C# Python", terms).score, 100);
+    assert.equal(documentMatch("JavaScript", ["java"]).score, 0);
+    assert.equal(documentMatch("", []).score, null);
+  });
+  it("refuses invented tools, changed numbers and stripped qualifications", () => {
+    assert.equal(groundedEdit("Used SQL", "Used AWS"), false);
+    assert.equal(groundedEdit("Saved 4%", "Saved 40%"), false);
+    assert.equal(groundedEdit("Helped build API", "Build API"), false);
+    assert.equal(groundedEdit("Built a SQL parser", "Built SQL parser"), true);
+  });
+  it("prioritizes matching projects without changing the source or adding a missing skill", () => {
+    const resume = { ...emptyResume(), skills: ["Rust","Python"], projects: [
+      {name:"CLI",tech_stack:["Rust"],description:"Compiled tools"},
+      {name:"Web",tech_stack:["Python"],description:"Built APIs"},
+    ] };
+    const copy = resumeCopy(resume, ["python","aws"], {summary:"", bullets:[]});
+    assert.ok(copy.includes("Python, Rust") && copy.indexOf("Web") < copy.indexOf("CLI"));
+    assert.doesNotMatch(copy,/aws|draft/i);
+    assert.equal(resume.projects[0].name, "CLI");
   });
 });
