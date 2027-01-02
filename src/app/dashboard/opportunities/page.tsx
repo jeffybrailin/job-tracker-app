@@ -35,7 +35,7 @@ async function StudentBoard({searchParams}:{searchParams:Promise<Record<string,s
     <form className="mt-6 flex flex-wrap items-end gap-3 rounded-lg border border-rule bg-card p-4">
       <label className="min-w-40 flex-1 text-sm text-ink">Search<input name="q" defaultValue={q} maxLength={100} placeholder="Role, organizer, Chennai…" className="mt-1 block w-full rounded-md border border-rule bg-card px-3 py-2 text-ink"/></label>
       <label className="text-sm text-ink">Type<select name="kind" defaultValue={kind} className="mt-1 block rounded-md border border-rule bg-card px-3 py-2"><option value="">All types</option>{KINDS.map(k=><option key={k}>{k}</option>)}</select></label>
-      <label className="text-sm text-ink">Source<select name="source" defaultValue={source} className="mt-1 block rounded-md border border-rule bg-card px-3 py-2"><option value="">All sources</option>{SOURCES.map(s=><option key={s}>{s}</option>)}</select></label>
+      <label className="text-sm text-ink">Source<select aria-label="Source" name="source" defaultValue={source} className="mt-1 block rounded-md border border-rule bg-card px-3 py-2"><option value="">All sources</option>{SOURCES.map(s=><option key={s}>{s}</option>)}</select></label>
       <label className="flex items-center gap-2 py-2 text-sm text-ink"><input type="checkbox" name="free" value="yes" defaultChecked={free}/> No stated entry fee</label>
       <button className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-on-primary">Filter</button><Link className="py-2 text-sm text-muted" href="/dashboard/opportunities">Reset</Link>
     </form>

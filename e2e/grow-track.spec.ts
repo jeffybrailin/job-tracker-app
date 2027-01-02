@@ -546,5 +546,6 @@ test("daily discovery separates employer catalog and external portal links", asy
   await expect(quick.getByRole("link",{name:"Naukri search ↗"})).toHaveAttribute("href",/naukri\.com/);
   await quick.getByRole("link",{name:"LinkedIn selected links"}).click();
   await expect(page.getByRole("heading",{name:"Student opportunities",exact:true})).toBeVisible();
-  await expect(page.getByLabel("Source",{exact:true})).toHaveValue("LinkedIn");
+  await expect(page).toHaveURL(/\/dashboard\/opportunities\?source=LinkedIn$/);
+  await expect(page.getByRole("combobox",{name:"Source",exact:true})).toHaveValue("LinkedIn");
 });
