@@ -4,7 +4,7 @@ import { exchangeCode, fetchMailboxEmail, revokeGrant } from "@/lib/mail/gmail-a
 import { cookieOptions, makeGrant, STATE_COOKIE, verifyOAuth } from "@/lib/mail/gmail-oauth";
 
 export async function GET(request: NextRequest) {
-  const { cfg, userId, grant } = await gmailContext(request, false);
+  const { cfg, userId, grant, allowed } = await gmailContext(request, false);
   const redirect = (notice: string) => {
     const response = NextResponse.redirect(new URL("/dashboard/mail-agents?gmail=" + notice, request.nextUrl.origin), 303);
     response.headers.set("Cache-Control", "private, no-store");
@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
     if (cfg) response.cookies.set(STATE_COOKIE, "", cookieOptions(cfg, 0));
     return response;
   };
-  if (!cfg || !userId || grant) return redirect("failed");
+  if (!cfg || !userId || grant || !allowed) return redirect("failed");
   const state = verifyOAuth(cfg, request.cookies.get(STATE_COOKIE)?.value, userId, request.nextUrl.searchParams.get("state") ?? "");
   if (!state) return redirect("expired");
   if (request.nextUrl.searchParams.has("error")) return redirect("denied");

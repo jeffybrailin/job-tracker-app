@@ -415,6 +415,20 @@ test("Gmail preview panel connects, syncs and disconnects through mocked provide
   await expect(page.getByText("Gmail disconnected.", { exact: false })).toBeVisible();
 });
 
+test("public users cannot initiate restricted direct Gmail or background sync", async ({page}) => {
+  let syncs = 0;
+  await page.route("**/api/gmail/status", route => route.fulfill({json: {
+    configured:false, restricted:true, connected:false, email:null, lastSuccess:null, redirectUri:null,
+  }}));
+  await page.route("**/api/gmail/sync", route => { syncs++; return route.fulfill({status:403,json:{connected:false}}); });
+  await signIn(page);
+  await page.goto("/dashboard/mail-agents");
+  await expect(page.getByText("Direct Gmail access is currently limited to approved test accounts.", {exact:false})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Connect Gmail",exact:true})).toHaveCount(0);
+  await expect(page.getByTestId("mail-events-ready")).toBeVisible();
+  expect(syncs).toBe(0);
+});
+
 test("synced recruitment mail populates Settings and detected submissions automatically, per account",async({page,browser,request})=>{
   const seed=await request.post("http://127.0.0.1:4318/__seed_gmail_reminders");
   expect(seed.ok()).toBeTruthy();

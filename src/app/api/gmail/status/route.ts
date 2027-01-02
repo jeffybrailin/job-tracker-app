@@ -4,7 +4,7 @@ import { emptyCounters } from "@/lib/mail/gmail-oauth";
 import { createClient } from "@/lib/supabase/server";
 
 export async function GET(request: NextRequest) {
-  const { cfg, userId, grant } = await gmailContext(request, false);
+  const { cfg, userId, grant, allowed } = await gmailContext(request, false);
   if (!userId) return privateJson({ error: "Sign in required." }, 401);
   let pendingReview: number | null = null;
   try {
@@ -19,11 +19,12 @@ export async function GET(request: NextRequest) {
     pendingReview = null;
   }
   return privateJson({
-    configured: !!cfg,
+    configured: !!cfg && allowed,
+    restricted: !!cfg && !allowed,
     connected: !!grant,
     email: grant?.email ?? null,
     lastSuccess: grant?.lastSuccess ? new Date(grant.lastSuccess).toISOString() : null,
-    redirectUri: cfg?.redirectUri ?? null,
+    redirectUri: allowed ? cfg?.redirectUri ?? null : null,
     counters: grant?.counters ?? emptyCounters(),
     pendingReview,
   });

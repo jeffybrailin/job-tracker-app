@@ -38,3 +38,14 @@ Register that exact URL on the Google web client. Do not use a wildcard.
 Closing the browser stops direct sync. Apps Script can keep running on its own trigger. Google may expire a Testing refresh token after seven days. Reconnect when that happens.
 
 Synthetic tests do not prove a real mailbox sync. Public use still needs Google's restricted-scope verification before anyone other than a test user can connect.
+
+## Restricted audience on hosted builds
+
+A configured callback and credentials do not establish Google approval. Hosted
+connect, callback, and sync routes require a confirmed sign-in email in the
+server-only `GROW_TRACK_GMAIL_TEST_EMAILS` list until all applicable Google
+restricted-scope verification and security assessment requirements are satisfied.
+The public flag must remain off until then. Account history and Apps Script
+tracking are unchanged. Existing direct connections outside the approved audience
+can be disconnected, but cannot continue syncing. The public readiness endpoint
+separates public enablement from restricted testing configuration.

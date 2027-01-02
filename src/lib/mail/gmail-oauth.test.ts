@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addSyncCounts, beginOAuth, verifyOAuth, gmailConfig, GMAIL_SCOPE, makeGrant, encodeGrant, decodeGrant, syncDue, sameOrigin } from "./gmail-oauth.ts";
+import { addSyncCounts, beginOAuth, verifyOAuth, gmailConfig, gmailAudienceAllowed, GMAIL_SCOPE, makeGrant, encodeGrant, decodeGrant, syncDue, sameOrigin } from "./gmail-oauth.ts";
 import { exchangeCode, getRecruitingMessage, listRecruitingIds, refreshAccess, revokeGrant } from "./gmail-api.ts";
 import { roundTime, mailReminders } from "./rounds.ts";
 
@@ -25,6 +25,16 @@ test("preview allowlist, no production, no attacker redirect, explicit local cal
   const enabled = gmailConfig(prod, { ...base, GROW_TRACK_GMAIL_OAUTH_ENABLED: "true", GMAIL_OAUTH_REDIRECT_URI: prod + "/api/gmail/callback" });
   assert.equal(enabled?.redirectUri, prod + "/api/gmail/callback");
   assert.equal(gmailConfig("https://evil.example", { ...base, GROW_TRACK_GMAIL_OAUTH_ENABLED: "true", GMAIL_OAUTH_REDIRECT_URI: prod + "/api/gmail/callback" }), null);
+});
+
+test("deployed Gmail requires verified public approval or an exact confirmed test account", () => {
+  const pilot = { VERCEL_ENV: "production", GROW_TRACK_GMAIL_TEST_EMAILS: "owner@example.invalid" };
+  assert.equal(gmailAudienceAllowed(origin, "owner@example.invalid", true, pilot), true);
+  assert.equal(gmailAudienceAllowed(origin, "owner@example.invalid", false, pilot), false);
+  assert.equal(gmailAudienceAllowed(origin, "other@example.invalid", true, pilot), false);
+  assert.equal(gmailAudienceAllowed(origin, "owner@example.invalid", true, {VERCEL_ENV:"production"}), false);
+  assert.equal(gmailAudienceAllowed(origin, "other@example.invalid", true, {...pilot,GROW_TRACK_GMAIL_PUBLIC_VERIFIED:"true"}), true);
+  assert.equal(gmailAudienceAllowed("http://localhost:3000", "fixture@example.invalid", true, {}),true);
 });
 
 test("PKCE plus encrypted expiring state rejects cross-user, tampering, mismatched and expired state", () => {
