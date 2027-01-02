@@ -428,6 +428,12 @@ test("synced recruitment mail populates Settings and detected submissions automa
   await expect(page.getByRole("button",{name:"Add reminder"})).not.toBeVisible();
   await page.goto("/dashboard/tracker");
   await expect(page.getByRole("region",{name:"Applications detected from Gmail"})).toContainText("Fixture Employer");
+  await page.goto("/dashboard/mail-agents");
+  const mail=page.getByTestId("mail-events-ready");
+  await expect(mail).toContainText("Fixture Employer");
+  await expect(mail).toContainText("Fixture Campus");
+  await expect(mail).not.toContainText("Other Account Campus");
+  await expect(mail).toContainText("Showing the latest 50 by email date.");
   const second=await browser.newContext({baseURL:new URL(page.url()).origin});
   try{
     const other=await second.newPage();

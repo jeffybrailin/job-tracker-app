@@ -1,3 +1,5 @@
+import { readRecentMail } from "@/lib/mail/recent-query";
+import { mailReceivedAt } from "@/lib/mail/recent";
 import { mailTiming } from "@/lib/mail/rounds";
 import { receiptLabel, senderDomain } from "@/lib/mail/recruiting";
 import { storedRejection } from "@/lib/mail/schedule-excerpt";
@@ -50,9 +52,7 @@ async function ConnectionStatus() {
 async function RecentMail() {
   const {supabase,user}=await requireUser();
   const [{data,error},now]=await Promise.all([
-    supabase.from("email_events")
-      .select("id,application_id,agent_trace_json,subject,sender,raw_snippet,detected_company,detected_role,classified_stage,action_required,deadline_at,confidence_score,created_at")
-      .eq("user_id",user.id).order("created_at",{ascending:false}).limit(50),
+    readRecentMail(supabase,user.id,50),
     requestTime(),
   ]);
   if(error)return <section role="status" className="rounded-[10px] border border-rule bg-card p-5 text-sm text-muted">Recruitment updates are temporarily unavailable. Please refresh shortly.</section>;
@@ -61,10 +61,9 @@ async function RecentMail() {
     return { timing,
     id:row.id,fromGmail:["apps_script","gmail_oauth"].includes(row.agent_trace_json?.source??""),
     subject:row.subject,company:receiptLabel(row),senderHost:senderDomain(row.sender),role:row.detected_role,stage:storedRejection(row)?"rejected":row.classified_stage,
-    action:storedRejection(row)?"No reply required.":row.action_required,deadline:timing.due,confidence:row.confidence_score,created_at:row.agent_trace_json?.received_at??row.created_at,applicationId:row.application_id,
+    action:storedRejection(row)?"No reply required.":row.action_required,deadline:timing.due,confidence:row.confidence_score,created_at:mailReceivedAt(row),applicationId:row.application_id,
     } satisfies MailRow & { timing: ReturnType<typeof mailTiming>; senderHost:string };
   });
-  events.sort((a,b)=>b.created_at.localeCompare(a.created_at));
   return <MailConsole events={events} now={now}/>;
 }
 function ConnectionSkeleton() {

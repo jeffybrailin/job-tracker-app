@@ -132,6 +132,12 @@ const server = createServer(async (req, res) => {
         {id:"gmail-receipt-fixture",user_id:alpha,subject:"Fixture Employer application submitted",detected_company:"Fixture Employer",detected_role:"Graduate Engineer",classified_stage:"applied",raw_snippet:"Application submitted successfully",sender:"hr@example.invalid",application_id:null,external_message_id:"gfixture456",deadline_at:null,confidence_score:92,created_at:received,agent_trace_json:{source:"gmail_oauth",received_at:received,thread_id:"fixtureth2",requisition:"123456"}},
         {id:"gmail-other-fixture",user_id:beta,subject:"Other Account Assessment",detected_company:"Other Account Campus",detected_role:"Engineer",classified_stage:"assessment",raw_snippet:"Assessment tomorrow 3 PM IST",sender:"hr@example.invalid",application_id:null,external_message_id:"gfixture789",deadline_at:null,confidence_score:92,created_at:received,agent_trace_json:{source:"gmail_oauth",received_at:received,thread_id:"fixtureth3"}}
       ];
+      // Reproduce a backwards historical backfill: old mail gets newer
+      // insertion dates and would evict the recent receipts before sorting.
+      const older = new Date(Date.now()-60*86400000).toISOString();
+      for (let i=0;i<55;i++) examples.push({...examples[1], id:"older-backfill-"+i, subject:"Older backfill "+i,
+        detected_company:"Backfill Employer "+i, external_message_id:"backfill"+i, created_at:new Date(Date.now()+1000+i).toISOString(),
+        agent_trace_json:{source:"apps_script",received_at:older}});
       for(const example of examples)if(!tables.email_events.some(e=>e.id===example.id))tables.email_events.push(example);
       return reply({ok:true});
     }
@@ -208,6 +214,20 @@ const server = createServer(async (req, res) => {
       return reply(null, 204);
     }
     const filtered = rows.filter(filter);
+    // Model PostgREST's JSON-path ordering before LIMIT for this inbox.
+    if (table === "email_events" && url.searchParams.has("order")) {
+      const orders = url.searchParams.get("order").split(",").map(term=>term.split("."));
+      const value = (row, field) => { const [root,key] = field.split("->>"); return key ? row[root]?.[key] ?? null : row[root] ?? null; };
+      filtered.sort((a,b)=>{
+        for (const [field,direction,nulls] of orders) {
+          const x=value(a,field), y=value(b,field);
+          if (x===y) continue;
+          if (x==null||y==null) return (x==null?1:-1)*(nulls==="nullsfirst"?-1:1);
+          return String(x).localeCompare(String(y))*(direction==="desc"?-1:1);
+        }
+        return 0;
+      });
+    }
     const offset = Number(url.searchParams.get("offset") ?? 0);
     const limit = Number(url.searchParams.get("limit") ?? filtered.length);
     const paged = filtered.slice(offset, offset + limit).map(withRelations);
