@@ -72,6 +72,38 @@ test("sign in, save career setup, revisit preferences, and import a PDF", async 
   await page.getByRole("button", { name: "Analyze resume" }).click();
   await expect(page.getByRole("heading", { name: "Suggested summary" })).toBeVisible();
   await expect(page.getByText("The comparison did not finish.", { exact: false })).toHaveCount(0);
+  await test.step("Compare a custom job with explicit multi-provider consent", async () => {
+    const consent = page.getByRole("checkbox", { name: /Allow AI tailoring/ });
+    await expect(consent).not.toBeChecked();
+    await expect(page.getByRole("combobox", { name: "AI provider" })).toHaveCount(0);
+    await page.getByLabel("Company source").selectOption("other");
+    await page.getByRole("textbox", { name: "Company", exact: true }).fill("Integration Fixture");
+    await page.getByRole("textbox", { name: "Role", exact: true }).fill("Platform Engineer");
+    await page.getByRole("textbox", { name: "Location", exact: true }).fill("Bengaluru");
+    await page.getByRole("textbox", { name: "Job description", exact: true }).fill(
+      "Build reliable platform services using Python and SQL. Implement tests and monitor performance.",
+    );
+    await consent.check();
+    await page.getByRole("combobox", { name: "AI provider" }).selectOption("both");
+    const [outgoing, response] = await Promise.all([
+      page.waitForRequest(request => request.url().endsWith("/api/agents/ats-tailor") && request.method() === "POST", { timeout: 20000 }),
+      page.waitForResponse(response => response.url().endsWith("/api/agents/ats-tailor") && response.request().method() === "POST", { timeout: 20000 }),
+      page.getByRole("button", { name: "Analyze resume" }).click({ timeout: 20000 }),
+    ]);
+    const payload = outgoing.postDataJSON();
+    expect(payload).toMatchObject({
+      ai_consent: true, ai_provider: "both", company: "Integration Fixture",
+      role: "Platform Engineer", target: { source: "external", location: "Bengaluru" },
+    });
+    expect(payload.resume.skills).toContain("SQL");
+    expect(response.ok()).toBe(true);
+    const result = await response.json();
+    expect(result.model).toBe("local"); // Test server has no credentials.
+    expect(result.report).toBeTruthy();
+    expect(result.saved_target).toMatchObject({ company: "Integration Fixture", location: "Bengaluru" });
+    await expect(page.getByText("No usable AI edits returned. Local tailoring applied.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Suggested summary" })).toBeVisible();
+  });
 });
 
 test("Explore search, save, portal open, explicit confirmation, history and account isolation", async ({ page, browser, context }) => {

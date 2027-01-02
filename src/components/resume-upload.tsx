@@ -1,5 +1,7 @@
 "use client";
 
+import { ProviderChoice } from "./provider-choice";
+
 import { useId, useRef, useState } from "react";
 import { FileUp } from "lucide-react";
 import type { ParsedResume } from "@/lib/types/database";
@@ -13,6 +15,7 @@ export function ResumeUpload({ onImported, allowAi = false }: {
   const input = useRef<HTMLInputElement>(null);
   const active = useRef(false);
   const [file, setFile] = useState<File | null>(null);
+  const [provider, setProvider] = useState("gemini");
   const [ai, setAi] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,9 +39,9 @@ export function ResumeUpload({ onImported, allowAi = false }: {
     try {
       const form = new FormData();
       form.set("file", file);
-      if (allowAi && ai) form.set("ai_consent", "yes");
+      if (allowAi && ai) { form.set("ai_consent", "yes"); form.set("ai_provider", provider); }
       const response = await fetch("/api/connectors/resume", { method: "POST", body: form });
-      const result = await response.json().catch(() => null) as { error?: string; resume?: ParsedResume; method?: string } | null;
+      const result = await response.json().catch(() => null) as { error?: string; resume?: ParsedResume; method?: string; provider?: string } | null;
       if (!response.ok || !result?.resume) {
         setError(result?.error ?? "The resume could not be imported. Choose it again or add your details manually.");
         return;
@@ -47,7 +50,7 @@ export function ResumeUpload({ onImported, allowAi = false }: {
       setFile(null);
       if (input.current) input.current.value = "";
       setMessage(result.method === "ai"
-        ? "Resume imported with AI assistance. Review the cards before using them."
+        ? `Resume imported with ${result.provider ?? "AI assistance"}. Review the cards before using them.`
         : "Resume imported. Review the extracted cards in Resume Studio.");
     } catch {
       setError("The upload could not reach Grow Track. Try again, or continue without a file.");
@@ -84,8 +87,9 @@ export function ResumeUpload({ onImported, allowAi = false }: {
       </p>
       {allowAi ? <label className="flex items-start gap-2 text-sm text-muted">
         <input type="checkbox" className="mt-1" checked={ai} disabled={busy} onChange={(event) => setAi(event.target.checked)} />
-        <span>Share extracted text with Gemini or Groq for AI assistance (optional).</span>
+        <span>Allow AI to process the extracted resume text, including contact details.</span>
       </label> : null}
+        {allowAi && ai && <ProviderChoice value={provider} change={setProvider} disabled={busy} />}
       <button type="button" className="w-full rounded-xl bg-primary px-4 py-3 hover:brightness-110 text-sm font-medium text-on-primary disabled:opacity-50"
         aria-busy={busy || undefined} disabled={!file || busy} onClick={upload}>{busy ? "Importing resume…" : "Import resume"}</button>
       {message ? <p role="status" className="text-sm text-fresh">{message}</p> : null}

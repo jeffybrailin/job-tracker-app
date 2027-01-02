@@ -1,5 +1,7 @@
 "use client";
 
+import { ProviderChoice } from "./provider-choice";
+
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { profileCorpus } from "@/lib/ats/score";
@@ -125,6 +127,7 @@ export function AtsStudio({
   const [result, setResult] = useState<ScoreResponse | null>(null);
   const [savedNote, setSavedNote] = useState("");
   const [copied, setCopied] = useState("");
+  const [provider, setProvider] = useState("gemini");
   const [assist, setAssist] = useState(false);
   const [cardsOpen, setCardsOpen] = useState(false);
 
@@ -255,7 +258,7 @@ export function AtsStudio({
           job_id: external ? null : selectedJob || null,
           company: targetCompany,
           role: targetRole,
-          ai_consent: assist,
+          ai_consent: assist, ai_provider: provider,
           resume: nextResume,
           target: {
             source: external ? "external" : "catalog",
@@ -461,8 +464,9 @@ export function AtsStudio({
         {jobFileNote ? <p className="mt-2 text-[13px] text-muted" role="status">{jobFileNote}</p> : null}
         <label className="mt-3 flex items-start gap-2 text-sm text-muted">
           <input className="mt-1" disabled={pending} type="checkbox" checked={assist} onChange={(event) => { setAssist(event.target.checked); setResult(null); }} />
-          Use Gemini to tailor my summary and bullets. Share resume evidence and this JD for this analysis. Leave unchecked for local tailoring.
+          Allow AI tailoring using my resume summary, highlights and this job description. Leave unchecked for local tailoring.
         </label>
+        {assist && <ProviderChoice value={provider} change={setProvider} disabled={pending} />}
         <Button type="button" className="mt-4 w-full" loading={pending} disabled={!hasEvidence || jd.trim().length < 40} onClick={score}>
           Analyze resume
         </Button>

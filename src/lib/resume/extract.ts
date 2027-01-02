@@ -1,5 +1,7 @@
+import { generate, providerOrder } from "../ai-provider.ts";
 import type { ParsedResume } from "@/lib/types/database";
-import { parseResume } from "@/lib/records";
+import { parseResume } from "../records.ts";
+import { extractResumeLocally } from "./local.ts";
 
 const PROMPT = `Extract a resume into JSON with this exact shape and no extra keys:
 {
@@ -9,11 +11,15 @@ const PROMPT = `Extract a resume into JSON with this exact shape and no extra ke
   "skills": [],
   "experience": [{ "role": "", "company": "", "duration": "", "highlights": [] }],
   "education": [{ "degree": "", "institution": "", "year": "" }],
-  "projects": [{ "name": "", "tech_stack": [], "description": "" }]
+  "projects": [{ "name": "", "tech_stack": [], "description": "" }],
+  "certifications": [],
+  "achievements": [],
+  "contact": { "email": "", "phone": "", "location": "" }
 }
-Use empty strings and empty arrays when a field is missing. headline should be a single line such as the current role and company.`;
+Use empty strings and empty arrays when a field is missing. Extract contact, certifications and achievements verbatim; never invent details. headline should be a single line such as the current role and company.`;
 
-export async function parseResumeText(text: string): Promise<{
+export async function parseResumeText(text: string, consent: boolean, choice: unknown): Promise<{
+  provider: string;
   resume: ParsedResume;
   fullName: string;
   headline: string;
@@ -23,90 +29,36 @@ export async function parseResumeText(text: string): Promise<{
     throw new Error("The PDF did not contain enough readable text.");
   }
 
-  const geminiKey = process.env.GEMINI_API_KEY;
-  const groqKey = process.env.GROQ_API_KEY;
-  const raw = geminiKey
-    ? await askGemini(geminiKey, clipped)
-    : groqKey
-      ? await askGroq(groqKey, clipped)
-      : null;
-
-  if (!raw) {
-    throw new Error("Set GEMINI_API_KEY or GROQ_API_KEY to parse a resume.");
-  }
-
-  const parsed = JSON.parse(extractJson(raw)) as Record<string, unknown>;
-  return {
-    resume: parseResume(parsed),
-    fullName: typeof parsed.full_name === "string" ? parsed.full_name.trim() : "",
-    headline: typeof parsed.headline === "string" ? parsed.headline.trim() : "",
+  // The deterministic Resume Studio parser keeps the extra sections even when
+  // an opted-in provider returns the older resume shape.
+  let local: ParsedResume | undefined;
+  try { local = extractResumeLocally(text); } catch { /* Unlabelled resumes can still be parsed by AI. */ }
+  const normalized = clipped.normalize("NFKC").toLowerCase();
+  const grounded = (value: string | undefined) => {
+    const candidate = value?.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+    return candidate && normalized.includes(candidate) ? value! : "";
   };
-}
 
-async function askGemini(key: string, resumeText: string) {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: `${PROMPT}\n\nResume:\n${resumeText}` }],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: 0.1,
-        },
-      }),
-    },
-  );
-  if (!response.ok) {
-    throw new Error("Gemini could not read that resume.");
-  }
-  const body = (await response.json()) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
-  };
-  return body.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
-}
-
-async function askGroq(key: string, resumeText: string) {
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${key}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "llama-3.3-70b-versatile",
-      temperature: 0.1,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: PROMPT },
-        { role: "user", content: resumeText },
-      ],
-    }),
+  const result = await generate(providerOrder(consent, choice, "configured"), PROMPT, clipped, parsed => {
+    if (![parsed.skills, parsed.experience, parsed.projects, parsed.education].every(Array.isArray)) return null;
+    const resume = parseResume(parsed);
+    resume.certifications = local?.certifications?.length
+      ? local.certifications : (resume.certifications ?? []).filter(value => !!grounded(value));
+    resume.achievements = local?.achievements?.length
+      ? local.achievements : (resume.achievements ?? []).filter(value => !!grounded(value));
+    resume.contact = {
+      email: local?.contact?.email || grounded(resume.contact?.email),
+      phone: local?.contact?.phone || grounded(resume.contact?.phone),
+      location: local?.contact?.location || grounded(resume.contact?.location),
+    };
+    if (!resume.summary && !resume.skills.length && !resume.experience.length &&
+        !resume.projects.length && !resume.education.length && !resume.certifications.length && !resume.achievements.length) return null;
+    return {
+      resume,
+      fullName: typeof parsed.full_name === "string" ? parsed.full_name.trim() : "",
+      headline: typeof parsed.headline === "string" ? parsed.headline.trim() : "",
+    };
   });
-  if (!response.ok) {
-    throw new Error("Groq could not read that resume.");
-  }
-  const body = (await response.json()) as {
-    choices?: { message?: { content?: string } }[];
-  };
-  return body.choices?.[0]?.message?.content ?? "";
-}
-
-function extractJson(value: string) {
-  const trimmed = value.trim();
-  if (trimmed.startsWith("{")) {
-    return trimmed;
-  }
-  const start = trimmed.indexOf("{");
-  const end = trimmed.lastIndexOf("}");
-  if (start >= 0 && end > start) {
-    return trimmed.slice(start, end + 1);
-  }
-  throw new Error("The model did not return resume JSON.");
+  if (!result) throw new Error("AI extraction unavailable.");
+  return { ...result.value, provider: result.provider };
 }
