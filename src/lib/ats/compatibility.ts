@@ -5,7 +5,7 @@ const STOP = new Set(
 );
 
 const LEXICON = new Set(
-  "python python3 java javascript typescript sql postgres postgresql mysql mongodb redis react angular vue node nodejs node.js docker kubernetes aws azure gcp linux git html css graphql django flask spring kotlin swift rust golang scala php ruby terraform ansible jenkins spark hadoop pandas numpy pytorch tensorflow keras figma selenium qa cybersecurity vlsi verilog embedded fpga asic devops elasticsearch kafka tableau snowflake bigquery sap salesforce jira agile scrum excel powerbi nextjs next.js express cissp bachelor master phd btech mtech".split(" "),
+  "python python3 java javascript typescript sql postgres postgresql mysql mongodb redis react angular vue node nodejs node.js docker kubernetes aws azure gcp linux git html css graphql django flask fastapi restapi spring kotlin swift rust golang scala php ruby terraform ansible jenkins spark hadoop pandas numpy pytorch tensorflow keras figma selenium qa cybersecurity vlsi verilog embedded fpga asic devops elasticsearch kafka tableau snowflake bigquery sap salesforce jira agile scrum excel powerbi nextjs next.js express cissp bachelor master phd btech mtech".split(" "),
 );
 
 const ALIAS = new Map<string, string>([
@@ -88,7 +88,7 @@ const LIMITATIONS = [
 ];
 
 function tokens(value: string) {
-  return (value.toLowerCase().match(/[a-z][a-z0-9+.#-]{1,}/g) ?? []).filter((token) => !STOP.has(token));
+  return (value.toLowerCase().replace(/\brest(?:ful)?[ -]+apis?\b/g, "restapi").match(/[a-z][a-z0-9+.#-]{1,}/g) ?? []).map((token) => token.replace(/\.+$/, "")).filter((token) => !STOP.has(token));
 }
 
 function canonical(token: string) {
@@ -129,15 +129,15 @@ function linePriority(line: string): RequirementPriority {
 
 export function jobRequirements(jd: string) {
   const found = new Map<string, { priority: RequirementPriority; evidence: string }>();
-  for (const rawLine of jd.split(/\n+/)) {
-    const line = rawLine.replace(/\s+/g, " ").trim().slice(0, 280);
+  for (const rawLine of jd.split(/\n+|[.!?;]\s+|,\s+(?=(?:required|preferred|bonus|nice to have)\b)/i)) {
+    const line = rawLine.replace(/\s+/g, " ").trim();
     if (!line) continue;
     const priority = linePriority(line);
     for (const token of new Set(tokens(line))) {
       const term = canonical(token);
       if (!LEXICON.has(token) && !LEXICON.has(term) && !ALIAS.has(token)) continue;
       const current = found.get(term);
-      if (!current || rank(priority) > rank(current.priority)) found.set(term, { priority, evidence: line });
+      if (!current || rank(priority) > rank(current.priority)) found.set(term, { priority, evidence: line.length <= 280 ? line : line.slice(Math.max(0, line.toLowerCase().indexOf(token) - 120)).slice(0, 280) });
     }
   }
   return [...found.entries()].map(([term, row]) => ({ term: surface(term), priority: row.priority, evidence: row.evidence }));
