@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   Bell,
@@ -120,6 +120,19 @@ export function DashboardFrame({
   children: ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+
+  // Warm one common read-only destination after the current page settles.
+  // Settings can reconcile pending reminders, so never render it speculatively.
+  useEffect(() => {
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (connection?.saveData || connection?.effectiveType?.includes("2g")) return;
+    const target = pathname === "/dashboard" ? "/dashboard/ats-studio" : "/dashboard";
+    const timer = window.setTimeout(() => {
+      if (!document.hidden) router.prefetch(target, { kind: "full" });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [pathname, router]);
   const collapsed = useSyncExternalStore(subscribeSidebar, readCollapsedStore, () => false);
   const theme = useSyncExternalStore(subscribeTheme, readThemeStore, () => "light" as ThemeChoice);
   const [drawer, setDrawer] = useState(false);
@@ -351,11 +364,16 @@ function NavLink({
   onNavigate?: () => void;
 }) {
   const active = isNavActive(pathname, href);
+  const [intent, setIntent] = useState(false);
   const Icon = icons[href as keyof typeof icons];
   return (
     <Link
       href={href}
-      prefetch={false}
+      prefetch={intent && !active && ["/dashboard", "/dashboard/ats-studio", "/dashboard/tracker", "/dashboard/copilot", "/dashboard/live-jobs", "/dashboard/internships"].includes(href)}
+      onMouseEnter={() => setIntent(true)}
+      onFocus={() => setIntent(true)}
+      onMouseLeave={() => setIntent(false)}
+      onBlur={() => setIntent(false)}
       onClick={onNavigate}
       aria-label={collapsed ? label : undefined}
       title={collapsed ? label : undefined}

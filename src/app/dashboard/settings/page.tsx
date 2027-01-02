@@ -36,7 +36,13 @@ async function Settings({
   const params = await searchParams;
   const notice = Array.isArray(params.notice) ? params.notice[0] : params.notice;
   const { supabase, user } = await requireUser();
-  const [profile,mailSetup,headerStore,reconciled] = await Promise.all([loadProfile(user.id),loadMailSetup(supabase,user.id),headers(),reconcileStoredReminders()]);
+  const [profile, mailSetup, headerStore] = await Promise.all([
+    loadProfile(user.id), loadMailSetup(supabase, user.id), headers(),
+  ]);
+  const saved = profile?.student_profile_json;
+  const needsSync = saved && (saved.reminderSync.length > 0 ||
+    saved.reminders.some(item => item.emailSchedule === "pending" || item.emailSchedule === "cancel_pending"));
+  const reconciled = needsSync ? await reconcileStoredReminders() : null;
   const host = headerStore.get("x-forwarded-host") ?? headerStore.get("host") ?? "localhost:3000";
   const proto = headerStore.get("x-forwarded-proto") ?? "http";
   const student = reconciled ?? profile?.student_profile_json;
