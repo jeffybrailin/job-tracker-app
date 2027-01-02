@@ -1,3 +1,5 @@
+import { readRecentMail } from "@/lib/mail/recent-query";
+import { mailReceivedAt } from "@/lib/mail/recent";
 import { receiptLabel, senderDomain } from "@/lib/mail/recruiting";
 import { storedRejection } from "@/lib/mail/schedule-excerpt";
 import { connection } from "next/server";
@@ -519,14 +521,7 @@ export async function loadDesk(userId: string, overview = false) {
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .limit(80),
-    supabase
-      .from("email_events")
-      .select(
-        "id, application_id, agent_trace_json, subject, sender, raw_snippet, detected_company, detected_role, classified_stage, action_required, deadline_at, confidence_score, created_at",
-      )
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false })
-      .limit(12),
+    readRecentMail(supabase, userId, 12),
     supabase
       .from("application_status_events")
       .select("application_id, source, new_status, evidence")
@@ -609,7 +604,7 @@ export async function loadDesk(userId: string, overview = false) {
     action: storedRejection(row) ? "No reply required." : row.action_required,
     deadline: row.deadline_at,
     confidence: row.confidence_score,
-    created_at: row.created_at,
+    created_at: mailReceivedAt(row),
     applicationId: row.application_id,
   }));
 
