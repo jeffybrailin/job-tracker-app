@@ -467,3 +467,19 @@ test("public policies and private data export enforce account boundaries", async
   expect(JSON.stringify(otherData)).not.toContain("Fixture Employer");
   await second.close();
 });
+
+test("Google login precedes email and uses the app PKCE callback without Gmail scopes", async ({ page }) => {
+  await page.goto("/");
+  const google = page.getByRole("button", { name: "Continue with Google" });
+  await expect(google).toBeVisible();
+  const email = page.getByLabel("Email address", { exact: true });
+  expect((await google.boundingBox())!.y).toBeLessThan((await email.boundingBox())!.y);
+  const authorize = page.waitForRequest(req => new URL(req.url()).pathname === "/auth/v1/authorize");
+  await google.click();
+  const url = new URL((await authorize).url());
+  expect(url.searchParams.get("provider")).toBe("google");
+  expect(url.searchParams.get("redirect_to")).toBe("http://127.0.0.1:4317/auth/callback");
+  expect(url.searchParams.get("code_challenge")).toBeTruthy();
+  expect(url.searchParams.get("scopes") ?? "").not.toContain("gmail");
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+});
