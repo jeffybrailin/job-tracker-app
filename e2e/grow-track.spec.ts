@@ -363,7 +363,7 @@ test("Gmail round reminder is visible on mobile and desktop and opens review", a
     { id: "mock", company: "IBM", title: "Round 1 · Assessment", due: Date.now() + 1800000, review: true },
   ] }));
   await signIn(page);
-  const card = page.getByRole("complementary", { name: "Today's Schedule" });
+  const card = page.getByRole("complementary", { name: "Recruitment updates" });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 850 });
     await expect(card).toContainText("IBM");
@@ -373,6 +373,7 @@ test("Gmail round reminder is visible on mobile and desktop and opens review", a
     await expect(card).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
+  await expect(card.getByRole("link", { name: /Review \d+ uncertain/ })).toHaveAttribute("href", "/dashboard/settings#background-tracking");
   await card.getByText("Review match").click();
   await expect(page).toHaveURL(/dashboard\/settings/);
   const automatic=page.getByRole("complementary",{name:"Gmail reminders"});
