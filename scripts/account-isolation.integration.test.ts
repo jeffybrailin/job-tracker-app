@@ -259,10 +259,11 @@ async function main() {
   const burst = await Promise.all(Array.from({length: 15}, () => reserve(USER_A)));
   assert.equal(burst.filter(Boolean).length, 12);
   assert.equal(await reserve(USER_A), false);
+  assert.equal(await reserve(USER_B), true, "Independent user quota remains available");
   // Seed the global boundary in this synthetic fixture, then race for the final slot.
   await admin.query("update public.ai_daily_budget set attempts=119");
   const last = await Promise.all([reserve(USER_B), reserve(USER_B)]);
-  assert.equal(last.filter(Boolean).length, 1);
+  assert.equal(last.filter(Boolean).length, 1, "Global daily budget permits exactly one final reservation");
   assert.equal(await reserve(USER_B), false);
   const budget = await admin.query("select attempts from public.ai_daily_budget");
   assert.equal(budget.rows[0].attempts, 120);

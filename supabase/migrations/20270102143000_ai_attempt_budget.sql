@@ -31,7 +31,7 @@ begin
   if total >= 120 then return false; end if;
   insert into public.ai_account_daily_budget(usage_day,user_id)
     values(d,p_user_id) on conflict do nothing;
-  select attempts into personal from public.ai_account_daily_budget where usage_day=d for update;
+  select attempts into personal from public.ai_account_daily_budget where usage_day=d and user_id=p_user_id for update;
   if personal >= 12 then return false; end if;
   update public.ai_daily_budget set attempts=attempts+1 where usage_day=d;
   update public.ai_account_daily_budget set attempts=attempts+1 where usage_day=d and user_id=p_user_id;
