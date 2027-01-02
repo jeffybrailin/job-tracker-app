@@ -35,7 +35,8 @@ from ingest.jsonld import job_postings
 from fetch_jobs import rss_rows
 from ingest.research import academic_levels, accept_extracted, classify_funding, focused_page, parse_deadline, plain_page, research_fields, stipend_amount
 from manage_sources import source_url_ok
-from discover_organizations import validate_it_candidate
+from discover_organizations import register_new_boards, validate_it_candidate
+from ingest.it_boards import INDIA_EXPANSION_BOARDS
 from fetch_jobs import load_sources
 from unittest.mock import patch
 
@@ -66,6 +67,16 @@ class NormalizeTests(unittest.TestCase):
             self.assertTrue(validate_it_candidate("greenhouse", "urbancompany", 200, "Urban Company"))
             self.assertTrue(validate_it_candidate("greenhouse", "block", 200, "Block, Inc."))
             self.assertFalse(validate_it_candidate("greenhouse", "scale", 200, "Scale AI"))
+
+    def test_india_expansion_admits_only_exact_public_boards_and_skips_existing_case_variant(self):
+        self.assertEqual(len(INDIA_EXPANSION_BOARDS), 18)
+        self.assertTrue(set(INDIA_EXPANSION_BOARDS).issubset(set(board_candidates())))
+        candidates = [("greenhouse", "Project44"), ("greenhouse", "superapp"), ("greenhouse", "britive")]
+        with patch("discover_organizations.probe_board", side_effect=[(200, "SuperApp"), (200, "Wrong employer")]) as probe, patch("discover_organizations.greenhouse_list_ok", return_value=True), patch("discover_organizations.register", return_value="registered") as register, patch("discover_organizations.time.sleep"):
+            count = register_new_boards("url", "key", {("greenhouse", "project44")}, candidates)
+            self.assertEqual(count, 1)
+            self.assertEqual(probe.call_count, 2)
+            register.assert_called_once_with("url", "key", "greenhouse", "superapp", "SuperApp")
 
     def test_bare_remote_is_not_india(self):
         facts = classify_location("Remote")

@@ -536,3 +536,16 @@ test("student opportunities has source links and honest empty search", async ({p
   await expect(page.getByText("No recently checked listings match.",{exact:false})).toBeVisible();
   await expect(page.getByRole("link",{name:"Open original ↗"})).toHaveCount(0);
 });
+
+test("daily discovery separates employer catalog and external portal links", async ({page}) => {
+  await signIn(page);
+  await page.goto("/dashboard/live-jobs");
+  const quick=page.getByLabel("Daily discovery shortcuts");
+  await expect(quick.getByRole("link",{name:"New in 24 hours"})).toHaveAttribute("href",/freshness=discovered24/);
+  await expect(quick.getByRole("link",{name:"LinkedIn latest ↗"})).toHaveAttribute("href",/f_TPR=r86400/);
+  await expect(quick.getByRole("link",{name:"Naukri search ↗"})).toHaveAttribute("href",/naukri\.com/);
+  await quick.getByRole("link",{name:"LinkedIn selected links"}).click();
+  await expect(page.getByRole("heading",{name:"Student opportunities",exact:true})).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard\/opportunities\?source=LinkedIn$/);
+  await expect(page.getByRole("combobox",{name:"Source",exact:true})).toHaveValue("LinkedIn");
+});

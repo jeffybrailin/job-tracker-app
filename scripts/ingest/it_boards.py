@@ -110,3 +110,28 @@ IT_BOARD_CANDIDATES = {
     ("smartrecruiters", "WesternDigital"): "Western Digital",
     ("smartrecruiters", "Sandisk"): "Sandisk",
 }
+
+# Public career pages and Greenhouse board name/list GETs checked 2027-01-02.
+# 323 listed worldwide, 132 explicit India location matches at review time.
+# The counts are candidate supply, not new or verified-open stored records.
+INDIA_EXPANSION_BOARDS = {
+    ("greenhouse", "superapp"): "SuperApp",
+    ("greenhouse", "platformscience"): "Platform Science",
+    ("greenhouse", "britive"): "Britive",
+    ("greenhouse", "skildai-careers"): "Skild AI",
+    ("greenhouse", "techgrovebybanyansoftware"): "TechGrove by Banyan Software",
+    ("greenhouse", "earnin"): "EarnIn",
+    ("greenhouse", "Project44"): "project44",
+    ("greenhouse", "conviva"): "Conviva",
+    ("greenhouse", "eudia"): "Eudia",
+    ("greenhouse", "openfx"): "OpenFX",
+    ("greenhouse", "bayasystems"): "Baya Systems",
+    ("greenhouse", "crashplan"): "CrashPlan",
+    ("greenhouse", "sahajsoftware"): "Sahaj Software",
+    ("greenhouse", "mxbuildtechnologiesindiaprivatelimited"): "MX Build Technologies India Private Limited",
+    ("greenhouse", "EpisodeSix"): "Episode Six",
+    ("greenhouse", "mitsogoinc"): "Mitsogo Inc",
+    ("greenhouse", "orioninnovationnaukri"): "Orion Innovation Naukri",
+    ("greenhouse", "instead"): "Instead",
+}
+IT_BOARD_CANDIDATES.update(INDIA_EXPANSION_BOARDS)

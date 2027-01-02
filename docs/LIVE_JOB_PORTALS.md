@@ -47,3 +47,5 @@ Adzuna requires a commercial licence for a catalog behind login
 This is not a claim to cover every Indian job. Each search has provider-specific
 coverage and limits, and source availability may vary. A portal's own page is
 authoritative for its current job details, eligibility and application.
+
+Jan 2: prominent daily discovery shortcuts separate verified India/worldwide stock from first-stored-in-24-hours supply. Measured production before expansion: 13,566 verified-open worldwide, 927 India, 66 new confirmed-open in the last 24 hours (all categories). Target 1,000+ daily listings is not a guarantee of 1,000 new jobs. 18 independently sampled public Greenhouse boards declared 323 global listings including 132 explicit India-location matches; counts are candidates and may overlap the existing catalog. The existing job sync first runs the bounded India expansion registration under the separate discovery writer gate; validates employer identity and listing shape, skips known sources (including case variants), then fetches due boards with existing pacing and completeness protections. No restricted scraping and no paid APIs.
