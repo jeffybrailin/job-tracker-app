@@ -1,3 +1,4 @@
+import { mailTiming } from "@/lib/mail/rounds";
 import { receiptLabel, senderDomain } from "@/lib/mail/recruiting";
 import { storedRejection } from "@/lib/mail/schedule-excerpt";
 import Link from "next/link";
@@ -234,7 +235,7 @@ async function loadMailSetup(
     .maybeSingle();
   const { data: rows, error: pendingError } = await supabase
     .from("email_events")
-    .select("id, subject, sender, raw_snippet, detected_company, detected_role, classified_stage, agent_trace_json, created_at")
+    .select("id, subject, sender, raw_snippet, detected_company, detected_role, classified_stage, deadline_at, agent_trace_json, created_at")
     .eq("user_id", userId)
     .is("application_id", null)
     .not("external_message_id", "is", null)
@@ -271,7 +272,7 @@ async function loadMailSetup(
       role: String(row.detected_role || "Role not stated"),
       proposedStatus: PROPOSED_STATUS_LABEL[stage] ?? "Ambiguous recruitment update",
       category,
-      createdAt: formatStamp(row.created_at) ?? "",
+      timing: mailTiming(row),
     }];
   });
   const applications = (applicationRows ?? []).map((row) => {
@@ -300,5 +301,5 @@ function formatStamp(value: string | null) {
     timeZone: "Asia/Kolkata",
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(date);
+  }).format(date) + " IST";
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { MailTiming } from "@/components/mail-timing";
+import type { mailTiming } from "@/lib/mail/rounds";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { confirmMailReview } from "@/app/dashboard/actions";
@@ -12,7 +14,7 @@ type PendingUpdate = {
   role: string;
   proposedStatus: string;
   category: string;
-  createdAt: string;
+  timing: ReturnType<typeof mailTiming>;
 };
 
 type OwnedApplication = {
@@ -152,7 +154,7 @@ export function AppsScriptSettings({
                 <p className="text-ink">{item.company}</p>
                 <p className="text-[13px] text-muted">{item.role}</p>
                 <p className="text-[13px] text-muted">Proposed status: {item.proposedStatus}</p>
-                <p className="text-[13px] text-muted">{item.category} · {item.createdAt}</p>
+                <MailTiming timing={item.timing} />
                 {applications.length === 0 ? (
                   <p className="mt-2 text-[13px] text-muted">Save an application before confirming a match. This does not create one.</p>
                 ) : (

@@ -631,3 +631,19 @@ it("shows explicit receipt employers even on historical unknown rows", async () 
   assert.equal(companyName(" Unknown  Company "),"");
   assert.equal(receiptLabel({...row,detected_company:"Confirmed Ltd"}),"Confirmed Ltd");
 });
+
+it("separates original receipt, import and interview times even during a late backfill", async () => {
+  const {mailTiming}=await import("./rounds.ts");
+  const row={subject:"Interview tomorrow at 3 PM IST",classified_stage:"interview",
+    agent_trace_json:{received_at:"2027-01-01T05:00:00Z"},created_at:"2027-01-10T06:00:00Z",deadline_at:null};
+  const result=mailTiming(row);
+  assert.equal(result.due,"2027-01-02T09:30:00.000Z");
+  assert.notEqual(result.received,result.imported);
+  assert.match(result.schedule,/Interview .*IST/);
+  const legacy=mailTiming({...row,agent_trace_json:null});
+  assert.equal(legacy.received,null);
+  assert.equal(legacy.due,null);
+  assert.match(legacy.schedule,/Schedule not confirmed/);
+  assert.equal(mailTiming({...row,classified_stage:"rejected",deadline_at:result.due}).schedule,"");
+  assert.match(mailTiming({...row,subject:"Interview cancelled",deadline_at:result.due}).schedule,/Schedule changed/);
+});

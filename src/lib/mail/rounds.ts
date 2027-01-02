@@ -160,3 +160,30 @@ export function mailReminders(events:RoundEvent[],now:number) {
   }
   return results.sort((a,b)=>(a.due??(a.scheduledDate?Date.parse(a.scheduledDate):Infinity))-(b.due??(b.scheduledDate?Date.parse(b.scheduledDate):Infinity)));
 }
+
+const istStamp = new Intl.DateTimeFormat("en-IN", {
+  dateStyle:"medium", timeStyle:"short", timeZone:"Asia/Kolkata"
+});
+function stamp(value?:string|null) {
+  return value && Number.isFinite(Date.parse(value)) ? istStamp.format(new Date(value))+" IST" : null;
+}
+
+export function mailTiming(row: Omit<RoundEvent,"application_id"|"id"|"detected_company">) {
+  const meta = row.agent_trace_json;
+  const received = stamp(meta?.received_at);
+  const imported = stamp(row.created_at);
+  const evidence = row.subject + "\n" + (row.raw_snippet ?? "");
+  const meeting = ["assessment","interview"].includes(row.classified_stage);
+  const rejected = row.classified_stage === "rejected" || storedRejection(row);
+  const changed = meta?.cancelled || cancelled(evidence);
+  const parsed = meeting && received && !changed && !rejected
+    ? roundSchedule(evidence,meta?.received_at ?? "",row.sender ?? "") : emptySchedule;
+  const due = rejected || changed ? null : parsed.due ?? (stamp(row.deadline_at) ? row.deadline_at : null);
+  const label = meeting ? (row.classified_stage==="assessment" ? "Assessment" : "Interview") : "Deadline";
+  let schedule = "";
+  if (!rejected && changed) schedule = "Schedule changed — check original email";
+  else if (due) schedule = label+(meeting ? " scheduled" : "")+" · "+stamp(due)+(parsed.assumedIst ? " (IST assumed — verify)" : "");
+  else if (parsed.date) schedule = label+" · "+parsed.date+" · Time not confirmed — check original email";
+  else if (meeting && !rejected) schedule = "Schedule not confirmed — check original email";
+  return { received, imported, schedule, due };
+}
