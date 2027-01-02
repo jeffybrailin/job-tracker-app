@@ -193,5 +193,70 @@
     "eligibility": "Student symposium and 8-hour hackathon",
     "deadlineType": "Registration closes",
     "checkedAt": "2027-01-02T09:47:00Z"
+  },
+  {
+    "title": "Software Engineer Intern",
+    "organizer": "AYUL",
+    "kind": "Internship",
+    "source": "LinkedIn",
+    "url": "https://in.linkedin.com/jobs/view/software-engineer-intern-at-ayul-4506714479",
+    "deadline": null,
+    "location": "Chennai, India",
+    "fee": "Not stated",
+    "eligibility": "On-site; 3–6 months; confirm availability",
+    "deadlineType": "Application deadline",
+    "checkedAt": "2027-01-02T10:42:00Z"
+  },
+  {
+    "title": "Software Engineer Intern",
+    "organizer": "3rd Man TechLab",
+    "kind": "Internship",
+    "source": "LinkedIn",
+    "url": "https://in.linkedin.com/jobs/view/software-engineer-intern-at-3rd-man-techlab-4504067464",
+    "deadline": null,
+    "location": "Adyar, Chennai, India",
+    "fee": "Not stated",
+    "eligibility": "On-site; stipend ₹5,000–₹7,000/month reported; confirm listing",
+    "deadlineType": "Application deadline",
+    "checkedAt": "2027-01-02T10:42:00Z"
+  },
+  {
+    "title": "Full-Stack Developer / SDET Intern",
+    "organizer": "Interviewfi AI",
+    "kind": "Internship",
+    "source": "LinkedIn",
+    "url": "https://in.linkedin.com/jobs/view/full-stack-developer-%E2%80%93-sdet-next-js-react-node-js-%E2%80%93-intern-at-interviewfi-ai-4503638579",
+    "deadline": null,
+    "location": "Guindy, Chennai, India",
+    "fee": "Not stated",
+    "eligibility": "React / Next.js; office 3 days/week; confirm listing",
+    "deadlineType": "Application deadline",
+    "checkedAt": "2027-01-02T10:42:00Z"
+  },
+  {
+    "title": "Software Engineering Internship (2027, 6 months)",
+    "organizer": "Zebra Technologies",
+    "kind": "Internship",
+    "source": "LinkedIn",
+    "url": "https://in.linkedin.com/jobs/view/2027-6-month-internship-bengaluru-software-engineering-at-zebra-technologies-4495475356",
+    "deadline": null,
+    "location": "Bengaluru, India",
+    "fee": "Not stated",
+    "eligibility": "0+ years stated; verify student graduation eligibility and availability",
+    "deadlineType": "Application deadline",
+    "checkedAt": "2027-01-02T10:42:00Z"
+  },
+  {
+    "title": "Software Development Internship",
+    "organizer": "BuildUForward",
+    "kind": "Internship",
+    "source": "LinkedIn",
+    "url": "https://in.linkedin.com/jobs/view/software-development-internship-at-builduforward-4498897409",
+    "deadline": null,
+    "location": "Bengaluru / remote, India",
+    "fee": "Not stated",
+    "eligibility": "Six months starting January 2027; stipend ₹30,000/month reported; confirm listing",
+    "deadlineType": "Application deadline",
+    "checkedAt": "2027-01-02T10:42:00Z"
   }
 ]

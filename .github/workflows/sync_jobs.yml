@@ -53,4 +53,17 @@ jobs:
             exit 0
           fi
           test "$gate_status" -eq 0
+          # Bounded new-board discovery uses its own writer gate. Existing
+          # sources are skipped; blocked discovery never bypasses its gate.
+          set +e
+          python scripts/writer_gate.py --stage discovery
+          discovery_status=$?
+          set -e
+          if [ "$discovery_status" -eq 0 ]; then
+            if ! python scripts/discover_organizations.py --india-expansion-only; then
+              echo "India expansion registration failed; continuing existing permitted sources"
+            fi
+          elif [ "$discovery_status" -ne 3 ]; then
+            echo "Discovery gate failed; existing ingestion remains authorized"
+          fi
           python scripts/fetch_jobs.py --kind boards --due

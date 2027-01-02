@@ -21,3 +21,16 @@ test("filters honor fee, source, search and type",()=>{
  assert.equal(validOpportunity({...item,url:"https://unstop.com.evil.example/a"}),false);
  assert.equal(validOpportunity({...item,deadline:"2030-01-04"}),false);
 });
+
+test("undated public job references are not verified dates and cannot be search result links",()=>{
+ const link:StudentOpportunity={...item,kind:"Job",source:"LinkedIn",url:"https://in.linkedin.com/jobs/view/example-123",deadline:null,fee:"Not stated"};
+ assert.equal(validOpportunity(link),true);
+ assert.equal(visibleOpportunities([link],now).length,1);
+ assert.equal(visibleOpportunities([link],now,{free:true}).length,0);
+ assert.equal(visibleOpportunities([link],now+72*60*60*1000).length,0);
+ assert.equal(validOpportunity({...link,kind:"Hackathon"}),false);
+ assert.equal(validOpportunity({...link,url:"https://www.linkedin.com/jobs/search/?keywords=software"}),false);
+ assert.equal(validOpportunity({...link,url:"https://linkedin.com.evil.example/jobs/view/123"}),false);
+ assert.equal(validOpportunity({...link,source:"Naukri",url:"https://www.naukri.com/jobs-in-india"}),false);
+ assert.equal(validOpportunity({...link,source:"Naukri",url:"https://www.naukri.com/job-listings-test-employer-123"}),true);
+});

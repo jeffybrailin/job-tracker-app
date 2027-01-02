@@ -39,7 +39,7 @@ from ingest.discover import (
     sitemap_is_index,
     sitemap_locs,
 )
-from ingest.it_boards import IT_BOARD_CANDIDATES
+from ingest.it_boards import INDIA_EXPANSION_BOARDS, IT_BOARD_CANDIDATES
 from ingest.programs import PROGRAMS, phrases_present
 from ingest.registry import rest_json, slug_ok
 
@@ -559,11 +559,12 @@ def validate_it_candidate(provider: str, token: str, status: int | str, name: st
     return provider == "smartrecruiters"
 
 
-def register_new_boards(url: str, key: str, seen: set[tuple[str, str]]) -> int:
+def register_new_boards(url: str, key: str, seen: set[tuple[str, str]], candidates: list[tuple[str, str]] | None = None) -> int:
     """Probe unseen public boards. Register only an HTTP 200 response that names the organization."""
     registered = 0
-    for provider, token in board_candidates():
-        if (provider, token) in seen:
+    known = {(str(provider).lower(), str(token).lower()) for provider, token in seen}
+    for provider, token in board_candidates() if candidates is None else candidates:
+        if (provider.lower(), token.lower()) in known or (provider, token) in BLOCKED_BOARDS:
             continue
         status, name = probe_board(provider, token)
         print(f"candidate {provider}:{token} {status} {name or ''}".rstrip())
@@ -573,6 +574,7 @@ def register_new_boards(url: str, key: str, seen: set[tuple[str, str]]) -> int:
             if result == "registered":
                 registered += 1
             seen.add((provider, token))
+            known.add((provider.lower(), token.lower()))
         time.sleep(0.35)
     return registered
 
@@ -719,7 +721,8 @@ def main() -> int:
         return career_only()
     if "--research-only" in sys.argv:
         return research_only()
-    candidates_only = "--candidates-only" in sys.argv
+    expansion_only = "--india-expansion-only" in sys.argv
+    candidates_only = "--candidates-only" in sys.argv or expansion_only
     if not candidates_only:
         print("Candidate ecosystems are not activated.")
         for name, reason in CANDIDATE_ECOSYSTEMS:
@@ -738,7 +741,7 @@ def main() -> int:
     )
     seen = {(row.get("provider"), row.get("external_key")) for row in sources}
     if candidates_only:
-        added = register_new_boards(url, key, seen)
+        added = register_new_boards(url, key, seen, list(INDIA_EXPANSION_BOARDS) if expansion_only else None)
         print(f"Candidate registration finished. New sources: {added}. fetch_jobs.py syncs enabled sources.")
         return 0
     for row in sources:

@@ -101,7 +101,15 @@ async function LiveJobs({
         <span aria-current="page" className="rounded-lg bg-primary px-3 py-2 text-sm text-on-primary">Employer jobs</span>
         <Link className="rounded-lg border border-rule bg-card px-3 py-2 text-sm font-medium text-primary hover:bg-surface" href={"/dashboard/portal-jobs?"+new URLSearchParams({q:filters.q,city:["india","all"].includes(filters.city)?"":filters.city,type:category==="internships"||filters.itLevel==="internship"?"internship":"",entry:filters.itLevel==="entry"||filters.experience.startsWith("Fresher")?"yes":""})}>Live job portals ↗</Link>
       </nav>
-      <p className="mt-2 text-xs text-muted">Search additional live MCP portals, LinkedIn, Naukri and other job sites from the Live job portals view.</p>
+      <div className="mt-3 flex flex-wrap gap-2" aria-label="Daily discovery shortcuts">
+        <Link href="/dashboard/live-jobs?category=all&city=india&availability=confirmed" className="rounded-md border border-rule bg-card px-3 py-2 text-sm text-primary">Verified India</Link>
+        <Link href="/dashboard/live-jobs?category=all&city=all&availability=confirmed" className="rounded-md border border-rule bg-card px-3 py-2 text-sm text-primary">Verified worldwide</Link>
+        <Link href="/dashboard/live-jobs?category=all&city=all&availability=confirmed&freshness=discovered24&sort=discovered" className="rounded-md border border-rule bg-card px-3 py-2 text-sm text-primary">New in 24 hours</Link>
+        <Link href="/dashboard/opportunities?source=LinkedIn" className="rounded-md border border-rule bg-card px-3 py-2 text-sm text-primary">LinkedIn selected links</Link>
+        <a href={"https://www.linkedin.com/jobs/search/?"+new URLSearchParams({keywords:filters.q,location:filters.city==="india"?"India":filters.city==="all"?"":filters.city,f_TPR:"r86400"})} target="_blank" rel="noopener noreferrer" className="rounded-md border border-rule bg-card px-3 py-2 text-sm text-ink">LinkedIn latest ↗</a>
+        <a href={"https://www.naukri.com/"+(filters.q?encodeURIComponent(filters.q.trim().toLowerCase().replace(/\s+/g,"-"))+"-jobs":"jobs")+(filters.city==="all"?"":"-in-"+encodeURIComponent(filters.city.toLowerCase().replace(/\s+/g,"-")))} target="_blank" rel="noopener noreferrer" className="rounded-md border border-rule bg-card px-3 py-2 text-sm text-ink">Naukri search ↗</a>
+      </div>
+      <p className="mt-2 text-xs text-muted">Verified totals, newly stored roles and external links are distinct. LinkedIn and Naukri search results stay on their original sites.</p>
       <div className="mt-6">
         <LiveJobsBoard
           jobs={jobs}
