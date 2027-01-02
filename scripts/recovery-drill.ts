@@ -20,13 +20,15 @@ const CHECK_TABLES = [
 ] as const;
 
 async function catalog(client: PgClient) {
-  const counts = Object.fromEntries(await Promise.all(CHECK_TABLES.map(async name => {
+  const counts: Record<string, number> = {};
+  for (const name of CHECK_TABLES) {
     const { rows } = await client.query(`select count(*)::int as n from ${name}`);
-    return [name, rows[0].n as number] as const;
-  })));
+    counts[name] = rows[0].n as number;
+  }
   const rls = await client.query("select tablename,rowsecurity from pg_tables where schemaname='public' order by tablename");
   const policies = await client.query("select tablename,policyname,roles,cmd,qual,with_check from pg_policies where schemaname='public' order by tablename,policyname");
-  return { counts, rls: rls.rows, policies: policies.rows };
+  const schemaPrivileges = await client.query("select nspname, rolname, has_schema_privilege(rolname,nspname,'USAGE') as usage, has_schema_privilege(rolname,nspname,'CREATE') as create from pg_namespace cross join pg_roles where nspname in ('public','auth','supabase_migrations') and rolname in ('anon','authenticated','service_role','reminder_worker','supabase_auth_admin') order by nspname,rolname");
+  return { counts, rls: rls.rows, policies: policies.rows, schemaPrivileges: schemaPrivileges.rows };
 }
 
 async function asUser(client: PgClient, user: string, query: string, params: unknown[] = []) {
@@ -71,6 +73,7 @@ export async function runRecoveryDrill(source: PgClient, connection: string, own
   const nonce = randomBytes(6).toString("hex");
   const targetName = `gt_recovery_${nonce}`;
   const archive = `/tmp/${targetName}.dump`;
+  const restoreList = `/tmp/${targetName}.list`;
   const docker = async (...args: string[]) => exec("docker", ["exec", fixtureId, ...args], { maxBuffer: 8 * 1024 * 1024, timeout: 90_000 });
   let created = false;
   let restored: PgClient | undefined;
@@ -84,12 +87,14 @@ export async function runRecoveryDrill(source: PgClient, connection: string, own
 
     await docker("createdb","-U","postgres","--template=template0",targetName);
     created = true;
-    // Different pg_dump versions may include the already-created public
-    // schema as a TOC entry. Drop it only in the freshly-created scratch DB.
-    if (/^\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+public\b/m.test(listed.stdout)) {
-      await docker("psql","-U","postgres","-d",targetName,"-v","ON_ERROR_STOP=1","-c","drop schema public");
-    }
-    await docker("pg_restore","-U","postgres","--exit-on-error","--dbname",targetName,archive);
+    // template0 already contains public with the default database-owner
+    // privileges. pg_dump may emit its SCHEMA entry but omit unchanged ACLs.
+    // Preserve the existing schema; restore explicit ACLs and all other entries.
+    const toc = listed.stdout.split("\n").map(line =>
+      /^\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+public\b/.test(line) ? ";" + line : line
+    ).join("\n");
+    await docker("sh", "-c", 'printf "%s" "$1" > "$2"', "sh", toc, restoreList);
+    await docker("pg_restore","-U","postgres","--exit-on-error","--use-list",restoreList,"--dbname",targetName,archive);
 
     const local = new URL(base);
     local.pathname = "/" + targetName;
@@ -116,6 +121,6 @@ export async function runRecoveryDrill(source: PgClient, connection: string, own
   } finally {
     if (restored) await restored.end();
     if (created) await docker("dropdb","-U","postgres",targetName);
-    await docker("rm","-f","--",archive);
+    await docker("rm","-f","--",archive,restoreList);
   }
 }
