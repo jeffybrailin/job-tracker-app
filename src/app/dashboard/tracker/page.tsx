@@ -97,7 +97,8 @@ async function DetectedSubmissions() {
   const {data,error}=await supabase.from("email_events")
     .select("id,subject,sender,raw_snippet,detected_company,detected_role,classified_stage,confidence_score,created_at,agent_trace_json")
     .eq("user_id",user.id).is("application_id",null)
-    .in("agent_trace_json->>source",["apps_script","gmail_oauth"]).order("created_at",{ascending:false}).limit(50);
+    .in("agent_trace_json->>source",["apps_script","gmail_oauth"])
+    .order("agent_trace_json->>received_at",{ascending:false,nullsFirst:false}).order("created_at",{ascending:false}).limit(50);
   if(error||!data?.length)return null;
   const seen=new Set<string>();
   const receipts=data.filter(row=>{

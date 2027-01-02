@@ -258,6 +258,7 @@ async function loadMailSetup(
       .eq("user_id", userId)
       .is("application_id", null)
       .not("external_message_id", "is", null)
+      .order("agent_trace_json->>received_at", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false })
       .limit(20),
     supabase

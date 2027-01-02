@@ -18,7 +18,7 @@ export function MailConsole({events,now}:{events:(MailRow & {senderHost?:string;
     </section>
     <section className="rounded-[10px] border border-rule bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold text-ink">Recruitment updates</h2>
+        <div><h2 className="text-lg font-semibold text-ink">Recruitment updates</h2>{events.length===50&&<p className="mt-1 text-xs text-muted">Showing the latest 50 by email date.</p>}</div>
         {review.length>0&&<Link prefetch={false} href="/dashboard/settings" className="text-sm font-medium text-primary">Review uncertain matches →</Link>}
       </div>
       {events.length===0?<div className="flex items-start gap-3 py-8">

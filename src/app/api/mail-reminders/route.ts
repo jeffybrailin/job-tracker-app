@@ -10,6 +10,7 @@ export async function GET() {
     .select("id,application_id,subject,detected_company,classified_stage,deadline_at,created_at,agent_trace_json,sender,raw_snippet")
     .eq("user_id", user.id)
     .in("agent_trace_json->>source", ["apps_script","gmail_oauth"])
+    .order("agent_trace_json->>received_at", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(250);
   if (error) return new Response(null, { status: 503 });

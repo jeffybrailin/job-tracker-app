@@ -1,3 +1,4 @@
+import { mailReceivedAt, mergeRecentMail } from "./recent.ts";
 import { runInNewContext } from "node:vm";
 import { mailReminders, roundName, roundSchedule, roundTime, type RoundEvent } from "./rounds.ts";
 import assert from "node:assert/strict";
@@ -699,4 +700,15 @@ it("backfills only unique exact historical mail matches without replaying status
   const ref = {...event,agent_trace_json:{...trace,requisition:"123"}};
   assert.equal(historicalMatch(ref, [{...stripe,notes:"Recruiting reference: 1234"}]), null);
   assert.equal(historicalMatch(ref, [{...stripe,notes:"Recruiting reference: 123"}]), stripe.id);
+});
+
+
+it("prioritizes received mail over later-imported history and keeps manual events", () => {
+  const newReceipt = { id: "new", created_at: "2027-01-01T03:00:00Z", agent_trace_json: { received_at: "2026-12-28T08:00:00Z" } };
+  const historical = Array.from({length:60}, (_, i) => ({ id: "old-"+i, created_at: "2027-01-02T04:00:00Z", agent_trace_json: { received_at: "2026-11-01T08:00:00Z" } }));
+  const manual = { id: "manual", created_at: "2026-12-29T08:00:00Z", agent_trace_json: {} };
+  const invalid = { id: "legacy", created_at: "2026-12-30T08:00:00Z", agent_trace_json: { received_at: "unknown" } };
+  assert.equal(mailReceivedAt(invalid), invalid.created_at);
+  assert.deepEqual(mergeRecentMail([newReceipt, ...historical.slice(0,49)], [manual, newReceipt, invalid, ...historical.slice(0,47)], 50).slice(0,3).map(row=>row.id), ["legacy","manual","new"]);
+  assert.equal(mergeRecentMail([newReceipt], [newReceipt], 50).length, 1);
 });
