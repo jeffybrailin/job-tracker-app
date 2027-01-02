@@ -20,12 +20,12 @@ import {
   PanelLeftOpen,
   Search,
   Settings,
-  Sprout,
   UserRound,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { signOut } from "@/app/dashboard/actions";
+import { BrandMark } from "@/components/brand-mark";
 import { Button } from "@/components/ui/button";
 import { isNavActive, NAV_ITEMS, pageTitle } from "@/lib/navigation";
 import {
@@ -198,7 +198,7 @@ export function DashboardFrame({
       >
         <div className={`flex h-16 shrink-0 items-center ${collapsed ? "justify-center" : "px-4"}`}>
           <Link href="/dashboard" prefetch={false} aria-label="Grow Track" className="flex min-w-0 items-center gap-2.5">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary"><Sprout className="size-6" aria-hidden /></span>
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary"><BrandMark size={22} /></span>
             {collapsed ? null : <span className="truncate font-wordmark text-lg font-semibold tracking-tight">Grow Track</span>}
           </Link>
         </div>

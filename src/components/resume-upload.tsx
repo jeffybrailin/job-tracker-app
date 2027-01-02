@@ -50,8 +50,8 @@ export function ResumeUpload({ onImported, allowAi = false }: {
       setFile(null);
       if (input.current) input.current.value = "";
       setMessage(result.method === "ai"
-        ? `Resume imported with ${result.provider}. Review the cards before using them.`
-        : "Resume imported. Review the extracted cards in Resume checker.");
+        ? `Resume imported with ${result.provider ?? "AI assistance"}. Review the cards before using them.`
+        : "Resume imported. Review the extracted cards in Resume Studio.");
     } catch {
       setError("The upload could not reach Grow Track. Try again, or continue without a file.");
     } finally {
@@ -91,7 +91,7 @@ export function ResumeUpload({ onImported, allowAi = false }: {
       </label> : null}
         {allowAi && ai && <ProviderChoice value={provider} change={setProvider} disabled={busy} />}
       <button type="button" className="w-full rounded-xl bg-primary px-4 py-3 hover:brightness-110 text-sm font-medium text-on-primary disabled:opacity-50"
-        disabled={!file || busy} onClick={upload}>{busy ? "Importing resume…" : "Import resume"}</button>
+        aria-busy={busy || undefined} disabled={!file || busy} onClick={upload}>{busy ? "Importing resume…" : "Import resume"}</button>
       {message ? <p role="status" className="text-sm text-fresh">{message}</p> : null}
       {error ? <p role="alert" className="text-sm text-stale">{error}</p> : null}
     </div>

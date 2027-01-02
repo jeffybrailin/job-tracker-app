@@ -1,7 +1,7 @@
 // Server routes supply credentials. Never accept endpoints or credentials from the request.
 type Provider = "gemini" | "groq";
 type Json = Record<string, unknown>;
-export const models = { gemini: "gemini-3.1-flash-lite", groq: "llama-3.3-70b-versatile" };
+export const models = { gemini: "gemini-3.1-flash-lite", groq: "openai/gpt-oss-120b" };
 
 export function providerOrder(consent: unknown, choice: unknown, legacy: "gemini" | "configured"): Provider[] {
   if (consent !== true) return [];
@@ -55,7 +55,7 @@ export async function generate<T>(
       contents: [{role:"user", parts:[{text:source}]}],
       generationConfig: {responseMimeType:"application/json", temperature:0.1, maxOutputTokens:4096},
     } : {
-      model, temperature:0.1, max_completion_tokens:4096, response_format:{type:"json_object"},
+      model, temperature:0.1, reasoning_effort:"low", max_completion_tokens:4096, response_format:{type:"json_object"},
       messages:[{role:"system",content:system},{role:"user",content:source}],
     };
     try {

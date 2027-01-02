@@ -66,7 +66,7 @@ async function Overview() {
   const shortcuts = [
     { href: "/dashboard/internships", title: "Internships", hint: "Research & industry", icon: GraduationCap },
     { href: "/dashboard/startups", title: "Startups", hint: "See who’s hiring", icon: Rocket },
-    { href: "/dashboard/ats-studio", title: "Resume checker", hint: "Match a job", icon: FileCheck2 },
+    { href: "/dashboard/ats-studio", title: "Resume Studio", hint: "Match a job", icon: FileCheck2 },
     { href: "/dashboard/tracker", title: "Applications", hint: desk.active ? `${desk.active} in your tracker` : "Track progress", icon: BriefcaseBusiness },
   ];
   return (

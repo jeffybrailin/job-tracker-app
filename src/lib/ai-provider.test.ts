@@ -39,7 +39,12 @@ test("fixed endpoints and separate header credentials, never in URL or payload",
     assert.equal(req.redirect,"error");
     assert.equal(req.cache,"no-store");
     assert.equal(new URL(req.url).host,provider==="gemini"?"generativelanguage.googleapis.com":"api.groq.com");
-    assert.doesNotMatch(req.url + await req.text(),/test-google|test-groq/);
+    const payload = await req.text();
+    assert.doesNotMatch(req.url + payload,/test-google|test-groq/);
+    if (provider === "groq") {
+      assert.equal(JSON.parse(payload).model, "openai/gpt-oss-120b");
+      assert.equal(JSON.parse(payload).reasoning_effort, "low");
+    }
     assert.equal(req.headers.get("authorization"),provider==="groq"?"Bearer test-groq":null);
     assert.equal(req.headers.get("x-goog-api-key"),provider==="gemini"?"test-google":null);
   }
@@ -95,4 +100,23 @@ test("resume import validates structure and email never crosses to Groq", async 
   assert.deepEqual(result.resume.skills,["SQL"]);
   assert.equal((await geminiJson("classify","synthetic message"))?.unrelated,true);
   assert.deepEqual(hosts,["generativelanguage.googleapis.com","api.groq.com","generativelanguage.googleapis.com"]);
+});
+
+
+test("AI import preserves Resume Studio contact, certification and achievement evidence", async t => {
+  const saved = process.env;
+  process.env = {...saved, ...keys};
+  t.after(() => {process.env = saved;});
+  t.mock.method(globalThis, "fetch", async () => groq({
+    summary: "Synthetic developer",
+    skills: ["SQL"], experience: [], projects: [], education: [],
+    certifications: ["Invented certificate"], achievements: ["Invented award"],
+    contact: {email: "incorrect@example.invalid", phone: "", location: ""}
+  }));
+  const sample = "Synthetic developer\nEmail: candidate@example.invalid\nPhone: 12345\nSkills: SQL\nCertifications: SQL Fundamentals\nAchievements: College coding contest";
+  const result = await parseResumeText(sample, true, "groq");
+  assert.equal(result.resume.contact?.email, "candidate@example.invalid");
+  assert.equal(result.resume.contact?.phone, "12345");
+  assert.deepEqual(result.resume.certifications, ["SQL Fundamentals"]);
+  assert.deepEqual(result.resume.achievements, ["College coding contest"]);
 });
