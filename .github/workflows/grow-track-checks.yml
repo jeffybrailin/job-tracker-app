@@ -45,6 +45,8 @@ jobs:
       - name: Reminder queue integration
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/reminder_queue
+          GROW_TRACK_DISPOSABLE_DB: 'true'
+          GROW_TRACK_FIXTURE_CONTAINER_ID: ${{ job.services.postgres.id }}
           REMINDER_QUEUE_RESTART: '1'
         run: npm run test:reminder-db
       - run: npm run build
