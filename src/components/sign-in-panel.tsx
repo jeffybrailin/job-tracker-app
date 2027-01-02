@@ -5,15 +5,18 @@ import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 
+const googleEnabled = process.env.NEXT_PUBLIC_GOOGLE_SIGN_IN_ENABLED === "true";
+const emailEnabled = process.env.NEXT_PUBLIC_HIDE_EMAIL_LOGIN !== "true";
+
 export function SignInPanel() {
   const params = useSearchParams();
   const callbackFailed = params.get("error") === "auth_callback_failed";
   const [email, setEmail] = useState("");
-  const [pending, setPending] = useState<"email" | "github" | null>(null);
+  const [pending, setPending] = useState<"email" | "github" | "google" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(
     callbackFailed
-      ? "That sign-in link expired or was already used. Request a new one."
+      ? "Sign-in could not finish. Try again or choose another sign-in method."
       : null,
   );
 
@@ -35,20 +38,20 @@ export function SignInPanel() {
 
     setPending(null);
     if (signInError) {
-      setError(signInError.message);
+      setError(signInError.status === 429 ? "Email sign-in is temporarily limited. Try another method or come back later." : signInError.message);
       return;
     }
     setMessage("Check your inbox for a sign-in link.");
   }
 
-  async function signInWithGitHub() {
-    setPending("github");
+  async function signInWithProvider(provider: "github" | "google") {
+    setPending(provider);
     setMessage(null);
     setError(null);
 
     const supabase = createClient();
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
-      provider: "github",
+      provider,
       options: { redirectTo: redirectTo() },
     });
 
@@ -61,9 +64,16 @@ export function SignInPanel() {
   return (
     <section className="rounded-xl border border-rule bg-card p-6 sm:p-8">
       <h2 className="text-2xl font-semibold tracking-tight text-ink">Sign in to Grow Track</h2>
-      <p className="mt-2 text-[15px] leading-6 text-muted">We’ll email you a sign-in link. No password needed.</p>
+      {googleEnabled && (
+        <Button variant="outline" type="button" className="mt-6 w-full"
+          loading={pending === "google"} disabled={pending !== null}
+          onClick={() => signInWithProvider("google")}>
+          Continue with Google
+        </Button>
+      )}
 
-      <form onSubmit={sendMagicLink} className="mt-6 space-y-4">
+      {emailEnabled && <form onSubmit={sendMagicLink} className="mt-6 space-y-4">
+        {googleEnabled && <p className="text-center text-sm text-muted">or sign in by email</p>}
         <label className="block text-sm text-ink" htmlFor="email">
           Email address
         </label>
@@ -81,9 +91,9 @@ export function SignInPanel() {
         <Button type="submit" className="w-full" loading={pending === "email"} disabled={pending !== null && pending !== "email"}>
           Email me a link
         </Button>
-      </form>
+      </form>}
 
-      <Button variant="outline" type="button" className="mt-3 w-full" loading={pending === "github"} disabled={pending !== null && pending !== "github"} onClick={signInWithGitHub}>
+      <Button variant="outline" type="button" className="mt-3 w-full" loading={pending === "github"} disabled={pending !== null && pending !== "github"} onClick={() => signInWithProvider("github")}>
         Sign in with GitHub
       </Button>
 

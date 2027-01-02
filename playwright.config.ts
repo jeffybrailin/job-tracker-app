@@ -28,6 +28,8 @@ export default defineConfig({
       reuseExistingServer: false,
       env: {
         NEXT_PUBLIC_SUPABASE_URL: fixture,
+        NEXT_PUBLIC_GOOGLE_SIGN_IN_ENABLED: "true",
+        NEXT_PUBLIC_HIDE_EMAIL_LOGIN: "false",
         NEXT_PUBLIC_SUPABASE_ANON_KEY: "browser-test-public-key",
         SUPABASE_SERVICE_ROLE_KEY: "",
         GOOGLE_CLIENT_ID: "",
