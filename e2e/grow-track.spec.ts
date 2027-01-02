@@ -187,7 +187,7 @@ test("email tracking renders recent activity without a manual import and isolate
   await signIn(page);
   await page.goto("/dashboard/mail-agents");
   await expect(page.getByRole("heading",{name:"Email tracking",exact:true})).toBeVisible();
-  await expect(page.getByText("Gmail OAuth is not configured on this build.",{exact:false})).toBeVisible();
+  await expect(page.getByText("Direct Gmail access is not available on this build.",{exact:false})).toBeVisible();
   await expect(page.getByTestId("mail-events-ready")).toBeVisible();
   await expect(page.getByRole("heading",{name:"Recruitment updates"})).toBeVisible();
   await expect(page.getByText("No recruitment updates yet")).toBeVisible();
