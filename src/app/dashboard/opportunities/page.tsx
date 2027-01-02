@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { requireUser } from "@/lib/dashboard-data";
 import catalog from "@/lib/student-opportunities/catalog.json";
@@ -17,6 +18,9 @@ async function StudentBoard({searchParams}:{searchParams:Promise<Record<string,s
   const params=await searchParams;
   const one=(key:string)=>typeof params[key]==="string" ? params[key] as string : "";
   const q=one("q").slice(0,100),kind=one("kind"),source=one("source"),free=one("free")==="yes";
+  await connection();
+  // Server-only, request-time clock: expired rows must never be cached at build time.
+  // eslint-disable-next-line react-hooks/purity
   const now=Date.now();
   const all=visibleOpportunities(catalog,now);
   const rows=visibleOpportunities(catalog,now,{q,kind,source,free});
@@ -24,7 +28,7 @@ async function StudentBoard({searchParams}:{searchParams:Promise<Record<string,s
     <h1 className="text-2xl font-semibold tracking-tight text-ink">Student opportunities</h1>
     <p className="mt-2 text-sm text-muted">Discover jobs, internships and competitions from original public listings. Curated selections, not a complete portal mirror. Confirm availability, eligibility and fees on the source before applying.</p>
     <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {KINDS.map(k=><Link key={k} href={"/dashboard/opportunities?kind="+encodeURIComponent(k)} className="rounded-lg border border-rule bg-card p-4"><span className="text-sm text-muted">{k}{k==="Competition"?"s":"s"}</span><span className="mt-1 block text-2xl font-semibold text-ink">{all.filter(i=>i.kind===k).length}</span></Link>)}
+      {KINDS.map(k=><Link key={k} href={"/dashboard/opportunities?kind="+encodeURIComponent(k)} className="rounded-lg border border-rule bg-card p-4"><span className="text-sm text-muted">{k}s</span><span className="mt-1 block text-2xl font-semibold text-ink">{all.filter(i=>i.kind===k).length}</span></Link>)}
     </div>
     <form className="mt-6 flex flex-wrap items-end gap-3 rounded-lg border border-rule bg-card p-4">
       <label className="min-w-40 flex-1 text-sm text-ink">Search<input name="q" defaultValue={q} maxLength={100} placeholder="Role, organizer, Chennai…" className="mt-1 block w-full rounded-md border border-rule bg-card px-3 py-2 text-ink"/></label>
