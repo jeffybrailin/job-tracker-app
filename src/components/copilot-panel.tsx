@@ -1,5 +1,7 @@
 "use client";
 
+import { ProviderChoice } from "./provider-choice";
+
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -30,6 +32,7 @@ export function CopilotPanel({ jobs }: { jobs: { id: string; title: string; comp
   const [jobId, setJobId] = useState(jobs[0]?.id ?? "");
   const [description, setDescription] = useState("");
   const [email, setEmail] = useState("");
+  const [provider, setProvider] = useState("gemini");
   const [assist, setAssist] = useState(false);
   const [pending, setPending] = useState(false);
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -41,7 +44,7 @@ export function CopilotPanel({ jobs }: { jobs: { id: string; title: string; comp
       const response = await fetch("/api/agents/copilot", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ task, job_id: jobId || null, description, email, ai_consent: assist }),
+        body: JSON.stringify({ task, job_id: jobId || null, description, email, ai_consent: assist, ai_provider: provider }),
       });
       const body = (await response.json()) as Answer;
       setAnswer(body);
@@ -77,8 +80,9 @@ export function CopilotPanel({ jobs }: { jobs: { id: string; title: string; comp
         )}
         <label className="flex items-start gap-2 text-sm text-muted">
           <input type="checkbox" className="mt-1" checked={assist} onChange={(event) => setAssist(event.target.checked)} />
-          <span>Optional: ask the configured Gemini or Groq model to rephrase. The answer stays local if no key is set, or if the reply adds eligibility or a guarantee.</span>
+          <span>Allow AI to rephrase my career notes, which may contain personal details.</span>
         </label>
+        {assist && <ProviderChoice value={provider} change={setProvider} disabled={pending} />}
         <Button type="submit" loading={pending}>Ask</Button>
       </form>
       <section aria-live="polite">

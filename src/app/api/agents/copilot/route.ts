@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { acceptCopilotRewrite, careerAnswer } from "@/lib/career-platform";
-import { geminiJson } from "@/lib/gemini";
+import { generate, providerOrder } from "@/lib/ai-provider";
 import { searchJobs, loadProfile, requestTime } from "@/lib/dashboard-data";
 import { jobToFacts, profileHasPreferences, scoreOpportunity } from "@/lib/opportunity";
 import { isSameOrigin } from "@/lib/request-policy";
@@ -21,6 +21,7 @@ export async function POST(request: Request) {
     description?: string;
     email?: string;
     ai_consent?: boolean;
+    ai_provider?: string;
   } | null;
   const task = typeof body?.task === "string" ? body.task : "";
   if (!TASKS.has(task)) return NextResponse.json({ error: "Choose one of the listed tasks." }, { status: 400 });
@@ -101,45 +102,18 @@ export async function POST(request: Request) {
   let wording: string[] | null = null;
   let discarded = false;
   let model = "local";
-  if (body?.ai_consent === true && (process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY)) {
-    try {
-      const source = `${answer.paragraphs.join("\n")}\n${answer.items.join("\n")}`.slice(0, 6000);
-      const parsed = process.env.GEMINI_API_KEY
-        ? await geminiJson(`Rephrase only the supplied notes. Return JSON {"paragraphs":["..."]}. Do not add eligibility, a guarantee, an employer, a skill, or a date that is not in the notes.`, source)
-        : await groqParagraphs(source);
-      const paragraphs = parsed && typeof parsed === "object" && "paragraphs" in parsed ? parsed.paragraphs : null;
-      const accepted = acceptCopilotRewrite(paragraphs, source);
-      if (accepted) {
-        wording = accepted;
-        model = process.env.GEMINI_API_KEY ? "gemini" : "groq";
-      } else {
-        discarded = true;
-      }
-    } catch {
+  const providers = providerOrder(body?.ai_consent, body?.ai_provider, "configured");
+  if (providers.length) {
+    const source = [...answer.paragraphs, ...answer.items].join("\n").slice(0, 6000);
+    const result = await generate(providers,
+      'Rephrase only the supplied notes. Return JSON {"paragraphs":["..."]}. Do not add eligibility, a guarantee, an employer, a skill, or a date that is not in the notes.',
+      source, parsed => acceptCopilotRewrite(parsed.paragraphs, source));
+    if (result) {
+      wording = result.value;
+      model = result.provider;
+    } else {
       discarded = true;
     }
   }
-
   return NextResponse.json({ ...answer, model, wording, discarded });
-}
-
-async function groqParagraphs(source: string) {
-  const key = process.env.GROQ_API_KEY;
-  if (!key) return null;
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "llama-3.3-70b-versatile",
-      temperature: 0.1,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: `Rephrase only the supplied notes. Return JSON {"paragraphs":["..."]}. Do not add eligibility, a guarantee, an employer, a skill, or a date that is not in the notes.` },
-        { role: "user", content: source },
-      ],
-    }),
-  });
-  if (!response.ok) throw new Error("Groq request failed.");
-  const body = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-  return JSON.parse(body.choices?.[0]?.message?.content ?? "{}") as { paragraphs?: unknown };
 }

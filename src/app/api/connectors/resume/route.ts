@@ -84,10 +84,13 @@ export async function POST(request: Request) {
   }
 
   let resume;
+  let provider = "local";
   let method: "local" | "ai" = "local";
   if (form?.get("ai_consent") === "yes" && (process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY)) {
     try {
-      resume = (await parseResumeText(raw)).resume;
+      const extracted = await parseResumeText(raw, true, form.get("ai_provider") ?? undefined);
+      resume = extracted.resume;
+      provider = extracted.provider;
       method = "ai";
     } catch {
       // Local import remains available when a configured provider is down.
@@ -123,5 +126,5 @@ export async function POST(request: Request) {
   }, { onConflict: "user_id" });
   if (error) return reply({ error: "The resume could not be saved. Please try again." }, 503);
 
-  return reply({ resume, method });
+  return reply({ resume, method, provider });
 }
