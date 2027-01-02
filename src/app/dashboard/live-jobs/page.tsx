@@ -97,6 +97,11 @@ async function LiveJobs({
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
       <ExploreIntro />
+      <nav aria-label="Job search views" className="mt-4 flex flex-wrap items-center gap-2">
+        <span aria-current="page" className="rounded-lg bg-primary px-3 py-2 text-sm text-on-primary">Employer jobs</span>
+        <Link className="rounded-lg border border-rule bg-card px-3 py-2 text-sm font-medium text-primary hover:bg-surface" href={"/dashboard/portal-jobs?"+new URLSearchParams({q:filters.q,city:["india","all"].includes(filters.city)?"":filters.city,type:category==="internships"||filters.itLevel==="internship"?"internship":"",entry:filters.itLevel==="entry"||filters.experience.startsWith("Fresher")?"yes":""})}>Live job portals ↗</Link>
+      </nav>
+      <p className="mt-2 text-xs text-muted">Search additional live MCP portals, LinkedIn, Naukri and other job sites from the Live job portals view.</p>
       <div className="mt-6">
         <LiveJobsBoard
           jobs={jobs}
@@ -122,7 +127,7 @@ async function LiveJobs({
             </div>
           ))}
         </div>
-        <p className="mt-3 text-xs leading-relaxed text-muted">LinkedIn and Naukri are not connected: no authorized read feed is configured. You can save a link or pasted announcement for private review below. Only supported employer boards sync automatically.</p>
+        <p className="mt-3 text-xs leading-relaxed text-muted">Youth4work and JobsForce India are available in the Live job portals view using their public MCP search tools. LinkedIn and Naukri have no authorized read feed configured; search on their own sites. Only supported employer boards sync into the verified catalog.</p>
       </details>
       <p className="mt-3 text-sm">
         <Link href="/dashboard/organizations" className="text-primary">Organizations</Link>
