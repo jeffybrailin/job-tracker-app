@@ -116,8 +116,8 @@ describe("opportunity health", () => {
       preferredCountries: ["Switzerland"],
       interests: ["Physics"],
       title: "Summer student",
-      description: "Students study physics.",
-      requiredSkills: ["Python", "Rust"],
+      description: "Students study physics. Python and Rust required.",
+      requiredSkills: ["Python", "Rust", "python"],
       researchFields: ["Physics"],
       educationLevel: "undergraduate",
       country: "Switzerland",
@@ -125,6 +125,14 @@ describe("opportunity health", () => {
     assert.equal(match.percent, 50);
     assert.deepEqual(match.missingSkills, ["Rust"]);
     assert.equal(match.notes.some((note) => note.includes("not a probability")), true);
+  });
+
+  it("does not suggest a score when there is no profile evidence", () => {
+    const input = {profileSkills: [] as string[], degree: "", preferredCountries: [], interests: [],
+      title: "Developer", description: "C, Rust and R required", requiredSkills: ["C", "Rust", "R"],
+      researchFields: [], educationLevel: null, country: null};
+    assert.equal(explainMatch(input).percent, null);
+    assert.equal(explainMatch({...input, profileSkills: ["C", "R"]}).percent, 67);
   });
 
   it("separates source date windows from an explicit older search", () => {

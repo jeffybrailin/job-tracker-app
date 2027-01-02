@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { acceptCopilotRewrite, careerAnswer } from "@/lib/career-platform";
+import { aiAttemptBudget } from "@/lib/ai-budget";
 import { generate, providerOrder } from "@/lib/ai-provider";
 import { searchJobs, loadProfile, requestTime } from "@/lib/dashboard-data";
 import { jobToFacts, profileHasPreferences, scoreOpportunity } from "@/lib/opportunity";
@@ -111,7 +112,7 @@ export async function POST(request: Request) {
     const result = await generate(providers,
       'Rephrase only the supplied notes in one to three short paragraphs under 400 characters each. Omit disclaimers and predictions. Return JSON {"paragraphs":["..."]}. Do not add eligibility, a guarantee, an employer, a skill, or a date that is not in the notes.',
       source, parsed => acceptCopilotRewrite(parsed.paragraphs, source),
-      undefined, undefined, reason => { fallbackReason = reason; }, "career-notes");
+      aiAttemptBudget(user.id), undefined, undefined, reason => { fallbackReason = reason; }, "career-notes");
     if (result) {
       wording = result.value;
       model = result.provider;

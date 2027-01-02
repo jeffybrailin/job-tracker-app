@@ -420,16 +420,18 @@ export function explainMatch(input: {
   country: string | null;
 }) {
   const notes: string[] = [];
-  const required = input.requiredSkills.map((skill) => skill.trim()).filter((skill) => skill.length > 1);
-  const profile = input.profileSkills.map((skill) => skill.trim()).filter((skill) => skill.length > 1);
+  const required = input.requiredSkills.map(skill => skill.trim()).filter((skill, index, all) => skill.length > 0 && all.findIndex(item => item.toLowerCase() === skill.toLowerCase()) === index);
+  const profile = input.profileSkills.map((skill) => skill.trim()).filter(Boolean);
   const haystack = `${input.title} ${input.description} ${input.researchFields.join(" ")}`.toLowerCase();
-  const matchedSkills = required.filter((skill) => profile.some((item) => item.toLowerCase() === skill.toLowerCase()) || haystack.includes(skill.toLowerCase()));
+  const matchedSkills = required.filter((skill) => profile.some((item) => item.toLowerCase() === skill.toLowerCase()));
   const missingSkills = required.filter((skill) => !matchedSkills.some((item) => item.toLowerCase() === skill.toLowerCase()));
   const profileHits = profile.filter((skill) => haystack.includes(skill.toLowerCase()));
   let percent: number | null = null;
-  if (required.length > 0) {
+  if (required.length > 0 && profile.length === 0) {
+    notes.push("Add skills to your profile to calculate a match percentage.");
+  } else if (required.length > 0) {
     percent = Math.round((matchedSkills.length / required.length) * 100);
-    notes.push(`${matchedSkills.length} of ${required.length} stated required skills appear in your profile or in the listing text.`);
+    notes.push(`${matchedSkills.length} of ${required.length} stated required skills appear in your profile.`);
   } else if (profileHits.length > 0) {
     notes.push(`The listing text mentions ${profileHits.slice(0, 3).join(", ")} from your profile. No required-skill list is stored, so there is no match percentage.`);
   } else {

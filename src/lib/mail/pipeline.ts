@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { emailStatusTransition, uniqueCompanyRoleMatch } from "@/lib/application-status";
+import { type AuthorizeAiAttempt } from "@/lib/ai-provider";
+import { aiAttemptBudget } from "@/lib/ai-budget";
 import { geminiJson } from "@/lib/gemini";
 import type { ApplicationStatus, MailStage } from "@/lib/types/database";
 
@@ -69,10 +71,11 @@ export async function runMailPipeline(
   }
 
   const steps: AgentStep[] = [];
-  const extracted = await step("Extractor", () => extractEntities(raw, input, options.useAi === true));
+  const authorizeAttempt = aiAttemptBudget(userId);
+  const extracted = await step("Extractor", () => extractEntities(raw, input, options.useAi === true, authorizeAttempt));
   steps.push(extracted.trace);
 
-  const classified = await step("Classifier", () => classifyEmail(raw, extracted.value, options.useAi === true));
+  const classified = await step("Classifier", () => classifyEmail(raw, extracted.value, options.useAi === true, authorizeAttempt));
   steps.push(classified.trace);
 
   const synced = await step("Pipeline Sync", () =>
@@ -190,13 +193,13 @@ async function step<T extends { confidence: number; summary: string }>(
   };
 }
 
-async function extractEntities(raw: string, input: MailInput, useAi: boolean): Promise<Extracted & { confidence: number; summary: string }> {
+async function extractEntities(raw: string, input: MailInput, useAi: boolean, authorizeAttempt: AuthorizeAiAttempt): Promise<Extracted & { confidence: number; summary: string }> {
   const local = localExtract(raw, input);
   try {
     const parsed = useAi ? await geminiJson(
       `Extract JSON with keys company, role_title, recruiter_or_sender, received_date.
 Use empty strings when unknown. received_date must be ISO-8601 or empty. Do not invent a company that is not in the email.`,
-      raw,
+      raw, authorizeAttempt,
     ) : null;
     if (parsed) {
       const company = text(parsed.company) || local.company;
@@ -245,6 +248,7 @@ async function classifyEmail(
   raw: string,
   extracted: Extracted,
   useAi: boolean,
+  authorizeAttempt: AuthorizeAiAttempt,
 ): Promise<Classified & { summary: string }> {
   const local = localClassify(raw);
   try {
@@ -252,7 +256,7 @@ async function classifyEmail(
       `Classify this recruiting email. Return JSON:
 {"stage":"applied|assessment|interview|offer|rejected|general_update","action_required":"","deadline_at":"","confidence":90}
 applied = application received. assessment = OA, HackerRank, or Codility. interview = scheduling a round. offer = an offer. rejected = a rejection. deadline_at is ISO-8601 or empty. Do not invent a deadline that is not stated.`,
-      raw,
+      raw, authorizeAttempt,
     ) : null;
     if (parsed) {
       const stage = STAGES.has(parsed.stage as MailStage) ? (parsed.stage as MailStage) : local.stage;

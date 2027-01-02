@@ -16,6 +16,7 @@ const CHECK_TABLES = [
   "public.application_status_events", "public.email_events", "public.ats_analyses",
   "public.mail_integrations", "public.organization_follows", "public.reminder_deliveries",
   "public.reminder_delivery_events", "public.reminder_email_preferences",
+  "public.ai_daily_budget", "public.ai_account_daily_budget",
   "supabase_migrations.schema_migrations",
 ] as const;
 

@@ -1,5 +1,6 @@
 // Server routes supply credentials. Never accept endpoints or credentials from the request.
 type Provider = "gemini" | "groq";
+export type AuthorizeAiAttempt = () => Promise<boolean>;
 type Json = Record<string, unknown>;
 export const models = { gemini: "gemini-3.1-flash-lite", groq: "openai/gpt-oss-120b" };
 
@@ -37,6 +38,7 @@ async function readJson(response: Response) {
 export async function generate<T>(
   providers: Provider[], instruction: string, source: string,
   validate: (value: Json) => T | null,
+  authorizeAttempt: AuthorizeAiAttempt,
   env: Record<string, string | undefined> = process.env,
   send: typeof fetch = fetch,
   onFailure: (reason: string) => void = () => {},
@@ -48,6 +50,11 @@ export async function generate<T>(
     const google = provider === "gemini";
     const key = (google ? env.GEMINI_API_KEY : env.GROQ_API_KEY)?.trim();
     if (!key) { onFailure("Provider is not configured."); continue; }
+    // Fail closed when the durable shared budget cannot be reserved.
+    if (!(await authorizeAttempt().catch(() => false))) {
+      onFailure("Daily AI allowance unavailable or exhausted. Local analysis remains available.");
+      return null;
+    }
     const model = models[provider];
     const url = google
       ? `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
