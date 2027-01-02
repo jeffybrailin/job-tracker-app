@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import pg from "pg";
 import { assertDisposableDatabase } from "./disposable-db-guard.ts";
+import { runRecoveryDrill } from "./recovery-drill.ts";
 
 const { Client } = pg;
 const url = process.env.DATABASE_URL ?? "";
@@ -251,6 +252,9 @@ async function main() {
     if (!denied(error)) throw error;
   }
   await anon.end();
+  if (process.env.GROW_TRACK_RECOVERY_DRILL === "true") {
+    await runRecoveryDrill(admin, url, USER_A, USER_B, files);
+  }
   // Only a disposable account. Hard deletion must cascade without touching the other owner or shared jobs.
   await admin.query("delete from auth.users where id = $1", [USER_A]);
   for (const table of ["profiles","applications","application_status_events","ats_analyses","email_events","mail_integrations","organization_follows","reminder_deliveries","reminder_delivery_events","reminder_email_preferences"]) {

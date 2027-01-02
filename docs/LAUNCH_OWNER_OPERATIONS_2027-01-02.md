@@ -84,7 +84,11 @@ then the full backup/restore launch gate is incomplete.
 It now requires DATABASE_URL to point to a local reminder_queue DB and
 GROW_TRACK_DISPOSABLE_DB=true; production URL must never be used. A restart
 requires the explicit fixture container ID (CI supplies its Postgres service
-ID). Local Postgres need not use Docker when restart is disabled.
+ID). Local Postgres need not use Docker when restart is disabled. CI also
+replays a native pg_dump/pg_restore archive of synthetic auth/public/migration
+fixture data into a new disposable database, compares table counts, RLS and
+policies, and verifies two-account isolation and secret ACLs. It is **not**
+a backup or restore of the hosted project; that remains the owner's gate.
 
 ## Final release checklist
 
