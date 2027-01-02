@@ -13,10 +13,12 @@ export const NAV_ITEMS = [
 ] as const;
 
 export function isNavActive(pathname: string, href: string) {
+  if (href === "/dashboard/live-jobs" && pathname === "/dashboard/portal-jobs") return true;
   return href === "/dashboard" ? pathname === href : pathname.startsWith(href);
 }
 
 export function pageTitle(pathname: string) {
+  if (pathname === "/dashboard/portal-jobs") return "Live job portals";
   if (pathname.startsWith("/dashboard/organizations")) {
     return "Organizations";
   }

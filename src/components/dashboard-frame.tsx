@@ -257,7 +257,7 @@ export function DashboardFrame({
             Menu
           </Button>
           <p className="min-w-0 truncate text-[15px] font-semibold">{pageTitle(pathname)}</p>
-          {pathname !== "/dashboard" && pathname !== "/dashboard/live-jobs" && <form action="/dashboard/live-jobs" className="ml-4 hidden min-w-0 flex-1 sm:block sm:max-w-sm">
+          {pathname !== "/dashboard" && pathname !== "/dashboard/live-jobs" && pathname !== "/dashboard/portal-jobs" && <form action="/dashboard/live-jobs" className="ml-4 hidden min-w-0 flex-1 sm:block sm:max-w-sm">
             <label className="relative block">
               <span className="sr-only">Search roles</span>
               <Search className="pointer-events-none absolute left-2.5 top-3 size-4 text-muted" />

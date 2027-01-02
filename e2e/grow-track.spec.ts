@@ -487,3 +487,40 @@ test("public policies and private data export enforce account boundaries", async
   expect(JSON.stringify(otherData)).not.toContain("Fixture Employer");
   await second.close();
 });
+
+test("live MCP portal search lists source-attributed jobs without changing verified catalog", async ({page,request}) => {
+  const guest=await request.post("/api/jobs/portals",{data:{provider:"youth4work",q:"software",page:1}});
+  expect(guest.status()).toBe(401);
+  const searches:{provider:string;q:string;page:number;entry:boolean}[]=[];
+  await page.route("**/api/jobs/portals",async route=>{
+    const value=route.request().postDataJSON();
+    searches.push(value);
+    const youth=value.provider==="youth4work";
+    return route.fulfill({json:{provider:value.provider,page:value.page,more:youth&&value.page===1,total:youth?null:300,checkedAt:"2027-01-02T09:30:00.000Z",jobs:[{
+      id:"fixture-"+value.page,title:youth?"Fixture Python Developer "+value.page:"Fixture Data Intern",
+      company:youth?"Example Employer":"JobsForce India · confidential client",place:"Chennai",kind:"internship",experience:"0 - 1",salary:"",posted:"2027-01-02",deadline:"",
+      url:youth?"https://cos.youth4work.com/example/jobs/100-python":"https://jobsforceindia.com/jobs/fixture-intern",agency:!youth,
+    }]}});
+  });
+  await signIn(page);
+  await page.goto("/dashboard/live-jobs?q=Python&city=Chennai");
+  await page.getByRole("link",{name:"Live job portals",exact:false}).click();
+  await expect(page.getByRole("heading",{name:"Live job portals",exact:true})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Youth4work results"})).toContainText("Fixture Python Developer 1");
+  await expect(page.getByRole("region",{name:"JobsForce India results"})).toContainText("300 matches reported");
+  await expect(page.getByRole("region",{name:"JobsForce India results"})).toContainText("Hiring employer is not disclosed");
+  await expect(page.getByRole("link",{name:"LinkedIn ↗",exact:true})).toHaveAttribute("href",/linkedin\.com\/jobs\/search/);
+  await page.getByRole("button",{name:"Next Youth4work"}).click();
+  await expect(page.getByRole("region",{name:"Youth4work results"})).toContainText("Fixture Python Developer 2");
+  await page.getByLabel("Role or skill").fill("VLSI");
+  await page.getByLabel("Fresher search").check();
+  await page.getByRole("button",{name:"Search live portals",exact:true}).click();
+  await expect.poll(()=>searches.some(s=>s.provider==="youth4work"&&s.q==="VLSI"&&s.entry&&s.page===1)).toBe(true);
+  await expect.poll(()=>searches.some(s=>s.provider==="jobsforce"&&s.q==="VLSI"&&s.entry&&s.page===1)).toBe(true);
+  const youth=page.getByRole("region",{name:"Youth4work results"});
+  await expect(youth.getByRole("link",{name:"View & apply"})).toHaveAttribute("href",/cos\.youth4work\.com/);
+  await youth.getByRole("button",{name:"Save to tracker"}).click();
+  await expect(youth.getByRole("button",{name:"Saved",exact:true})).toBeDisabled();
+  await page.getByRole("link",{name:"Employer jobs",exact:true}).click();
+  await expect(page).toHaveURL(/\/dashboard\/live-jobs$/);
+});
