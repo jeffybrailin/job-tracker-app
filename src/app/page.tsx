@@ -1,6 +1,6 @@
 import Link from "next/link";
+import { BrandMark } from "@/components/brand-mark";
 import { Contours } from "@/components/contours";
-import { Sprout } from "lucide-react";
 import { Suspense } from "react";
 import { SignInPanel } from "@/components/sign-in-panel";
 import { supabaseConfigured } from "@/lib/supabase/env";
@@ -9,7 +9,7 @@ export default function HomePage() {
   return (
     <main className="mx-auto grid min-h-dvh w-full max-w-[1440px] items-center gap-6 p-4 sm:p-8 lg:grid-cols-2 lg:gap-x-10">
       <section className="relative isolate flex flex-col justify-center overflow-hidden rounded-2xl bg-[#122e28] px-6 py-8 text-white sm:p-10 lg:min-h-[calc(100dvh-4rem)] lg:justify-start lg:px-14 lg:pb-52">
-        <p className="flex items-center gap-2 font-wordmark text-xl font-semibold tracking-tight"><Sprout size={28} aria-hidden />Grow Track</p>
+        <p className="flex items-center gap-2 font-wordmark text-xl font-semibold tracking-tight"><BrandMark size={28} />Grow Track</p>
         <h1 className="mt-8 text-[clamp(1.7rem,4vw,3.5rem)] leading-[1.12] font-semibold tracking-tight lg:mt-[14vh]">
           Find your next job.<br /><span className="text-[#b9d3c8]">Track every step.</span>
         </h1>
