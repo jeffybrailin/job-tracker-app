@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test src/lib/ai-provider.test.ts src/lib/application-status.test.ts src/lib/product-integrity.test.ts src/lib/opportunity.test.ts src/lib/health.test.ts src/lib/empty-board.test.ts src/lib/ats/compatibility.test.ts src/lib/career.test.ts src/lib/career-platform.test.ts src/lib/home-queues.test.ts src/lib/finish.test.ts src/lib/mail/recruiting.test.ts src/lib/mail/gmail-oauth.test.ts src/lib/portals/portals.test.ts",
+    "test": "node --experimental-strip-types --test src/lib/ai-provider.test.ts src/lib/application-status.test.ts src/lib/product-integrity.test.ts src/lib/opportunity.test.ts src/lib/health.test.ts src/lib/empty-board.test.ts src/lib/ats/compatibility.test.ts src/lib/career.test.ts src/lib/career-platform.test.ts src/lib/home-queues.test.ts src/lib/finish.test.ts src/lib/mail/recruiting.test.ts src/lib/mail/gmail-oauth.test.ts src/lib/portals/portals.test.ts src/lib/student-opportunities/model.test.ts",
     "typecheck": "next typegen && tsc --noEmit",
     "test:e2e": "playwright test",
     "test:reminder-db": "node --experimental-strip-types scripts/reminder-queue.integration.test.ts && node --experimental-strip-types scripts/account-isolation.integration.test.ts"

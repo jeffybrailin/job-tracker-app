@@ -2,6 +2,7 @@ export const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview" },
   { href: "/dashboard/live-jobs", label: "Find jobs" },
   { href: "/dashboard/internships", label: "Internships" },
+  { href: "/dashboard/opportunities", label: "Student opportunities" },
   { href: "/dashboard/startups", label: "Startups" },
   { href: "/dashboard/tracker", label: "Applications" },
   { href: "/dashboard/copilot", label: "Career coach" },

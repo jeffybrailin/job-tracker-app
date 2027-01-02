@@ -524,3 +524,15 @@ test("live MCP portal search lists source-attributed jobs without changing verif
   await page.getByRole("link",{name:"Employer jobs",exact:true}).click();
   await expect(page).toHaveURL(/\/dashboard\/live-jobs$/);
 });
+
+test("student opportunities has source links and honest empty search", async ({page}) => {
+  await signIn(page);
+  await page.goto("/dashboard/opportunities");
+  await expect(page.getByRole("heading",{name:"Student opportunities",exact:true})).toBeVisible();
+  await expect(page.getByRole("link",{name:"KnowAFest ↗",exact:true})).toHaveAttribute("href","https://www.knowafest.com/");
+  await expect(page.getByRole("link",{name:"Devpost ↗",exact:true})).toHaveAttribute("href","https://devpost.com/hackathons");
+  await page.getByLabel("Search",{exact:true}).fill("zzzz-not-a-real-opportunity-xyz");
+  await page.getByRole("button",{name:"Filter",exact:true}).click();
+  await expect(page.getByText("No recently checked listings match.",{exact:false})).toBeVisible();
+  await expect(page.getByRole("link",{name:"Open original ↗"})).toHaveCount(0);
+});
