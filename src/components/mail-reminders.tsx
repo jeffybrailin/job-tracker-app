@@ -75,17 +75,17 @@ export function MailReminders({mode="overview"}:{mode?:"overview"|"settings"}) {
   const items=(state?.items??[]).filter(item=>mode!=="settings"||item.kind!=="applied");
   const reviewCount=items.filter(item=>item.review).length;
   return (
-    <aside aria-label={mode==="settings"?"Gmail reminders":"Today's Schedule"} className={mode==="settings"?"min-w-0 rounded-xl border border-rule bg-card p-4":"order-first min-w-0 rounded-xl border border-primary/30 bg-card p-4 lg:order-last lg:w-80 lg:shrink-0"}>
+    <aside aria-label={mode==="settings"?"Gmail reminders":"Recruitment updates"} className={mode==="settings"?"min-w-0 rounded-xl border border-rule bg-card p-4":"order-first min-w-0 rounded-xl border border-primary/30 bg-card p-4 lg:order-last lg:w-80 lg:shrink-0"}>
       <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-        <BellRing size={17} className="text-primary" aria-hidden /> {mode==="settings"?"Automatic from Gmail":"Today's Schedule"}
+        <BellRing size={17} className="text-primary" aria-hidden /> {mode==="settings"?"Automatic from Gmail":"Recruitment updates"}
         {state&&<span className="ml-auto text-xs text-primary">{items.length}</span>}
       </h2>
       {mode==="settings"&&<p className="mt-2 text-sm text-muted">Recruiter and campus placement assessment/interview emails create reminders automatically. No manual entry needed. Times in IST; uncertain invitations stay visible for review.</p>}
-      {mode==="overview"&&<p className="mt-2 text-sm text-muted">Upcoming recruitment events from Gmail. A missing time stays blank.</p>}
+      {mode==="overview"&&<p className="mt-2 text-sm text-muted">Gmail receipts and upcoming events. Only dated entries have a schedule.</p>}
       {!state&&!failed&&<p role="status" className="mt-3 text-sm text-muted">Checking recruitment reminders…</p>}
       {failed&&<p role="status" className="mt-2 text-sm text-muted">Couldn’t refresh. Check Gmail for changes.</p>}
-      {state&&!items.length&&!failed&&<p className="mt-3 text-sm text-muted">{mode==="overview"?"No upcoming events.":"No upcoming assessment or interview emails detected yet. Once Gmail syncs, new schedules appear here."}</p>}
-      {reviewCount>0&&<Link prefetch={false} href="/dashboard/tracker" className="mt-2 inline-block text-xs font-medium text-primary underline">Review {reviewCount} uncertain {reviewCount===1?"item":"items"}</Link>}
+      {state&&!items.length&&!failed&&<p className="mt-3 text-sm text-muted">{mode==="overview"?"No recruitment updates yet.":"No upcoming assessment or interview emails detected yet. Once Gmail syncs, new schedules appear here."}</p>}
+      {reviewCount>0&&<Link prefetch={false} href="/dashboard/settings#background-tracking" className="mt-2 inline-block text-xs font-medium text-primary underline">Review {reviewCount} uncertain {reviewCount===1?"item":"items"}</Link>}
       <ul aria-live="polite" className={mode==="settings"?"mt-2 divide-y divide-rule":"mt-2 max-h-56 divide-y divide-rule overflow-y-auto"}>
         {items.map(item=>(
           <li key={item.id} className="py-3 text-sm [overflow-wrap:anywhere]">
