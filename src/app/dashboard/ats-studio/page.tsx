@@ -19,7 +19,7 @@ async function Studio({ searchParams }: { searchParams: Promise<{ job?: string }
   const [{ user }, params] = await Promise.all([requireUser(), searchParams]);
   const [profile, catalog, selected, analyses] = await Promise.all([
     loadProfile(user.id),
-    searchJobs({ page: 1, pageSize: 40, city: "all", freshness: "any" }),
+    searchJobs({ skipCount: true, page: 1, pageSize: 40, city: "all", freshness: "any" }),
     params.job ? loadJobById(params.job) : Promise.resolve(null),
     loadResumeAnalyses(user.id),
   ]);

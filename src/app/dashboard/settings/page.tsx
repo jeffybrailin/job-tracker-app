@@ -4,7 +4,7 @@ import { storedRejection } from "@/lib/mail/schedule-excerpt";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { Suspense } from "react";
-import { createReminder, reconcileStoredReminders, setReminderEmailPreference, signOut, updateReminder } from "@/app/dashboard/actions";
+import { matchStoredMail, createReminder, reconcileStoredReminders, setReminderEmailPreference, signOut, updateReminder } from "@/app/dashboard/actions";
 import { emailScheduleLabel } from "@/lib/reminder-sync";
 import { AccountDeletion } from "@/components/account-deletion";
 import { GmailConnection } from "@/components/gmail-connection";
@@ -111,6 +111,12 @@ async function Settings({
         <div className="mt-3"><GmailConnection configuredHint={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)} /></div>
         <p className="mt-2 text-sm text-muted">Apps Script background tracking stays below and is independent of Connect Gmail.</p>
       </section>
+      <form action={matchStoredMail} className="mt-3 text-sm">
+        <button type="submit" className="rounded-lg border border-rule px-4 py-2 font-semibold text-primary">Match previous emails</button>
+        <p className="mt-2 text-muted">Sync checks older emails automatically. Only unique, high-confidence matches are linked. Application statuses stay unchanged.</p>
+        {notice === "matched" && <p role="status">Emails linked this time: {Number(params.linked) || 0}. Uncertain matches stay in review.</p>}
+        {notice === "match-error" && <p role="alert">Matching could not finish. Review the remaining emails below.</p>}
+      </form>
       <AppsScriptSettings
         origin={`${proto}://${host}`}
         credentialActive={mailSetup.credentialActive}
@@ -227,38 +233,46 @@ async function loadMailSetup(
   supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
   userId: string,
 ) {
-  const { data: integration, error: integrationError } = await supabase
-    .from("mail_integrations")
-    .select("id, status, last_success_at, last_test_at")
-    .eq("user_id", userId)
-    .in("status", ["active", "paused"])
-    .maybeSingle();
-  const { data: rows, error: pendingError } = await supabase
-    .from("email_events")
-    .select("id, subject, sender, raw_snippet, detected_company, detected_role, classified_stage, deadline_at, agent_trace_json, created_at")
-    .eq("user_id", userId)
-    .is("application_id", null)
-    .not("external_message_id", "is", null)
-    .order("created_at", { ascending: false })
-    .limit(20);
-  const { count: storedCount, error: storedError } = await supabase
-    .from("email_events")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", userId)
-    .not("external_message_id", "is", null);
-  const { count: reviewCount, error: reviewError } = await supabase
-    .from("email_events")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", userId)
-    .is("application_id", null)
-    .not("external_message_id", "is", null);
-  const { data: applicationRows, error: applicationError } = await supabase
-    .from("applications")
-    .select("id, status, manual_company, manual_title, jobs(company, title)")
-    .eq("user_id", userId)
-    .is("removed_at", null)
-    .order("last_updated", { ascending: false })
-    .limit(40);
+  const [
+    { data: integration, error: integrationError },
+    { data: rows, error: pendingError },
+    { count: storedCount, error: storedError },
+    { count: reviewCount, error: reviewError },
+    { data: applicationRows, error: applicationError },
+  ] = await Promise.all([
+    supabase
+      .from("mail_integrations")
+      .select("id, status, last_success_at, last_test_at")
+      .eq("user_id", userId)
+      .in("status", ["active", "paused"])
+      .maybeSingle(),
+    supabase
+      .from("email_events")
+      .select("id, subject, sender, raw_snippet, detected_company, detected_role, classified_stage, deadline_at, agent_trace_json, created_at")
+      .eq("user_id", userId)
+      .is("application_id", null)
+      .not("external_message_id", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(20),
+    supabase
+      .from("email_events")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .not("external_message_id", "is", null),
+    supabase
+      .from("email_events")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .is("application_id", null)
+      .not("external_message_id", "is", null),
+    supabase
+      .from("applications")
+      .select("id, status, manual_company, manual_title, jobs(company, title)")
+      .eq("user_id", userId)
+      .is("removed_at", null)
+      .order("last_updated", { ascending: false })
+      .limit(40),
+  ]);
   const pending = (rows ?? []).flatMap((row) => {
     const trace = row.agent_trace_json;
     const category = storedRejection(row) ? "rejection" : trace && typeof trace === "object" && "category" in trace ? String(trace.category ?? "review") : "review";

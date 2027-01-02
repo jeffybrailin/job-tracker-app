@@ -544,3 +544,28 @@ export function receiptLabel(row: {
 export function senderDomain(sender?: string|null) {
   return sender?.match(/@([a-z0-9.-]+\.[a-z]{2,})>?$/i)?.[1]?.toLowerCase() ?? "";
 }
+
+// Backfill only existing applications. Historical mail is not a new status event.
+export function historicalMatch(event: {
+  detected_company: string | null; detected_role: string | null;
+  confidence_score: number | null; agent_trace_json: unknown;
+}, apps: TrackedApplication[]) {
+  const trace = event.agent_trace_json as Record<string, unknown> | null;
+  if (!trace || !["apps_script", "gmail_oauth"].includes(String(trace.source))
+      || !["application_confirmation", "interview", "assessment", "shortlist", "document_request", "follow_up"].includes(String(trace.category))
+      || !(Number(event.confidence_score) >= 90) || trace.cancelled) return null;
+  const normalize = (s: string | null) => (s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  const company = normalize(event.detected_company);
+  const role = normalize(event.detected_role);
+  if (!company || ["unknown company", "unknown", "other"].includes(company)) return null;
+  const ref = String(trace.requisition ?? "").trim();
+  if (!ref && (!role || ["unknown", "unknown role", "not specified"].includes(role))) return null;
+  const candidates = apps.filter(app => {
+    if (normalize(app.company) !== company) return false;
+    if (role && normalize(app.title) !== role) return false;
+    const refs = [...app.notes.matchAll(/^Recruiting reference:\s*([^\s]+)\s*$/gm)];
+    return ref ? refs.length === 1 && refs[0][1] === ref : refs.length === 0;
+  });
+  if (candidates.length !== 1 || ["saved", "started", "rejected", "withdrawn"].includes(candidates[0].status)) return null;
+  return candidates[0].id;
+}

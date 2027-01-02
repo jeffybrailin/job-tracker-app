@@ -94,6 +94,7 @@ export function blankProfile(userId: string): Profile {
 }
 
 export type JobSearch = {
+  skipCount?: boolean;
   q?: string;
   city?: string;
   experience?: string;
@@ -136,7 +137,7 @@ export async function searchJobs(query: JobSearch = {}) {
   const q = searchToken(query.q);
   const category = query.category || "all";
   const city = query.city || defaultCityForCategory(category);
-  let request = supabase.from("jobs").select(JOB_COLUMNS, { count: "exact" }).neq("source_ats", "mail");
+  let request = supabase.from("jobs").select(JOB_COLUMNS, query.skipCount ? {} : { count: "exact" }).neq("source_ats", "mail");
   if (q) {
     request = request.textSearch("search_document", q, { config: "simple", type: "websearch" });
   }
@@ -320,7 +321,7 @@ export async function loadBoardCoverage() {
 }
 
 export async function loadJobs(): Promise<Job[]> {
-  const { jobs } = await searchJobs({ page: 1, pageSize: 40, city: "india" });
+  const { jobs } = await searchJobs({ page: 1, pageSize: 12, city: "india", skipCount: true });
   return jobs;
 }
 
@@ -494,7 +495,7 @@ export type MailRow = {
   applicationId: string | null;
 };
 
-export async function loadDesk(userId: string) {
+export async function loadDesk(userId: string, overview = false) {
   const supabase = await createClient();
   const since = await freshSinceIso();
   const [applications, fresh, analyses, events, history] = await Promise.all([
@@ -505,7 +506,7 @@ export async function loadDesk(userId: string) {
       .is("removed_at", null)
       .order("last_updated", { ascending: false })
       .limit(200),
-    supabase
+    overview ? Promise.resolve({ error: null, count: null }) : supabase
       .from("jobs")
       .select("id", { count: "exact", head: true })
       .eq("is_stale", false)

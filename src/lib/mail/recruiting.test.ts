@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { assessIngestAuth, parseIngestRequest } from "./ingest-auth.ts";
 import { openSecret, sealSecret, signBody } from "./integration-secret.ts";
 import { safeRecruitingExcerpt, validatedScheduleLink } from "./schedule-excerpt.ts";
-import { RECRUITING_RULES, confirmReviewedEvent, planRecruitingUpdate } from "./recruiting.ts";
+import { historicalMatch, RECRUITING_RULES, confirmReviewedEvent, planRecruitingUpdate } from "./recruiting.ts";
 import type { TrackedApplication } from "./recruiting.ts";
 
 const now = Date.parse("2026-12-22T12:00:00.000Z");
@@ -684,4 +684,19 @@ it("keeps a job alert private and does not mark an application", () => {
   const receipt = planRecruitingUpdate("Thank you for applying to Stripe. We received your application.", [existing], "jobs-noreply@linkedin.com");
   assert.equal(receipt.stage, "applied");
   assert.notEqual(receipt.category, "job_alert");
+});
+
+it("backfills only unique exact historical mail matches without replaying status", () => {
+  const trace = {source:"apps_script", category:"application_confirmation"};
+  const event = {detected_company:"Stripe", detected_role:"software engineer", confidence_score:92, agent_trace_json:trace};
+  assert.equal(historicalMatch(event, [stripe, stripeDesign]), stripe.id);
+  assert.equal(historicalMatch(event, [stripe, {...stripe, id:"duplicate"}]), null);
+  assert.equal(historicalMatch({...event, detected_role:""}, [stripe]), null);
+  assert.equal(historicalMatch({...event, confidence_score:60}, [stripe]), null);
+  assert.equal(historicalMatch({...event, detected_company:"Stripe UK"}, [stripe]), null);
+  assert.equal(historicalMatch(event, [{...stripe,status:"saved"}]), null);
+  assert.equal(historicalMatch({...event,agent_trace_json:{...trace,category:"job_alert"}}, [stripe]), null);
+  const ref = {...event,agent_trace_json:{...trace,requisition:"123"}};
+  assert.equal(historicalMatch(ref, [{...stripe,notes:"Recruiting reference: 1234"}]), null);
+  assert.equal(historicalMatch(ref, [{...stripe,notes:"Recruiting reference: 123"}]), stripe.id);
 });
