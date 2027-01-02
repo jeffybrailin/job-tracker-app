@@ -173,7 +173,7 @@ describe("interface state", () => {
       "Startups",
       "Applications",
       "Career coach",
-      "Resume checker",
+      "Resume Studio",
       "Email tracking",
       "Job alerts",
       "My profile",

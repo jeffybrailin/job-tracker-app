@@ -5,7 +5,7 @@ export const NAV_ITEMS = [
   { href: "/dashboard/startups", label: "Startups" },
   { href: "/dashboard/tracker", label: "Applications" },
   { href: "/dashboard/copilot", label: "Career coach" },
-  { href: "/dashboard/ats-studio", label: "Resume checker" },
+  { href: "/dashboard/ats-studio", label: "Resume Studio" },
   { href: "/dashboard/mail-agents", label: "Email tracking" },
   { href: "/dashboard/alerts", label: "Job alerts" },
   { href: "/dashboard/profile", label: "My profile" },

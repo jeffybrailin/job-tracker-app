@@ -1,7 +1,7 @@
 import { parseResumeVersions } from "./career-platform.ts";
 import type { DeliveryRecord, NotificationPreferences } from "./reminder-queue.ts";
 import { emptyNotificationPreferences, parseNotificationPreferences, parseReminderQueue } from "./reminder-queue.ts";
-import type { Job, ResumeVersion } from "@/lib/types/database";
+import type { Job, ResumeVersion, StoredJobTarget } from "@/lib/types/database";
 
 export const OPPORTUNITY_TYPES = [
   "job",
@@ -147,6 +147,7 @@ export interface StudentProfile {
   reminders: ProfileReminder[];
   reminderSync: ReminderSyncItem[];
   resumeVersions: ResumeVersion[];
+  externalJobs: StoredJobTarget[];
   notificationPreferences: NotificationPreferences;
   reminderQueue: DeliveryRecord[];
 }
@@ -237,6 +238,7 @@ export function emptyStudentProfile(): StudentProfile {
     reminders: [],
     reminderSync: [],
     resumeVersions: [],
+    externalJobs: [],
     notificationPreferences: emptyNotificationPreferences(),
     reminderQueue: [],
   };
@@ -247,6 +249,39 @@ export function withPreservedProfileFields(existing: unknown, next: StudentProfi
     ? { ...(existing as Record<string, unknown>) }
     : {};
   return { ...base, ...next };
+}
+
+const EMPLOYMENT_TYPES = new Set(["", "full-time", "part-time", "contract", "internship", "not stated"]);
+
+function parseExternalJobs(value: unknown): StoredJobTarget[] {
+  if (!Array.isArray(value)) return [];
+  const jobs: StoredJobTarget[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const text = (key: string, limit: number) => typeof row[key] === "string" ? row[key].trim().slice(0, limit) : "";
+    const id = text("id", 40);
+    const company = text("company", 120);
+    const title = text("title", 160);
+    const description = text("description", 12000);
+    if (!id || !company || !title || description.length < 40) continue;
+    const employmentType = text("employmentType", 40).toLowerCase();
+    jobs.push({
+      id,
+      company,
+      title,
+      location: text("location", 120),
+      employmentType: EMPLOYMENT_TYPES.has(employmentType) ? employmentType : "",
+      experienceLevel: text("experienceLevel", 80),
+      compensation: text("compensation", 80),
+      applyUrl: text("applyUrl", 400),
+      deadline: /^\d{4}-\d{2}-\d{2}$/.test(text("deadline", 10)) ? text("deadline", 10) : "",
+      description,
+      savedAt: text("savedAt", 40),
+    });
+    if (jobs.length >= 8) break;
+  }
+  return jobs;
 }
 
 export function parseStudentProfile(value: unknown): StudentProfile {
@@ -283,6 +318,7 @@ export function parseStudentProfile(value: unknown): StudentProfile {
     reminders: parseReminders(row.reminders),
     reminderSync: parseReminderSync(row.reminderSync),
     resumeVersions: parseResumeVersions(row.resumeVersions),
+    externalJobs: parseExternalJobs(row.externalJobs),
     notificationPreferences: parseNotificationPreferences(row.notificationPreferences),
     reminderQueue: parseReminderQueue(row.reminderQueue),
   };

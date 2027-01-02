@@ -70,6 +70,9 @@ export interface ParsedResume {
   experience: ParsedExperience[];
   education: ParsedEducation[];
   projects: ParsedProject[];
+  certifications?: string[];
+  achievements?: string[];
+  contact?: { email: string; phone: string; location: string };
 }
 
 export interface ResumeVersion {
@@ -77,6 +80,20 @@ export interface ResumeVersion {
   label: string;
   savedAt: string;
   resume: ParsedResume;
+}
+
+export interface StoredJobTarget {
+  id: string;
+  company: string;
+  title: string;
+  location: string;
+  employmentType: string;
+  experienceLevel: string;
+  compensation: string;
+  applyUrl: string;
+  deadline: string;
+  description: string;
+  savedAt: string;
 }
 
 export interface StudentProfile {
@@ -100,6 +117,7 @@ export interface StudentProfile {
   onboardingStatus: "" | "completed" | "skipped";
   reminders: ProfileReminder[];
   resumeVersions: ResumeVersion[];
+  externalJobs: StoredJobTarget[];
   notificationPreferences: NotificationPreferences;
   reminderQueue: DeliveryRecord[];
   reminderSync: { op: "cancel"; reminderKey: string }[];

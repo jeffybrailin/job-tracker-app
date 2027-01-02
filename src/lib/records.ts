@@ -17,6 +17,9 @@ export const emptyResume = (): ParsedResume => ({
   experience: [],
   education: [],
   projects: [],
+  certifications: [],
+  achievements: [],
+  contact: { email: "", phone: "", location: "" },
 });
 
 export const emptyGitHubData = (): GitHubData => ({
@@ -110,12 +113,20 @@ export function parseResume(value: unknown): ParsedResume {
       })
     : [];
 
+  const contact = record(source.contact);
   return {
-    summary: text(source.summary),
-    skills: stringList(source.skills),
-    experience,
-    education,
-    projects,
+    summary: text(source.summary).slice(0, 1800),
+    skills: stringList(source.skills).slice(0, 45),
+    experience: experience.slice(0, 12),
+    education: education.slice(0, 8),
+    projects: projects.slice(0, 12),
+    certifications: stringList(source.certifications).slice(0, 12),
+    achievements: stringList(source.achievements).slice(0, 12),
+    contact: {
+      email: text(contact?.email).slice(0, 120),
+      phone: text(contact?.phone).slice(0, 40),
+      location: text(contact?.location).slice(0, 120),
+    },
   };
 }
 

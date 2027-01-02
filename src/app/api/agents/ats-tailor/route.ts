@@ -1,15 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { isSameOrigin } from "@/lib/request-policy";
 import { asBullets, localAtsDraft, profileCorpus } from "@/lib/ats/score";
 import { groundedEdit, targetTerms } from "@/lib/ats/tailoring";
+import { rememberResume, resumeHasContent } from "@/lib/career-platform";
+import { normalizeTarget, rememberExternalJob } from "@/lib/career/intelligence";
 import { geminiJson } from "@/lib/gemini";
+import { parseStudentProfile, withPreservedProfileFields } from "@/lib/opportunity";
 import { parseGitHubData, parseResume } from "@/lib/records";
 import { createClient } from "@/lib/supabase/server";
 
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) return NextResponse.json({ error: "Analyze from the Grow Track page." }, { status: 403 });
-  if (Number(request.headers.get("content-length")) > 70000) return NextResponse.json({ error: "The job description is too long." }, { status: 413 });
+  if (Number(request.headers.get("content-length")) > 140000) return NextResponse.json({ error: "The job description is too long." }, { status: 413 });
   const supabase = await createClient();
   const {
     data: { user },
@@ -24,6 +28,16 @@ export async function POST(request: Request) {
     company?: string;
     role?: string;
     ai_consent?: boolean;
+    resume?: unknown;
+    target?: {
+      source?: string;
+      location?: string;
+      employmentType?: string;
+      experienceLevel?: string;
+      compensation?: string;
+      applyUrl?: string;
+      deadline?: string;
+    };
   } | null;
   const jd = typeof body?.jd_text === "string" ? body.jd_text.trim().slice(0, 12000) : "";
   if (jd.length < 40) {
@@ -32,20 +46,86 @@ export async function POST(request: Request) {
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
-    .select("parsed_resume_json, github_data_json, headline")
+    .select("parsed_resume_json, github_data_json, headline, student_profile_json")
     .eq("user_id", user.id)
     .maybeSingle();
   if (profileError) {
     return NextResponse.json({ error: profileError.message }, { status: 400 });
   }
 
-  const resume = parseResume(profile?.parsed_resume_json);
+  const student = parseStudentProfile(profile?.student_profile_json);
+  let resume = parseResume(profile?.parsed_resume_json);
+  let versions = student.resumeVersions;
+  let externalJobs = student.externalJobs;
+  let profileChanged = false;
+  let savedVersion: { id: string; label: string; savedAt: string } | null = null;
+  const incoming = body?.resume && typeof body.resume === "object" ? parseResume(body.resume) : null;
+  if (incoming && resumeHasContent(incoming) && JSON.stringify(incoming) !== JSON.stringify(resume)) {
+    const savedAt = new Date().toISOString();
+    if (resumeHasContent(resume)) {
+      versions = rememberResume(versions, { id: randomUUID(), label: "Before edit", savedAt, resume });
+    }
+    const versionId = randomUUID();
+    const nextVersions = rememberResume(versions, { id: versionId, label: "Edited in Resume Studio", savedAt, resume: incoming });
+    if (nextVersions !== versions) {
+      versions = nextVersions;
+      savedVersion = { id: versionId, label: "Edited in Resume Studio", savedAt };
+    }
+    resume = incoming;
+    profileChanged = true;
+  }
+
+  let company = (typeof body?.company === "string" ? body.company : "").slice(0, 120);
+  let role = (typeof body?.role === "string" ? body.role : "").slice(0, 160);
+  let savedTarget: { id: string; company: string; title: string; location: string; employmentType: string; experienceLevel: string; compensation: string; applyUrl: string; deadline: string; description: string; savedAt: string } | null = null;
+  const source = body?.target?.source === "external" ? "external" : "catalog";
+  if (source === "external") {
+    const normalized = normalizeTarget({
+      source: "external",
+      company,
+      title: role,
+      description: jd,
+      location: body?.target?.location,
+      employmentType: body?.target?.employmentType,
+      experienceLevel: body?.target?.experienceLevel,
+      compensation: body?.target?.compensation,
+      applyUrl: body?.target?.applyUrl,
+      deadline: body?.target?.deadline,
+    });
+    if ("error" in normalized) return NextResponse.json({ error: normalized.error }, { status: 400 });
+    company = normalized.target.company;
+    role = normalized.target.title;
+    savedTarget = {
+      id: randomUUID(),
+      company: normalized.target.company,
+      title: normalized.target.title,
+      location: normalized.target.location,
+      employmentType: normalized.target.employmentType,
+      experienceLevel: normalized.target.experienceLevel,
+      compensation: normalized.target.compensation,
+      applyUrl: normalized.target.applyUrl,
+      deadline: normalized.target.deadline,
+      description: normalized.target.description,
+      savedAt: new Date().toISOString(),
+    };
+    externalJobs = rememberExternalJob(externalJobs, savedTarget);
+    profileChanged = true;
+  }
+  if (profileChanged) {
+    const { error: saveError } = await supabase.from("profiles").upsert({
+      user_id: user.id,
+      parsed_resume_json: resume,
+      student_profile_json: withPreservedProfileFields(profile?.student_profile_json, { ...student, resumeVersions: versions, externalJobs }),
+    }, { onConflict: "user_id" });
+    if (saveError) return NextResponse.json({ error: "The resume could not be saved. Please try again." }, { status: 503 });
+  }
+
   const github = parseGitHubData(profile?.github_data_json);
   const corpus = profileCorpus(resume, github).trim();
   if (!corpus) {
     return NextResponse.json({ error: "Import a resume or add profile evidence before comparing." }, { status: 400 });
   }
-  const local = localAtsDraft(jd, resume, github);
+  const local = localAtsDraft(jd, resume, github, role);
   const terms = targetTerms(jd);
   const relevant = resume.skills.filter(skill => targetTerms(skill).some(t => terms.includes(t))).slice(0, 5);
   const focus = relevant.length ? "Core skills: " + relevant.join(", ") + "." : "";
@@ -83,14 +163,14 @@ Leave absent summary empty.`,
     }
   }
 
-  const jobId = typeof body?.job_id === "string" && /^[0-9a-f-]{36}$/i.test(body.job_id) ? body.job_id : null;
+  const jobId = source === "catalog" && typeof body?.job_id === "string" && /^[0-9a-f-]{36}$/i.test(body.job_id) ? body.job_id : null;
   const { data, error } = await supabase
     .from("ats_analyses")
     .insert({
       user_id: user.id,
       job_id: jobId,
-      target_company: (typeof body?.company === "string" ? body.company : "").slice(0, 120),
-      target_role: (typeof body?.role === "string" ? body.role : "").slice(0, 160),
+      target_company: company,
+      target_role: role,
       jd_text: jd.slice(0, 12000),
       ats_score: draft.ats_score,
       matched_keywords: draft.matched_keywords,
@@ -107,5 +187,5 @@ Leave absent summary empty.`,
 
   revalidatePath("/dashboard");
   revalidatePath("/dashboard/ats-studio");
-  return NextResponse.json({ id: data.id, model, ...draft });
+  return NextResponse.json({ id: data.id, created_at: data.created_at, model, saved_target: savedTarget, saved_version: savedVersion, ...draft });
 }

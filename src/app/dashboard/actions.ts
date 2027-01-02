@@ -16,7 +16,7 @@ import {
   type StatusSource,
 } from "@/lib/application-status";
 import { alertReason, jobMatchesPreferences, mapJob } from "@/lib/jobs";
-import { sameTrackedApplication } from "@/lib/career-platform";
+import { rememberResume, resumeHasContent, sameTrackedApplication } from "@/lib/career-platform";
 import { parseStudentProfile, publicHttpsProblem, extractAnnouncement, plainExcerpt, isPrivateAddress, withPreservedProfileFields, type ProfileReminder } from "@/lib/opportunity";
 import { confirmReviewedEvent } from "@/lib/mail/recruiting";
 import { addReminder, reminderInstant, reminderKey, timezoneOk } from "@/lib/reminders";
@@ -140,7 +140,9 @@ export async function saveProfile(
     industries: existingStudent.industries,
     onboardingStatus: existingStudent.onboardingStatus,
     reminders: existingStudent.reminders,
+    reminderSync: existingStudent.reminderSync,
     resumeVersions: existingStudent.resumeVersions,
+    externalJobs: existingStudent.externalJobs,
     notificationPreferences: existingStudent.notificationPreferences,
     reminderQueue: existingStudent.reminderQueue,
   });
@@ -628,15 +630,36 @@ export async function saveParsedResume(
     return { error: "The resume cards could not be read." };
   }
   const resume: ParsedResume = parseResume(parsed);
+  const { data: existing, error: readError } = await supabase
+    .from("profiles")
+    .select("parsed_resume_json, student_profile_json")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (readError) return { error: readError.message };
+  const previous = parseResume(existing?.parsed_resume_json);
+  const student = parseStudentProfile(existing?.student_profile_json);
+  let versions = student.resumeVersions;
+  if (resumeHasContent(previous) && JSON.stringify(previous) !== JSON.stringify(resume)) {
+    versions = rememberResume(versions, {
+      id: crypto.randomUUID(),
+      label: "Edited cards",
+      savedAt: new Date().toISOString(),
+      resume: previous,
+    });
+  }
   const { error } = await supabase
     .from("profiles")
-    .update({ parsed_resume_json: resume })
+    .update({
+      parsed_resume_json: resume,
+      student_profile_json: withPreservedProfileFields(existing?.student_profile_json, { ...student, resumeVersions: versions }),
+    })
     .eq("user_id", user.id);
   if (error) {
     return { error: error.message };
   }
   revalidatePath("/dashboard");
   revalidatePath("/dashboard/profile");
+  revalidatePath("/dashboard/ats-studio");
   return { saved: true, message: "Resume cards saved." };
 }
 

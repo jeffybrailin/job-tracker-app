@@ -365,6 +365,8 @@ export function tailoredResumeText(resume: ParsedResume, draft?: { summary?: str
     lines.push("", "Education");
     for (const item of resume.education) lines.push([item.degree, item.institution, item.year].filter(Boolean).join(" · "));
   }
+  if (resume.certifications?.length) lines.push("", "Certifications", ...resume.certifications);
+  if (resume.achievements?.length) lines.push("", "Achievements", ...resume.achievements);
   return lines.join("\n").trim();
 }
 
@@ -391,5 +393,13 @@ export function rememberResume(versions: ResumeVersion[], next: ResumeVersion) {
 }
 
 export function resumeHasContent(resume: ParsedResume) {
-  return Boolean(resume.summary.trim() || resume.skills.length || resume.experience.length || resume.education.length || resume.projects.length);
+  return Boolean(
+    resume.summary.trim()
+    || resume.skills.length
+    || resume.experience.length
+    || resume.education.length
+    || resume.projects.length
+    || (resume.certifications ?? []).some((item) => item.trim())
+    || (resume.achievements ?? []).some((item) => item.trim()),
+  );
 }

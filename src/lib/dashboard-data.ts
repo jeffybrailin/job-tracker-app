@@ -340,6 +340,42 @@ export async function loadRelatedJobs(company: string, exceptId: string): Promis
   return (data ?? []).map((row) => mapJob(row as Record<string, unknown>));
 }
 
+export type ResumeAnalysisRecord = {
+  id: string;
+  company: string;
+  role: string;
+  score: number;
+  createdAt: string;
+  jobId: string | null;
+  matched: string[];
+  missing: string[];
+  description: string;
+};
+
+export async function loadResumeAnalyses(userId: string): Promise<ResumeAnalysisRecord[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("ats_analyses")
+    .select("id, target_company, target_role, ats_score, created_at, job_id, matched_keywords, missing_keywords, jd_text")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(12);
+  if (error) throw new Error(error.message);
+  const words = (value: unknown) =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, 16) : [];
+  return (data ?? []).map((row) => ({
+    id: String(row.id),
+    company: typeof row.target_company === "string" ? row.target_company : "",
+    role: typeof row.target_role === "string" ? row.target_role : "",
+    score: Number(row.ats_score) || 0,
+    createdAt: typeof row.created_at === "string" ? row.created_at : "",
+    jobId: typeof row.job_id === "string" ? row.job_id : null,
+    matched: words(row.matched_keywords),
+    missing: words(row.missing_keywords),
+    description: typeof row.jd_text === "string" ? row.jd_text.slice(0, 12000) : "",
+  }));
+}
+
 export async function loadJobById(id: string): Promise<Job | null> {
   const supabase = await createClient();
   const { data, error } = await supabase.from("jobs").select(JOB_COLUMNS).eq("id", id).maybeSingle();
