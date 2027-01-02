@@ -101,13 +101,15 @@ export async function POST(request: Request) {
   });
   let wording: string[] | null = null;
   let discarded = false;
+  let fallbackReason: string | undefined;
   let model = "local";
   const providers = providerOrder(body?.ai_consent, body?.ai_provider, "configured");
   if (providers.length) {
     const source = [...answer.paragraphs, ...answer.items].join("\n").slice(0, 6000);
     const result = await generate(providers,
       'Rephrase only the supplied notes. Return JSON {"paragraphs":["..."]}. Do not add eligibility, a guarantee, an employer, a skill, or a date that is not in the notes.',
-      source, parsed => acceptCopilotRewrite(parsed.paragraphs, source));
+      source, parsed => acceptCopilotRewrite(parsed.paragraphs, source),
+      undefined, undefined, reason => { fallbackReason = reason; });
     if (result) {
       wording = result.value;
       model = result.provider;
@@ -115,5 +117,5 @@ export async function POST(request: Request) {
       discarded = true;
     }
   }
-  return NextResponse.json({ ...answer, model, wording, discarded });
+  return NextResponse.json({ ...answer, model, wording, discarded, fallbackReason: discarded ? fallbackReason : undefined });
 }

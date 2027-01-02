@@ -24,6 +24,7 @@ type Answer = {
   model?: string;
   wording?: string[] | null;
   discarded?: boolean;
+  fallbackReason?: string;
   error?: string;
 };
 
@@ -39,6 +40,7 @@ export function CopilotPanel({ jobs }: { jobs: { id: string; title: string; comp
 
   async function ask() {
     if (pending) return;
+    setAnswer(null);
     setPending(true);
     try {
       const response = await fetch("/api/agents/copilot", {
@@ -99,7 +101,7 @@ export function CopilotPanel({ jobs }: { jobs: { id: string; title: string; comp
               </div>
             ) : null}
             <p className="mt-3 text-[13px] text-muted">
-              Source: {answer.model ?? "local"}.{answer.discarded ? " A model reply was discarded because it added a claim that was not allowed." : ""}
+              Source: {answer.model ?? "local"}.{answer.discarded ? " " + (answer.fallbackReason ?? "AI wording unavailable.") : ""}
             </p>
           </div>
         ) : <p className="text-sm text-muted">The answer uses your stored resume, the selected listing, or the text you paste. It does not submit an application.</p>}
