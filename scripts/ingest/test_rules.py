@@ -23,13 +23,13 @@ from verify_opportunities import address_is_blocked, country_clause, normalize_c
 from ingest.normalize import classify_location, india_eligibility, infer_experience, infer_role, infer_type
 from ingest.pacing import HostPacer, checkpoint_done, fetch_concurrency, run_bounded, source_host
 from ingest.pipeline import dedup_report
-from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, secure_apply_url, smartrecruiters_rows, workable_rows
+from ingest.providers import announcement_rows, greenhouse_rows, lever_rows, list_url, recruitee_rows, secure_apply_url, smartrecruiters_rows, teamtailor_rows, workable_rows
 from ingest.candidates import discovery_plan, is_due, load_registry, upsert_candidate
 from ingest.public_feeds import personio_titles, public_feed_kind, recruitee_titles, teamtailor_titles
 from ingest.programs import extract_program, program_by_key
 from orchestrate import stage_plan
 from verify_opportunities import freshness_filter
-from ingest.registry import canonical_job_url, can_enable, company_type_for, dedupe_rows, missing_listing_ids, next_health, overlap_active, parse_source_rows, source_due, source_group
+from ingest.registry import allowed_board_url, canonical_job_url, can_enable, company_type_for, dedupe_rows, missing_listing_ids, next_health, overlap_active, parse_source_rows, source_due, source_group
 from ingest.source_policy import aggregator_block, removal_blocked
 from ingest.jsonld import job_postings
 from fetch_jobs import rss_rows
@@ -982,6 +982,34 @@ class DiscoveryPipelineTests(unittest.TestCase):
         self.assertEqual(recruitee_titles({"offers": [{"title": "Analyst", "careers_url": "https://acme.recruitee.com/o/analyst"}]})[0]["title"], "Analyst")
         self.assertEqual(personio_titles("<workzag-jobs><position><name>Intern</name><url>https://example.com/jobs/1</url></position></workzag-jobs>")[0]["provider"], "personio")
         self.assertEqual(teamtailor_titles("<rss><channel><item><title>Engineer</title><link>https://example.com/jobs/2</link></item></channel></rss>")[0]["title"], "Engineer")
+        source = {
+            "provider": "teamtailor",
+            "external_key": "acme",
+            "company": "Acme",
+            "source_url": "https://acme.teamtailor.com/jobs.rss",
+            "company_type": "Product Company",
+        }
+        xml = "<rss><channel><item><title>Embedded Engineer</title><link>https://acme.teamtailor.com/jobs/1</link></item></channel></rss>"
+        rows, ids, complete = teamtailor_rows(lambda _url: xml, source, NOW)
+        self.assertTrue(complete)
+        self.assertEqual(len(ids), 1)
+        self.assertNotIn("published_at", rows[0])
+        self.assertIsNone(rows[0]["country"])
+        self.assertEqual(list_url(source), source["source_url"])
+        with self.assertRaises(KeyError):
+            list_url({**source, "source_url": "https://acme.teamtailor.com/jobs"})
+        broken, _ids, parsed = teamtailor_rows(lambda _url: "<rss", source, NOW)
+        self.assertEqual(broken, [])
+        self.assertFalse(parsed)
+        offers = recruitee_rows(lambda _url: json.dumps({"offers": [{"title": "Analyst", "careers_url": "https://acme.recruitee.com/o/analyst"}]}), {
+            "provider": "recruitee", "external_key": "acme", "company": "Acme",
+            "source_url": "https://acme.recruitee.com/api/offers", "company_type": "Product Company",
+        }, NOW)
+        self.assertNotIn("published_at", offers[0][0])
+        self.assertTrue(allowed_board_url("https://apply.workable.com/api/v1/widget/accounts/acme"))
+        self.assertFalse(allowed_board_url("https://www.linkedin.com/jobs/view/1"))
+        self.assertFalse(allowed_board_url("https://acme.teamtailor.com/people"))
+        self.assertFalse(allowed_board_url("https://evil.acme.teamtailor.com/jobs.rss"))
         self.assertEqual(stage_plan("", ["discovery"], True), ["ingestion", "dedup", "verification", "metrics"])
         self.assertIn("health_checked_at=lt.", freshness_filter("expired", "2026-12-21T00:00:00+00:00"))
         self.assertNotIn("listing_status=eq.closed", freshness_filter("unchecked", "2026-12-21T00:00:00+00:00"))

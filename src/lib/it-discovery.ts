@@ -10,6 +10,7 @@ export const IT_FAMILIES = [
   { id: "qa", label: "QA / testing", terms: ["qa engineer", "qa analyst", "qa automation", "quality assurance engineer", "software test", "test engineer", "test automation", "sdet"] },
   { id: "it-ops", label: "IT support / operations", terms: ["it support", "it analyst", "it engineer", "it administrator", "it specialist", "technical support engineer", "service desk", "help desk", "system administrator", "sysadmin", "network administrator"] },
   { id: "design", label: "Product / UX design", terms: ["ux designer", "ui designer", "ui/ux", "ux/ui", "product designer", "interaction designer", "user experience designer", "ux researcher"] },
+  { id: "hardware", label: "Semiconductor / VLSI / embedded", terms: ["vlsi", "semiconductor", "embedded engineer", "embedded software", "firmware engineer", "fpga", "asic design", "physical design engineer"] },
 ] as const;
 
 export const BOARD_PROVIDERS = [
@@ -18,6 +19,9 @@ export const BOARD_PROVIDERS = [
   { id: "ashby", label: "Ashby" },
   { id: "smartrecruiters", label: "SmartRecruiters" },
   { id: "workable", label: "Workable" },
+  { id: "teamtailor", label: "Teamtailor" },
+  { id: "recruitee", label: "Recruitee" },
+  { id: "personio", label: "Personio" },
 ] as const;
 
 export function normalizeItFamily(value: string | undefined) {

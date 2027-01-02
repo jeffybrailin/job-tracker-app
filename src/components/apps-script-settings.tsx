@@ -14,6 +14,7 @@ type PendingUpdate = {
   role: string;
   proposedStatus: string;
   category: string;
+  listings?: { company: string; title: string; location: string; applyUrl: string; publishedAt: string; source: string }[];
   timing: ReturnType<typeof mailTiming>;
 };
 
@@ -144,12 +145,36 @@ export function AppsScriptSettings({
         <p className="mt-1 text-sm text-muted">Outgoing reminder delivery is separate and does not use this mailbox credential.</p>
       </div>
       <div className="mt-4">
+        <h3 className="text-sm font-semibold">Private job alerts</h3>
+        <p className="mt-2 text-sm text-muted">Alerts extracted from your mailbox stay on your account. They are not added to the shared catalog and they do not mark a job as applied.</p>
+        {pending.filter((item) => item.category === "job_alert").length === 0 ? (
+          <p className="mt-2 text-sm text-muted">No job alerts are saved from this mailbox.</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-rule border border-rule">
+            {pending.filter((item) => item.category === "job_alert").map((item) => (
+              <li key={item.id} className="px-3 py-3 text-sm">
+                <p className="text-ink">{item.subject}</p>
+                <p className="text-[13px] text-muted">{item.proposedStatus}</p>
+                {(item.listings ?? []).map((listing) => (
+                  <p key={listing.applyUrl || listing.title} className="mt-1 text-[13px] text-muted">
+                    {[listing.title, listing.company, listing.location].filter(Boolean).join(" · ") || "Listing details were not stated"}
+                    {listing.publishedAt ? ` · Posted ${listing.publishedAt}` : ""}
+                    {listing.source ? ` · ${listing.source}` : ""}
+                    {listing.applyUrl ? <> · <a className="underline" href={listing.applyUrl} target="_blank" rel="noopener noreferrer">Original posting</a></> : null}
+                  </p>
+                ))}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="mt-4">
         <h3 className="text-sm font-semibold">Review pending updates</h3>
-        {pending.length === 0 ? (
+        {pending.filter((item) => item.category !== "job_alert").length === 0 ? (
           <p className="mt-2 text-sm text-muted">No Apps Script updates are waiting for review.</p>
         ) : (
           <ul className="mt-2 divide-y divide-rule border border-rule">
-            {pending.map((item) => (
+            {pending.filter((item) => item.category !== "job_alert").map((item) => (
               <li key={item.id} className="px-3 py-3 text-sm">
                 <p className="text-ink">{item.company}</p>
                 <p className="text-[13px] text-muted">{item.role}</p>

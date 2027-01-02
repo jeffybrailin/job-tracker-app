@@ -33,7 +33,7 @@ async function LiveJobs({
     experience: one(params.experience),
     freshness: one(params.freshness) || "active",
     category,
-    sort: one(params.sort) || "published",
+    sort: one(params.sort) || (String(one(params.freshness) || "").startsWith("discovered") ? "discovered" : "published"),
     country: one(params.country),
     field: one(params.field),
     funding: one(params.funding),
@@ -51,6 +51,8 @@ async function LiveJobs({
     paid: one(params.paid) === "yes" ? "yes" : "",
     outside: one(params.outside) === "India" ? "India" : "",
     verified: one(params.verified) === "7d" ? "7d" : "",
+    company: one(params.company).slice(0, 80),
+    direct: one(params.direct) === "employer" ? "employer" : "",
   };
   const page = Math.max(1, Number(one(params.page)) || 1);
   const { user } = await requireUser();

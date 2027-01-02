@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   ACTION_LABELS,
   classifyOpportunityHealth,
+  discoveryWindowKind,
   explainMatch,
   freshnessWindow,
   publicationSince,
@@ -136,6 +137,10 @@ describe("opportunity health", () => {
     assert.equal(publicationSince("today", Date.parse("2027-01-01T18:29:59Z")), "2026-12-31T18:30:00.000Z");
     assert.equal(publicationSince("today", Date.parse("2027-01-01T18:30:00Z")), "2027-01-01T18:30:00.000Z");
     assert.equal(publicationSince("24h", Date.parse("2026-12-27T15:04:00.000Z")), "2026-12-26T15:04:00.000Z");
+    assert.equal(discoveryWindowKind("discovered"), "today");
+    assert.equal(discoveryWindowKind("discovered7d"), "7d");
+    assert.equal(discoveryWindowKind("today"), null);
+    assert.equal(publicationSince(discoveryWindowKind("discovered") || "active", Date.parse("2027-01-02T02:22:00Z")), "2027-01-01T18:30:00.000Z");
     assert.equal(sourceProvenance({ sourceAts: "greenhouse", verificationStatus: "verified_source", organizationType: "employer" }), "Authorized job provider");
     assert.equal(sourceProvenance({ sourceAts: "official_page", verificationStatus: "verified_source", organizationType: "university" }), "Official university announcement");
     const summary = healthSummary({

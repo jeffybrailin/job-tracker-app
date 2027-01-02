@@ -94,7 +94,16 @@ export const RECRUITING_RULES = [
   },
 ] as const;
 
-export type RecruitingCategory = (typeof RECRUITING_RULES)[number]["category"];
+export type RecruitingCategory = (typeof RECRUITING_RULES)[number]["category"] | "job_alert";
+
+export type AlertListing = {
+  company: string;
+  title: string;
+  location: string;
+  applyUrl: string;
+  publishedAt: string | null;
+  source: string;
+};
 
 export type ClassifiedRecruiting = {
   category: RecruitingCategory;
@@ -122,14 +131,131 @@ export type IngestPlan = {
   company: string;
   role: string;
   reference?: string;
+  listings?: AlertListing[];
 };
 
 const CAPITALIZED = "[A-Z][A-Za-z0-9+#/&.-]{0,40}(?: [A-Z][A-Za-z0-9+#/&.-]{0,40}){0,5}";
 const COMPANY = "[A-Z][A-Za-z0-9&'’\\-]{1,40}(?: [A-Z][A-Za-z0-9&'’\\-]{1,40}){0,3}";
 
-export function classifyRecruiting(text: string): ClassifiedRecruiting | null {
+const ALERT_DOMAINS = ["linkedin.com", "naukri.com", "indeed.com", "internshala.com", "unstop.com", "wellfound.com", "angel.co"];
+const ALERT_PHRASES = [
+  "job alert",
+  "jobs you may be interested in",
+  "jobs you might be interested in",
+  "new jobs for you",
+  "jobs for you",
+  "recommended jobs",
+  "jobs matching",
+  "new job matches",
+  "job recommendations",
+];
+const RECEIPT_PHRASES = [
+  "thank you for applying",
+  "application received",
+  "received your application",
+  "we have received your application",
+  "application submitted",
+  "successfully submitted",
+  "application confirmation",
+  "your application was sent",
+];
+
+function alertDomain(sender: string) {
+  const domain = senderDomain(sender);
+  return ALERT_DOMAINS.some((item) => domain === item || domain.endsWith("." + item));
+}
+
+/** A recommendation is not an application receipt. */
+export function jobAlert(text: string, sender = "") {
+  const lower = text.toLowerCase();
+  if (RECEIPT_PHRASES.some((phrase) => lower.includes(phrase))) return false;
+  if (/\b(?:interview|assessment|offer letter|not moving forward|regret to inform)\b/.test(lower)) return false;
+  const phrase = ALERT_PHRASES.some((item) => lower.includes(item));
+  if (alertDomain(sender) && phrase) return true;
+  return phrase && /linkedin|naukri|indeed|internshala|unstop|wellfound/i.test(`${text}\n${sender}`);
+}
+
+function labeledLine(text: string, label: string) {
+  const match = text.match(new RegExp(`(?:^|\\n)\\s*(?:${label})\\s*:\\s*([^\\n]{2,120})`, "i"));
+  return match ? cleanLabel(match[1] ?? "") : "";
+}
+
+function explicitPostedDay(text: string) {
+  const match = text.match(/\bposted(?:\s+on)?\s*:\s*(\d{4}-\d{2}-\d{2})\b/i);
+  if (!match?.[1]) return null;
+  const [year, month, day] = match[1].split("-").map(Number);
+  if (!year || !month || !day) return null;
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) return null;
+  return match[1];
+}
+
+function jobLink(raw: string) {
+  const url = raw.replace(/[),.;]+$/g, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "";
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
+  const host = parsed.hostname.toLowerCase();
+  const path = parsed.pathname.toLowerCase();
+  if (path.includes("unsubscribe") || path.includes("/comm/") || path.startsWith("/e/")) return "";
+  const board = ["linkedin.com", "greenhouse.io", "lever.co", "ashbyhq.com", "smartrecruiters.com", "workable.com", "teamtailor.com", "recruitee.com", "personio.de", "personio.com"];
+  const known = board.some((item) => host === item || host.endsWith("." + item));
+  if (known && (host.endsWith("linkedin.com") ? path.includes("/jobs/") : true)) return url.slice(0, 500);
+  if (path.includes("/jobs") || path.includes("/careers") || path.includes("/job/")) return url.slice(0, 500);
+  return "";
+}
+
+/** Copies only labeled fields and job links. Missing fields stay empty. */
+export function extractAlertListings(text: string, sender = ""): AlertListing[] {
+  const company = labeledLine(text, "company|employer");
+  const title = labeledLine(text, "title|role|position");
+  const location = labeledLine(text, "location");
+  const publishedAt = explicitPostedDay(text);
+  const links = [...new Set([...text.matchAll(/https:\/\/[^\s<>"']+/gi)].map((match) => jobLink(match[0])).filter(Boolean))].slice(0, 20);
+  const sourceFor = (url: string) => {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      if (host.endsWith("linkedin.com")) return "linkedin";
+      if (host.endsWith("naukri.com")) return "naukri";
+      if (host.endsWith("indeed.com")) return "indeed";
+      if (host.endsWith("internshala.com")) return "internshala";
+      if (host.endsWith("unstop.com")) return "unstop";
+      if (host.endsWith("wellfound.com") || host.endsWith("angel.co")) return "wellfound";
+    } catch {
+      return "email_alert";
+    }
+    return alertDomain(sender) ? senderDomain(sender) : "email_alert";
+  };
+  if (links.length === 0) {
+    if (!company && !title && !location) return [];
+    return [{ company, title, location, applyUrl: "", publishedAt, source: alertDomain(sender) ? senderDomain(sender) : "email_alert" }];
+  }
+  const single = links.length === 1;
+  return links.map((applyUrl) => ({
+    company: single ? company : "",
+    title: single ? title : "",
+    location: single ? location : "",
+    applyUrl,
+    publishedAt: single ? publishedAt : null,
+    source: sourceFor(applyUrl),
+  }));
+}
+
+export function classifyRecruiting(text: string, sender = ""): ClassifiedRecruiting | null {
   const lower = text.toLowerCase();
   if (nonSelection(text)) return { category: "rejection", stage: "rejected", action: "No reply required.", confidence: RECRUITING_CONFIDENCE };
+  if (jobAlert(text, sender)) {
+    return {
+      category: "job_alert",
+      stage: "general_update",
+      action: "Job alert saved privately. This does not mark anything as applied.",
+      confidence: 70,
+    };
+  }
   const hits = RECRUITING_RULES.filter((rule) => rule.phrases.some((phrase) => lower.includes(phrase)));
   if (cancelled(text) && (hits.length || roundName(text))) {
     return { category: "reschedule", stage: "general_update", action: "Check the cancellation or new schedule in Gmail.", confidence: 60 };
@@ -294,7 +420,24 @@ export function confirmReviewedEvent(input: {
 }
 
 export function planRecruitingUpdate(text: string, applications: TrackedApplication[],sender=""): IngestPlan {
-  const classified = classifyRecruiting(text);
+  const classified = classifyRecruiting(text, sender);
+  if (classified?.category === "job_alert") {
+    const listings = extractAlertListings(text, sender);
+    const companies = [...new Set(listings.map((item) => item.company).filter(Boolean))];
+    const titles = [...new Set(listings.map((item) => item.title).filter(Boolean))];
+    return {
+      disposition: "review",
+      applicationId: null,
+      nextStatus: null,
+      stage: "general_update",
+      category: "job_alert",
+      confidence: classified.confidence,
+      action: classified.action,
+      company: companies.length === 1 ? companies[0] : "",
+      role: companies.length === 1 && titles.length === 1 ? titles[0] : "",
+      listings,
+    };
+  }
   if (!classified) {
     return {
       disposition: "ignored",

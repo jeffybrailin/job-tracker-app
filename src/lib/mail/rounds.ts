@@ -124,6 +124,7 @@ export function mailReminders(events:RoundEvent[],now:number) {
   for(const e of [...events].sort((a,b)=>received(b)-received(a))){
     const meta=e.agent_trace_json;
     if(!meta||!isGmailSource(meta.source))continue;
+    if(meta.category==="job_alert")continue;
     const thread=meta.thread_id?"thread/"+meta.thread_id:null;
     if(thread&&stopped.has(thread))continue;
     const app=e.application_id||thread;

@@ -18,7 +18,10 @@ SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$")
 USER_AGENT = "GrowTrack/1.0 (+local ingest)"
 OVERLAP = timedelta(hours=2)
 
-BOARD_PROVIDERS = {"greenhouse", "lever", "ashby", "smartrecruiters", "workable", "official_page", "jsonld"}
+BOARD_PROVIDERS = {
+    "greenhouse", "lever", "ashby", "smartrecruiters", "workable",
+    "teamtailor", "recruitee", "personio", "official_page", "jsonld",
+}
 
 # Used only when public.sources cannot be read. Tokens that returned HTTP 404
 # on 2026-12-15 are omitted so a registry outage does not call dead boards.
@@ -218,16 +221,39 @@ class NotModified(Exception):
     pass
 
 
-def http_get(url: str, etag: str | None, timeout: int) -> tuple[str, str | None]:
+def allowed_board_url(url: str) -> bool:
+    """Allow documented public board URLs. A lookalike host or path is refused."""
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https" or parsed.username or parsed.hostname not in {
+    host = (parsed.hostname or "").lower().rstrip(".")
+    path = parsed.path.rstrip("/") or "/"
+    if parsed.scheme != "https" or parsed.username or parsed.password or not host:
+        return False
+    if host in {
         "boards-api.greenhouse.io",
         "api.lever.co",
         "api.ashbyhq.com",
         "api.smartrecruiters.com",
     }:
+        return True
+    if host == "apply.workable.com":
+        parts = [part for part in path.split("/") if part]
+        return len(parts) == 5 and parts[:4] == ["api", "v1", "widget", "accounts"] and slug_ok(parts[4])
+    slug = host.split(".")[0]
+    if host.endswith(".teamtailor.com") and host.count(".") == 2 and slug_ok(slug):
+        return path == "/jobs.rss"
+    if host.endswith(".recruitee.com") and host.count(".") == 2 and slug_ok(slug):
+        return path == "/api/offers"
+    if host.endswith(".jobs.personio.de") and host.count(".") == 3 and slug_ok(slug):
+        return path == "/xml"
+    return False
+
+
+def http_get(url: str, etag: str | None, timeout: int) -> tuple[str, str | None]:
+    parsed = urllib.parse.urlparse(url)
+    if not allowed_board_url(url):
         raise ValueError("refusing unexpected board host")
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    xml = parsed.path.endswith(".rss") or parsed.path.rstrip("/").endswith("/xml")
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/xml, text/xml" if xml else "application/json"}
     if etag:
         headers["If-None-Match"] = etag
     request = urllib.request.Request(url, headers=headers)

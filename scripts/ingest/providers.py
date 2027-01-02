@@ -7,11 +7,17 @@ OAuth and are never requested.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import urllib.parse
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Callable
+
+from ingest.public_feeds import public_feed_kind
+from ingest.registry import slug_ok
 
 from ingest.budget import SourceBudgetExceeded
 from ingest.normalize import (
@@ -645,9 +651,156 @@ def announcement_rows(*_args: object, **_kwargs: object) -> list[dict]:
     return []
 
 
+def rss_time(value: str | None) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = parsedate_to_datetime(value.strip())
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def feed_external_id(provider: str, token: str, apply_url: str) -> str:
+    path = urllib.parse.urlparse(apply_url).path.rstrip("/").split("/")[-1]
+    short = path if slug_ok(path) else hashlib.sha256(apply_url.encode()).hexdigest()[:20]
+    return f"{provider}:{token}:{short}"[:180]
+
+
+def documented_feed_url(source: dict) -> str:
+    provider = source["provider"]
+    url = source.get("source_url") or ""
+    kind = public_feed_kind(url)
+    if kind != (provider, source.get("external_key")):
+        raise KeyError(provider)
+    return url
+
+
+def feed_listing(source: dict, now: datetime, *, external_id: str, title: str, apply_url: str, location: str, published: datetime | None, description: str) -> dict | None:
+    return build_row(
+        external_id=external_id,
+        company=source["company"],
+        title=title,
+        location=location,
+        apply_url=apply_url,
+        provider=source["provider"],
+        portal=source["provider"].title(),
+        company_type=source.get("company_type") or "Product Company",
+        organization_type=source.get("organization_type"),
+        description=description or title,
+        posted=published,
+        published=published,
+        now=now,
+        source_id=source.get("id"),
+        organization_id=source.get("organization_id"),
+    )
+
+
+def teamtailor_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tuple[list[dict], list[str], bool]:
+    body = fetch(documented_feed_url(source))
+    try:
+        root = ET.fromstring(body or "")
+    except ET.ParseError:
+        return [], [], False
+    rows = []
+    ids = []
+    token = source["external_key"]
+    for item in root.findall(".//item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        if not title or not link.startswith("https://"):
+            continue
+        external_id = feed_external_id("teamtailor", token, link)
+        ids.append(external_id)
+        if not title_in_scope(source, title):
+            continue
+        location = (item.findtext("location") or "").strip()
+        published = rss_time(item.findtext("pubDate"))
+        row = feed_listing(
+            source, now, external_id=external_id, title=title, apply_url=link,
+            location=location, published=published, description=item.findtext("description") or title,
+        )
+        if row:
+            rows.append(row)
+    return rows, ids, True
+
+
+def recruitee_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tuple[list[dict], list[str], bool]:
+    try:
+        payload = json.loads(fetch(documented_feed_url(source)) or "")
+    except json.JSONDecodeError:
+        return [], [], False
+    offers = payload.get("offers") if isinstance(payload, dict) else None
+    if not isinstance(offers, list):
+        return [], [], False
+    rows = []
+    ids = []
+    token = source["external_key"]
+    for offer in offers:
+        if not isinstance(offer, dict):
+            continue
+        title = str(offer.get("title") or "").strip()
+        link = str(offer.get("careers_url") or "")
+        if not title or not link.startswith("https://"):
+            continue
+        external_id = feed_external_id("recruitee", token, link)
+        ids.append(external_id)
+        if not title_in_scope(source, title):
+            continue
+        place = offer.get("location")
+        location = place.strip() if isinstance(place, str) else ""
+        if isinstance(place, dict):
+            city = place.get("city") if isinstance(place.get("city"), str) else ""
+            country = place.get("country") if isinstance(place.get("country"), str) else ""
+            location = " ".join(part for part in (city, country) if part.strip())
+        published = parse_time(offer.get("published_at") if isinstance(offer.get("published_at"), str) else None)
+        row = feed_listing(
+            source, now, external_id=external_id, title=title, apply_url=link,
+            location=location, published=published, description=str(offer.get("description") or title),
+        )
+        if row:
+            rows.append(row)
+    return rows, ids, True
+
+
+def personio_rows(fetch: Callable[[str], str], source: dict, now: datetime) -> tuple[list[dict], list[str], bool]:
+    body = fetch(documented_feed_url(source))
+    try:
+        root = ET.fromstring(body or "")
+    except ET.ParseError:
+        return [], [], False
+    if root.tag != "workzag-jobs":
+        return [], [], False
+    rows = []
+    ids = []
+    token = source["external_key"]
+    for position in root.findall("position"):
+        title = (position.findtext("name") or "").strip()
+        link = (position.findtext("jobDescriptions/jobDescription/url") or position.findtext("url") or "").strip()
+        if not title or not link.startswith("https://"):
+            continue
+        external_id = feed_external_id("personio", token, link)
+        ids.append(external_id)
+        if not title_in_scope(source, title):
+            continue
+        office = (position.findtext("office") or "").strip()
+        published = parse_time(position.findtext("createdAt"))
+        row = feed_listing(
+            source, now, external_id=external_id, title=title, apply_url=link,
+            location=office, published=published, description=title,
+        )
+        if row:
+            rows.append(row)
+    return rows, ids, True
+
+
 def list_url(source: dict) -> str:
     token = source["external_key"]
     provider = source["provider"]
+    if provider in {"teamtailor", "recruitee", "personio"}:
+        return documented_feed_url(source)
     host = ALLOWED_HOSTS[provider]
     if provider == "greenhouse":
         return f"https://{host}/v1/boards/{token}/jobs?content=true&pay_transparency=true"
@@ -674,5 +827,8 @@ ADAPTERS = {
     "ashby": ashby_rows,
     "smartrecruiters": smartrecruiters_rows,
     "workable": workable_rows,
+    "teamtailor": teamtailor_rows,
+    "recruitee": recruitee_rows,
+    "personio": personio_rows,
     "jsonld": jsonld_rows,
 }

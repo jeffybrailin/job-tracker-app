@@ -265,13 +265,29 @@ async function loadMailSetup(
     const source = trace && typeof trace === "object" && "source" in trace ? trace.source : null;
     if (source !== "apps_script" && source !== "gmail_oauth") return [];
     const stage = storedRejection(row) ? "rejected" : String(row.classified_stage || "general_update") as MailStage;
+    const listings = trace && typeof trace === "object" && "listings" in trace && Array.isArray(trace.listings)
+      ? trace.listings.flatMap((item: unknown) => {
+          if (!item || typeof item !== "object") return [];
+          const row = item as Record<string, unknown>;
+          const applyUrl = typeof row.applyUrl === "string" && row.applyUrl.startsWith("https://") ? row.applyUrl : "";
+          return [{
+            company: typeof row.company === "string" ? row.company : "",
+            title: typeof row.title === "string" ? row.title : "",
+            location: typeof row.location === "string" ? row.location : "",
+            applyUrl,
+            publishedAt: typeof row.publishedAt === "string" ? row.publishedAt : "",
+            source: typeof row.source === "string" ? row.source : "",
+          }];
+        }).slice(0, 20)
+      : [];
     return [{
       id: String(row.id),
       subject: String(row.subject || "Recruitment email"),
       company: receiptLabel(row) || (senderDomain(row.sender) ? "From " + senderDomain(row.sender) : "Company not confirmed"),
       role: String(row.detected_role || "Role not stated"),
-      proposedStatus: PROPOSED_STATUS_LABEL[stage] ?? "Ambiguous recruitment update",
+      proposedStatus: category === "job_alert" ? "Job alert, not an application" : PROPOSED_STATUS_LABEL[stage] ?? "Ambiguous recruitment update",
       category,
+      listings,
       timing: mailTiming(row),
     }];
   });

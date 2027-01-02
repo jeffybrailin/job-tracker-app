@@ -31,7 +31,10 @@ export async function saveRecruitingMessages(admin: ReturnType<typeof createAdmi
   for (const message of [...messages].sort((a, b) => a.received_at.localeCompare(b.received_at))) {
     const snippet = safeRecruitingExcerpt(message.snippet);
     const text = `${message.subject}\n${snippet}`;
-    const plan = planRecruitingUpdate(text, tracked, message.sender);
+    const planned = planRecruitingUpdate(text, tracked, message.sender);
+    const plan = planned.category === "job_alert"
+      ? { ...planned, applicationId: null, nextStatus: null, disposition: "review" as const }
+      : planned;
     if (plan.disposition === "ignored") {
       results.push({ message_id: message.message_id, disposition: "ignored" });
       continue;
@@ -59,6 +62,7 @@ export async function saveRecruitingMessages(admin: ReturnType<typeof createAdmi
           cancelled: cancelled(text),
           category: plan.category,
           ...(plan.reference ? { requisition: plan.reference } : {}),
+          ...(plan.listings ? { listings: plan.listings, shared_catalog: false } : {}),
           disposition: plan.disposition,
           model: "local",
           parser_version: 2,
@@ -97,6 +101,7 @@ export async function saveRecruitingMessages(admin: ReturnType<typeof createAdmi
               round: roundName(text),
               cancelled: cancelled(text),
               ...(plan.reference ? { requisition: plan.reference } : {}),
+              ...(plan.listings && !old.application_id ? { listings: plan.listings, shared_catalog: false } : {}),
               category: old.application_id ? meta.category : plan.category,
             },
           };

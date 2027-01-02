@@ -6,6 +6,7 @@ import { useActionState } from "react";
 import { dismissOpportunity, importOpportunity, type ProfileActionState } from "@/app/dashboard/actions";
 import { HealthMark } from "@/components/health-mark";
 import { TrackButtons } from "@/components/track-buttons";
+import { explainEmptyResult } from "@/lib/empty-board";
 import { sourceProvenance } from "@/lib/health";
 import { Button } from "@/components/ui/button";
 import { EXPERIENCE_BANDS, INDIA_CITIES, platformLabel, timingLabel } from "@/lib/jobs";
@@ -37,11 +38,15 @@ type BoardFilters = {
   paid: string;
   outside: string;
   verified: string;
+  company: string;
+  direct: string;
 };
 
 const QUICK_FILTERS: { label: string; patch: Partial<BoardFilters> }[] = [
   { label: "Fresh today", patch: { freshness: "today", verified: "" } },
+  { label: "Newly discovered today", patch: { freshness: "discovered", verified: "" } },
   { label: "Last 24 hours", patch: { freshness: "24h", verified: "" } },
+  { label: "Discovered in 7 days", patch: { freshness: "discovered7d", verified: "" } },
   { label: "Verified recently", patch: { verified: "7d", city: "all", freshness: "active" } },
   { label: "India remote", patch: { category: "remote", city: "all", verified: "" } },
   { label: "Startup hiring", patch: { category: "startups", availability: "confirmed", city: "all", verified: "" } },
@@ -132,7 +137,7 @@ export function LiveJobsBoard({
           <Link href="/dashboard/live-jobs" className="inline-flex h-10 shrink-0 items-center rounded-lg border border-rule px-3 text-sm text-muted">Reset</Link>
         </div>
         <details className="col-span-full min-w-0 border-t border-rule pt-3">
-          <summary className="cursor-pointer text-sm font-medium text-muted">Filters{[filters.itFamily, filters.itLevel, filters.experience, filters.freshness !== "active", filters.sort !== "published", filters.provider, filters.availability, filters.country, filters.field, filters.funding, filters.eligibility, filters.degree, filters.duration, filters.stipend, filters.arrangement, filters.deadline, filters.starts, filters.verified, filters.paid, filters.outside].some(Boolean) && " · Active"}</summary>
+          <summary className="cursor-pointer text-sm font-medium text-muted">Filters{[filters.itFamily, filters.itLevel, filters.experience, filters.freshness !== "active", filters.sort !== "published", filters.provider, filters.availability, filters.country, filters.field, filters.funding, filters.eligibility, filters.degree, filters.duration, filters.stipend, filters.arrangement, filters.deadline, filters.starts, filters.verified, filters.paid, filters.outside, filters.company, filters.direct].some(Boolean) && " · Active"}</summary>
           <p className="mt-2 text-sm text-muted">Latest updates across all categories in the past 24 hours</p>
           <div className="mt-2 flex flex-wrap gap-4 text-sm font-medium text-ink">
             <Link className="hover:underline" href="/dashboard/live-jobs?category=all&city=india&freshness=updates&sort=discovered">India →</Link>
@@ -153,9 +158,12 @@ export function LiveJobsBoard({
               );
             })}
           </nav>
-          <p className="text-xs text-muted">LinkedIn listings are separate from this catalog.{" "}
-            <a target="_blank" rel="noopener noreferrer" className="underline" href={`https://www.linkedin.com/jobs/search/?${new URLSearchParams({keywords: filters.q || "", location: filters.city === "india" ? "India" : filters.city === "all" ? filters.country || "Worldwide" : filters.city, f_TPR: "r86400"})}`}>Search LinkedIn · past 24 hours ↗</a>
-          </p>
+          <p className="text-xs text-muted">External search only. These links open another site. Grow Track does not import the listings, and an open link is not a completed integration.</p>
+          <nav aria-label="External job search" className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+            {externalSearches(filters).map((item) => (
+              <a key={item.name} target="_blank" rel="noopener noreferrer" className="underline" href={item.href}>{item.name} ↗</a>
+            ))}
+          </nav>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {category === "it" ? <>
           <label className="min-w-0 text-sm text-ink">IT specialization
@@ -183,6 +191,10 @@ export function LiveJobsBoard({
             <option value="active">Active</option>
             <option value="updates">Published or added in 24 hours</option>
             <option value="today">Published today (IST)</option>
+            <option value="discovered">Newly discovered today (IST)</option>
+            <option value="discovered24">First stored in the last 24 hours</option>
+            <option value="discovered3d">First stored in the last 3 days</option>
+            <option value="discovered7d">First stored in the last 7 days</option>
             <option value="24h">Published in the last 24 hours</option>
             <option value="3d">Published in the last 3 days</option>
             <option value="7d">Published in the last 7 days</option>
@@ -199,6 +211,15 @@ export function LiveJobsBoard({
             <option value="deadline">Closing soon</option>
             <option value="verified">Last verified</option>
             <option value="relevance">Best match</option>
+          </select>
+        </label>
+        <label className="min-w-0 text-sm text-ink">Company
+          <input name="company" defaultValue={filters.company} placeholder="Employer name" className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-3 text-sm" />
+        </label>
+        <label className="min-w-0 text-sm text-ink">Apply path
+          <select name="direct" defaultValue={filters.direct} className="mt-1 h-10 w-full rounded-[9px] border border-rule bg-paper px-2 text-sm">
+            <option value="">Any stored apply path</option>
+            <option value="employer">Direct employer or ATS</option>
           </select>
         </label>
         <label className="min-w-0 text-sm text-ink">Source
@@ -280,7 +301,9 @@ export function LiveJobsBoard({
         <h2 className="text-lg font-bold">{total.toLocaleString("en-IN")} {total === 1 ? "opportunity" : "opportunities"}</h2>
         {pages > 1 && <span className="text-sm text-muted">Page {page} of {pages}</span>}
       </div>
-      {filters.freshness === "today" && <p className="mt-2 text-sm text-muted">Published today starts at midnight IST. Jobs without a publication date are excluded.{filters.availability === "confirmed" && " Only openings verified within 7 days are included."}</p>}
+      {filters.freshness === "today" && <p className="mt-2 text-sm text-muted">Published today starts at midnight IST and uses the employer publication date. Jobs without a publication date are excluded. A role first stored today stays out of this count unless the employer date is today.{filters.availability === "confirmed" && " Only openings verified within 7 days are included."}</p>}
+      {filters.freshness === "discovered" && <p className="mt-2 text-sm text-muted">Newly discovered today starts at midnight IST. It counts the first time Grow Track stored the role. Rediscovered or updated listings are not new.</p>}
+      {(filters.freshness === "discovered24" || filters.freshness === "discovered3d" || filters.freshness === "discovered7d") && <p className="mt-2 text-sm text-muted">This window uses the first stored time. It does not reuse the employer publication date, and it does not count a listing that was already stored.</p>}
       {filters.freshness === "updates" && <p className="mt-2 text-sm text-muted">Published by employers or first added to Grow Track in the past 24 hours.</p>}
       {category === "for-you" && !forYouReady ? (
         <p className="mt-3 rounded-[10px] border border-rule bg-card px-4 py-4 text-sm text-muted">
@@ -376,9 +399,7 @@ export function LiveJobsBoard({
         ) : null}
       </div>
       {visible.length === 0 && (category !== "for-you" || forYouReady) ? (
-        <p className="mt-3 rounded-[10px] border border-rule bg-card px-4 py-8 text-sm leading-6 text-muted">
-          {emptyCopy(category)}
-        </p>
+        <EmptyResult category={category} filters={filters} />
       ) : null}
       <form action={importAction} className="mt-8 rounded-[10px] border border-rule bg-card p-4">
         <h2 className="text-base font-medium text-ink">Import an announcement</h2>
@@ -474,6 +495,46 @@ function typeLabel(type: string) {
   return type.replace(/_/g, " ");
 }
 
+function EmptyResult({ category, filters }: { category: string; filters: BoardFilters }) {
+  const explained = explainEmptyResult(filters);
+  return (
+    <div className="mt-3 rounded-[10px] border border-rule bg-card px-4 py-8 text-sm leading-6 text-muted">
+      <p>{emptyCopy(category)}</p>
+      {explained.reasons.length > 0 ? (
+        <ul className="mt-3 list-disc pl-5">
+          {explained.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+        </ul>
+      ) : null}
+      {explained.alternatives.length > 0 ? (
+        <div className="mt-3 flex flex-wrap gap-3">
+          {explained.alternatives.map((item) => (
+            <Link key={item.label} className="font-medium text-primary underline" href={quickHref(filters, item.patch)}>{item.label}</Link>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function externalSearches(filters: BoardFilters) {
+  const keywords = filters.q || "software engineer";
+  const place = filters.city === "india" ? "India" : filters.city === "all" ? filters.country || "" : filters.city;
+  const linkedin = new URLSearchParams({ keywords, location: place, f_TPR: "r86400" });
+  const query = new URLSearchParams({ q: keywords, l: place });
+  return [
+    { name: "LinkedIn", href: `https://www.linkedin.com/jobs/search/?${linkedin}` },
+    { name: "Naukri", href: `https://www.naukri.com/${encodeURIComponent(keywords.replace(/\s+/g, "-").toLowerCase())}-jobs${place ? `-in-${encodeURIComponent(place.toLowerCase())}` : ""}` },
+    { name: "Indeed India", href: `https://in.indeed.com/jobs?${query}` },
+    { name: "Internshala", href: `https://internshala.com/internships/keywords-${encodeURIComponent(keywords.replace(/\s+/g, "-").toLowerCase())}` },
+    { name: "Unstop", href: `https://unstop.com/jobs?search=${encodeURIComponent(keywords)}` },
+    { name: "Wellfound", href: `https://wellfound.com/jobs?q=${encodeURIComponent(keywords)}` },
+    { name: "Remotive", href: "https://remotive.com/remote-jobs" },
+    { name: "Arbeitnow", href: "https://www.arbeitnow.com/" },
+    { name: "Adzuna", href: "https://www.adzuna.in/" },
+    { name: "Jooble", href: "https://in.jooble.org/" },
+  ];
+}
+
 function emptyCopy(category: string) {
   if (category === "international") {
     return "No stored opportunities name a country other than India for these filters. A remote role is not treated as available in India unless the listing says so.";
@@ -541,7 +602,7 @@ function pageHref(filters: BoardFilters, page: number) {
   if (filters.freshness && filters.freshness !== "active") params.set("freshness", filters.freshness);
   if (filters.category && filters.category !== "it") params.set("category", filters.category);
   if (filters.sort && filters.sort !== "published") params.set("sort", filters.sort);
-  for (const key of ["country", "field", "funding", "eligibility", "degree", "duration", "stipend", "starts", "availability", "arrangement", "deadline", "itFamily", "itLevel", "provider", "paid", "outside", "verified"] as const) {
+  for (const key of ["country", "field", "funding", "eligibility", "degree", "duration", "stipend", "starts", "availability", "arrangement", "deadline", "itFamily", "itLevel", "provider", "paid", "outside", "verified", "company", "direct"] as const) {
     if (filters[key]) params.set(key, filters[key]);
   }
   if (page > 1) params.set("page", String(page));

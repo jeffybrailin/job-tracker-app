@@ -1039,6 +1039,8 @@ export async function confirmMailReview(formData: FormData) {
     .maybeSingle();
   const trace = event?.agent_trace_json;
   const source = trace && typeof trace === "object" && "source" in trace ? trace.source : null;
+  const category = trace && typeof trace === "object" && "category" in trace ? String(trace.category ?? "") : "";
+  if (category === "job_alert") redirect("/dashboard/settings?notice=review");
   const decision = confirmReviewedEvent({
     eventOwned: !eventError && Boolean(event),
     alreadyLinked: Boolean(event?.application_id),

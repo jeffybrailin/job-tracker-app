@@ -648,3 +648,40 @@ it("shows receipt and interview times without import time even during a late bac
   assert.equal(mailTiming({...row,classified_stage:"rejected",deadline_at:result.due}).schedule,"");
   assert.match(mailTiming({...row,subject:"Interview cancelled",deadline_at:result.due}).schedule,/Schedule changed/);
 });
+
+it("keeps a job alert private and does not mark an application", () => {
+  const existing = { id: "stripe-1", company: "Example Labs", title: "Embedded Engineer", status: "saved" as const, notes: "" };
+  const alert = planRecruitingUpdate(
+    "New jobs for you\nTitle: Embedded Engineer\nCompany: Example Labs\nLocation: Kochi\nhttps://www.linkedin.com/jobs/view/123\nhttps://www.linkedin.com/comm/feed/unsubscribe",
+    [existing],
+    "jobs-noreply@linkedin.com",
+  );
+  assert.equal(alert.category, "job_alert");
+  assert.equal(alert.stage, "general_update");
+  assert.equal(alert.nextStatus, null);
+  assert.equal(alert.applicationId, null);
+  assert.equal(alert.company, "Example Labs");
+  assert.equal(alert.role, "Embedded Engineer");
+  assert.equal(alert.listings?.length, 1);
+  assert.equal(alert.listings?.[0].location, "Kochi");
+  assert.equal(alert.listings?.[0].applyUrl, "https://www.linkedin.com/jobs/view/123");
+  assert.equal(alert.listings?.[0].publishedAt, null);
+  assert.equal(alert.listings?.[0].source, "linkedin");
+  const dated = planRecruitingUpdate(
+    "Job alert from LinkedIn\nTitle: Analyst\nCompany: Acme\nPosted: 2027-01-02\nhttps://www.linkedin.com/jobs/view/9",
+    [],
+    "jobs-noreply@linkedin.com",
+  );
+  assert.equal(dated.listings?.[0].publishedAt, "2027-01-02");
+  const invented = planRecruitingUpdate("Job alert from LinkedIn\nPosted: 2027-13-40\nhttps://www.linkedin.com/jobs/view/9", [], "jobs-noreply@linkedin.com");
+  assert.equal(invented.listings?.[0].publishedAt, null);
+  const mixed = planRecruitingUpdate("Your job alert\nSenior Engineer role in Bengaluru\nhttps://www.linkedin.com/jobs/view/9", [existing], "jobs-noreply@linkedin.com");
+  assert.equal(mixed.category, "job_alert");
+  assert.equal(mixed.applicationId, null);
+  assert.equal(mixed.nextStatus, null);
+  const interview = planRecruitingUpdate("Your interview is confirmed for Monday.", [existing], "jobs-noreply@linkedin.com");
+  assert.equal(interview.category, "interview");
+  const receipt = planRecruitingUpdate("Thank you for applying to Stripe. We received your application.", [existing], "jobs-noreply@linkedin.com");
+  assert.equal(receipt.stage, "applied");
+  assert.notEqual(receipt.category, "job_alert");
+});
