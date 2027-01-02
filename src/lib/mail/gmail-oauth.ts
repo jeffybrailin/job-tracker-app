@@ -108,6 +108,20 @@ export function gmailConfig(origin: string, env: NodeJS.ProcessEnv = process.env
   };
 }
 
+// Configured credentials are not evidence of Google restricted-scope approval.
+// On deployed builds, only verified owner-approved test accounts are allowed
+// until the operator explicitly enables the reviewed public integration.
+export function gmailAudienceAllowed(origin: string, email: string | undefined, confirmed: boolean, env: NodeJS.ProcessEnv = process.env) {
+  if (!confirmed || !email) return false;
+  try {
+    const url = new URL(origin);
+    if (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && !env.VERCEL_ENV) return true;
+  } catch { return false; }
+  if (env.GROW_TRACK_GMAIL_PUBLIC_VERIFIED === "true") return true;
+  const allowed = (env.GROW_TRACK_GMAIL_TEST_EMAILS ?? "").split(",").map(value => value.trim().toLowerCase()).filter(Boolean);
+  return allowed.includes(email.toLowerCase());
+}
+
 export function sameOrigin(originHeader: string | null, config: GmailConfig) {
   return originHeader === config.origin;
 }

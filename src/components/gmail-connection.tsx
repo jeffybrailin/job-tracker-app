@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 type Counters = { scanned: number; imported: number; duplicate: number; ignored: number; lastError: string | null };
 type Status = {
   configured: boolean;
+  restricted?: boolean;
   connected: boolean;
   email: string | null;
   lastSuccess: string | null;
@@ -53,7 +54,7 @@ export function GmailAutoSync() {
       let wasConnected = false;
       try {
         const status = await fetch("/api/gmail/status", { cache: "no-store" }).then((res) => res.json()) as Status;
-        if (!status.connected || stopped) return;
+        if (!status.configured || !status.connected || stopped) return;
         wasConnected = true;
         const result = await sync(false);
         if (stopped || !result) return;
@@ -189,18 +190,18 @@ export function GmailConnection({ configuredHint }: { configuredHint: boolean })
   return <section className="rounded-[10px] border border-rule bg-card p-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-lg font-semibold text-ink">Gmail</h2>
-      <span className="text-xs font-medium text-muted">{!status ? "Checking…" : status.connected ? "Automatic tracking on" : "Not connected"}</span>
+      <span className="text-xs font-medium text-muted">{!status ? "Checking…" : status.connected ? (status.restricted ? "Tracking paused" : "Automatic tracking on") : "Not connected"}</span>
     </div>
     {status?.connected ? <>
       <p className="mt-2 break-all text-sm text-ink">{status.email}</p>
-      <p className="mt-1 text-sm text-muted">{status.lastSuccess ? "Last sync: " + new Date(status.lastSuccess).toLocaleString() : "Automatic sync is starting…"}</p>
+      <p className="mt-1 text-sm text-muted">{status.restricted ? "Gmail tracking is limited to authorized test accounts. You can still disconnect." : status.lastSuccess ? "Last sync: " + new Date(status.lastSuccess).toLocaleString() : "Automatic sync is starting…"}</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        {syncFailed && <Button type="button" loading={pending} onClick={manualSync}>Retry sync</Button>}
+        {syncFailed && status.configured && <Button type="button" loading={pending} onClick={manualSync}>Retry sync</Button>}
         <Button type="button" variant="outline" disabled={pending} onClick={disconnect}>Disconnect Gmail</Button>
       </div>
     </> : <>
       <p className="mt-2 text-sm leading-6 text-muted">Connect once to track recruiting emails automatically, including older receipts. Read-only: relevant scheduling text is checked, short safe excerpts retained; no attachments downloaded, sending or deleting mail.</p>
-      {status ? (status.configured ? <Button type="button" className="mt-4" loading={pending} onClick={connect}>Connect Gmail</Button> : <p className="mt-3 text-sm text-muted">{configuredHint ? "Use the authorized preview URL to connect." : "Gmail OAuth is not configured on this build. Use the authorized preview."}</p>) : null}
+      {status ? (status.configured ? <Button type="button" className="mt-4" loading={pending} onClick={connect}>Connect Gmail</Button> : <p className="mt-3 text-sm text-muted">{status.restricted ? "Direct Gmail access is currently limited to approved test accounts. You can still use the tracker and view previous recruiting updates." : configuredHint ? "Direct Gmail access is not available on this address." : "Direct Gmail access is not available on this build."}</p>) : null}
     </>}
     {status?.configured && <p className="mt-3 text-xs text-muted">Historical recruiting mail syncs in bounded batches while the dashboard is open, then every 15 minutes. Connections expire within 7 days.</p>}
     {status?.redirectUri && <p className="mt-2 break-all text-xs text-muted">OAuth callback: {status.redirectUri}</p>}

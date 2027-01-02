@@ -187,7 +187,7 @@ test("email tracking renders recent activity without a manual import and isolate
   await signIn(page);
   await page.goto("/dashboard/mail-agents");
   await expect(page.getByRole("heading",{name:"Email tracking",exact:true})).toBeVisible();
-  await expect(page.getByText("Gmail OAuth is not configured on this build.",{exact:false})).toBeVisible();
+  await expect(page.getByText("Direct Gmail access is not available on this build.",{exact:false})).toBeVisible();
   await expect(page.getByTestId("mail-events-ready")).toBeVisible();
   await expect(page.getByRole("heading",{name:"Recruitment updates"})).toBeVisible();
   await expect(page.getByText("No recruitment updates yet")).toBeVisible();
@@ -413,6 +413,20 @@ test("Gmail preview panel connects, syncs and disconnects through mocked provide
   await page.getByRole("button", { name: "Disconnect Gmail", exact: true }).click();
   await expect(page.getByRole("button", { name: "Connect Gmail", exact: true })).toBeVisible();
   await expect(page.getByText("Gmail disconnected.", { exact: false })).toBeVisible();
+});
+
+test("public users cannot initiate restricted direct Gmail or background sync", async ({page}) => {
+  let syncs = 0;
+  await page.route("**/api/gmail/status", route => route.fulfill({json: {
+    configured:false, restricted:true, connected:false, email:null, lastSuccess:null, redirectUri:null,
+  }}));
+  await page.route("**/api/gmail/sync", route => { syncs++; return route.fulfill({status:403,json:{connected:false}}); });
+  await signIn(page);
+  await page.goto("/dashboard/mail-agents");
+  await expect(page.getByText("Direct Gmail access is currently limited to approved test accounts.", {exact:false})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Connect Gmail",exact:true})).toHaveCount(0);
+  await expect(page.getByTestId("mail-events-ready")).toBeVisible();
+  expect(syncs).toBe(0);
 });
 
 test("synced recruitment mail populates Settings and detected submissions automatically, per account",async({page,browser,request})=>{

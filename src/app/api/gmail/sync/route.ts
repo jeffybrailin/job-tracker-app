@@ -19,8 +19,9 @@ async function onceMore<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 export async function POST(request: NextRequest) {
-  const { cfg, userId, error, grant } = await gmailContext(request, true);
+  const { cfg, userId, error, grant, allowed } = await gmailContext(request, true);
   if (error || !cfg || !userId) return error ?? privateJson({ error: "Unavailable" }, 503);
+  if (!allowed) return privateJson({ connected: false, error: "Direct Gmail connection is in a restricted test rollout." }, 403);
   if (!grant) return privateJson({ connected: false });
   const now = Date.now();
   const manual = request.headers.get("x-grow-track-sync") === "manual";
