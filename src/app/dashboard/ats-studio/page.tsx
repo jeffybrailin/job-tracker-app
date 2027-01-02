@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { AtsStudio } from "@/components/ats-studio";
 import { PageHeader } from "@/components/page-header";
-import { blankProfile, loadJobById, loadProfile, requireUser, searchJobs } from "@/lib/dashboard-data";
+import { blankProfile, loadJobById, loadProfile, loadResumeAnalyses, requireUser, searchJobs } from "@/lib/dashboard-data";
 
 export default function AtsStudioPage({
   searchParams,
@@ -17,10 +17,11 @@ export default function AtsStudioPage({
 
 async function Studio({ searchParams }: { searchParams: Promise<{ job?: string }> }) {
   const [{ user }, params] = await Promise.all([requireUser(), searchParams]);
-  const [profile, catalog, selected] = await Promise.all([
+  const [profile, catalog, selected, analyses] = await Promise.all([
     loadProfile(user.id),
     searchJobs({ page: 1, pageSize: 40, city: "all", freshness: "any" }),
     params.job ? loadJobById(params.job) : Promise.resolve(null),
+    loadResumeAnalyses(user.id),
   ]);
   const record = profile ?? blankProfile(user.id);
   const jobs = selected && !catalog.jobs.some((item) => item.id === selected.id)
@@ -34,8 +35,8 @@ async function Studio({ searchParams }: { searchParams: Promise<{ job?: string }
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
       <PageHeader
-        title="Resume checker"
-        description="Choose a job or paste its requirements to tailor your resume and compare ATS estimates."
+        title="Resume Studio"
+        description="Compare your resume with a listed job or a description you paste. The score shows which stated requirements appear in the resume."
       />
       <div className="mt-6">
         <AtsStudio
@@ -47,6 +48,13 @@ async function Studio({ searchParams }: { searchParams: Promise<{ job?: string }
           github={record.github_data_json}
           jobs={jobs}
           versions={record.student_profile_json.resumeVersions}
+          externalJobs={record.student_profile_json.externalJobs}
+          analyses={analyses}
+          reminders={record.student_profile_json.reminders.filter((item) => item.status === "open").slice(0, 6).map((item) => ({
+            title: item.title,
+            dueAt: item.dueAt,
+            kind: item.kind,
+          }))}
         />
       </div>
     </div>

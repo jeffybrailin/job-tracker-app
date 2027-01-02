@@ -125,6 +125,35 @@ export function ResumeStudio({ initialResume }: { initialResume: ParsedResume })
           <button type="button" onClick={() => setResume((current) => ({ ...current, projects: [...current.projects, { name: "", tech_stack: [], description: "" }] }))}
             className="w-fit rounded-md border border-rule px-3 py-2 text-sm">Add project</button>
         </CardList>
+        <label className="block text-sm text-ink">
+          Certifications
+          <textarea
+            value={(resume.certifications ?? []).join("\n")}
+            onChange={(event) => setResume({ ...resume, certifications: event.target.value.split("\n") })}
+            rows={3}
+            className="mt-2 w-full border border-rule bg-paper px-3 py-2 text-sm"
+          />
+        </label>
+        <label className="block text-sm text-ink">
+          Achievements
+          <textarea
+            value={(resume.achievements ?? []).join("\n")}
+            onChange={(event) => setResume({ ...resume, achievements: event.target.value.split("\n") })}
+            rows={3}
+            className="mt-2 w-full border border-rule bg-paper px-3 py-2 text-sm"
+          />
+        </label>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="block text-sm text-ink">Email
+            <input value={resume.contact?.email ?? ""} onChange={(event) => setResume({ ...resume, contact: { email: event.target.value, phone: resume.contact?.phone ?? "", location: resume.contact?.location ?? "" } })} className="mt-2 w-full border border-rule bg-paper px-3 py-2 text-sm" />
+          </label>
+          <label className="block text-sm text-ink">Phone
+            <input value={resume.contact?.phone ?? ""} onChange={(event) => setResume({ ...resume, contact: { email: resume.contact?.email ?? "", phone: event.target.value, location: resume.contact?.location ?? "" } })} className="mt-2 w-full border border-rule bg-paper px-3 py-2 text-sm" />
+          </label>
+          <label className="block text-sm text-ink">Location
+            <input value={resume.contact?.location ?? ""} onChange={(event) => setResume({ ...resume, contact: { email: resume.contact?.email ?? "", phone: resume.contact?.phone ?? "", location: event.target.value } })} className="mt-2 w-full border border-rule bg-paper px-3 py-2 text-sm" />
+          </label>
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" variant="outline" loading={saving}>Save resume</Button>
           {state.message ? <p className="text-sm">{state.message}</p> : null}

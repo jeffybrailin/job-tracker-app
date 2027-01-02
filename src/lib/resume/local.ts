@@ -1,6 +1,8 @@
 import type { ParsedResume } from "@/lib/types/database";
 
-const HEADINGS: Record<string, keyof ParsedResume> = {
+type Section = "summary" | "skills" | "experience" | "education" | "projects" | "certifications" | "achievements";
+
+const HEADINGS: Record<string, Section> = {
   summary: "summary", "professional summary": "summary", "career objective": "summary",
   objective: "summary", profile: "summary", "about me": "summary",
   skills: "skills", "technical skills": "skills", "core skills": "skills",
@@ -8,8 +10,10 @@ const HEADINGS: Record<string, keyof ParsedResume> = {
   employment: "experience", internships: "experience",
   education: "education", qualifications: "education", academics: "education",
   projects: "projects", "personal projects": "projects", "academic projects": "projects",
+  certifications: "certifications", certification: "certifications", licenses: "certifications",
+  achievements: "achievements", awards: "achievements",
 };
-const STOP = /^(?:certifications|awards|achievements|references|languages|interests|volunteering|publications|contact)(?::|$)/i;
+const STOP = /^(?:references|languages|interests|volunteering|publications|contact)(?::|$)/i;
 const BULLET = /^\s*[-–—•▪·*]\s*/u;
 
 function clean(value: string, max = 220) {
@@ -32,14 +36,27 @@ function blocks(lines: string[]) {
   return groups.slice(0, 12);
 }
 
+function labeledContact(text: string): ParsedResume["contact"] {
+  const emails = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) ?? [];
+  const phoneLine = text.split("\n").find((line) => /^phone\s*:/i.test(line.trim()));
+  const locationLine = text.split("\n").find((line) => /^(?:location|city)\s*:/i.test(line.trim()));
+  return {
+    email: emails.length === 1 ? emails[0].slice(0, 120) : "",
+    phone: phoneLine ? clean(phoneLine.split(":").slice(1).join(":"), 40) : "",
+    location: locationLine ? clean(locationLine.split(":").slice(1).join(":"), 120) : "",
+  };
+}
+
 /** Extract only plainly labeled sections, without inferring a name, company, or skills. */
 export function extractResumeLocally(raw: string): ParsedResume {
   const text = raw.normalize("NFKC").replace(/\r\n?/g, "\n").trim().slice(0, 24000);
   if (text.replace(/\s+/g, "").length < 25) {
     throw new Error("This PDF has very little readable text. Use a text-based PDF or add your details manually.");
   }
-  const sections = { summary: [], skills: [], experience: [], education: [], projects: [] } as Record<keyof ParsedResume, string[]>;
-  let section: keyof ParsedResume | null = null;
+  const sections: Record<Section, string[]> = {
+    summary: [], skills: [], experience: [], education: [], projects: [], certifications: [], achievements: [],
+  };
+  let section: Section | null = null;
   for (const line of text.split("\n")) {
     const normalized = line.trim();
     const colon = normalized.indexOf(":");
@@ -71,8 +88,11 @@ export function extractResumeLocally(raw: string): ParsedResume {
     }),
     education: blocks(sections.education).map(([degree, ...rest]) => ({ degree: clean(degree), institution: clean(rest.join(" ")), year: "" })),
     projects: blocks(sections.projects).map(([name, ...rest]) => ({ name: clean(name), tech_stack: [], description: clean(rest.join(" "), 1200) })),
+    certifications: sections.certifications.map((line) => clean(line, 160)).filter(Boolean).slice(0, 12),
+    achievements: sections.achievements.map((line) => clean(line, 240)).filter(Boolean).slice(0, 12),
+    contact: labeledContact(text),
   };
-  if (!out.summary && !out.skills.length && !out.experience.length && !out.education.length && !out.projects.length) {
+  if (!out.summary && !out.skills.length && !out.experience.length && !out.education.length && !out.projects.length && !out.certifications?.length && !out.achievements?.length) {
     throw new Error("No labeled resume sections were found. Use headings like Skills or Experience, or edit the resume cards manually.");
   }
   return out;

@@ -1,3 +1,4 @@
+import { assessCompatibility, type CompatibilityReport } from "./compatibility.ts";
 import type { GitHubData, ParsedResume, TailoredBullet } from "@/lib/types/database";
 
 const STOP = new Set([
@@ -19,6 +20,7 @@ export type AtsDraft = {
   missing_keywords: string[];
   tailored_summary: string;
   bullets: TailoredBullet[];
+  report: CompatibilityReport;
 };
 
 export function profileCorpus(resume: ParsedResume, github: GitHubData) {
@@ -29,26 +31,25 @@ export function profileCorpus(resume: ParsedResume, github: GitHubData) {
       .map((item) => `${item.role} ${item.company} ${item.highlights.join(" ")}`)
       .join(" "),
     resume.projects.map((item) => `${item.name} ${item.tech_stack.join(" ")} ${item.description}`).join(" "),
+    (resume.certifications ?? []).join(" "),
+    (resume.achievements ?? []).join(" "),
     github.repos.map((repo) => `${repo.name} ${repo.language ?? ""} ${repo.description}`).join(" "),
   ]
     .join(" ")
     .toLowerCase();
 }
 
-export function localAtsDraft(jd: string, resume: ParsedResume, github: GitHubData): AtsDraft {
+export function localAtsDraft(jd: string, resume: ParsedResume, github: GitHubData, role = ""): AtsDraft {
+  const report = assessCompatibility(jd, resume, role);
   const corpus = profileCorpus(resume, github);
   const wanted = keywords(jd);
   const present = new Set(corpus.match(/[a-z][a-z0-9+.#-]{1,}/g) ?? []);
-  const matched = wanted.filter((word) => present.has(word));
-  const missing = wanted.filter((word) => !present.has(word)).slice(0, 12);
-  const keyword = wanted.length === 0 ? 0 : Math.round((matched.length / wanted.length) * 100);
-  const experienceBase = resume.experience.some((row) => row.role.trim() || row.highlights.some((item) => item.trim())) ? 55 : 0;
-  const experience = Math.min(100, experienceBase + Math.min(30, matched.length * 4));
-  const proof = Math.min(
-    100,
-    (github.repos.length > 0 ? 45 : 0) + (resume.projects.length > 0 ? 25 : 0) + Math.min(30, matched.length * 3),
-  );
-  const ats = clamp(Math.round(keyword * 0.5 + experience * 0.3 + proof * 0.2));
+  const matched = report.matched.length ? report.matched : wanted.filter((word) => present.has(word));
+  const missing = report.missing.length ? report.missing : wanted.filter((word) => !present.has(word)).slice(0, 12);
+  const keyword = categoryScore(report, "required") ?? categoryScore(report, "preferred") ?? 0;
+  const experience = categoryScore(report, "experience") ?? 0;
+  const proof = categoryScore(report, "projects") ?? (github.repos.length > 0 ? 45 : 0);
+  const ats = corpus.trim() ? report.overall : 0;
   const supported = matched.slice(0, 6);
   const summaryBase = resume.summary.trim() || resume.experience[0]?.role || "Add a short summary that reflects your experience.";
   const tailored_summary = supported.length
@@ -69,7 +70,13 @@ export function localAtsDraft(jd: string, resume: ParsedResume, github: GitHubDa
     missing_keywords: missing,
     tailored_summary,
     bullets: bullets.slice(0, 6),
+    report,
   };
+}
+
+function categoryScore(report: CompatibilityReport, id: string) {
+  const score = report.categories.find((item) => item.id === id)?.score;
+  return score === null || score === undefined ? null : score;
 }
 
 export function keywords(text: string) {
