@@ -17,6 +17,9 @@ export default function MailAgentsPage() {
   return <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
     <PageHeader title="Email tracking" description="Recruitment emails and matching applications are tracked automatically." />
     <div className="mt-6 space-y-5">
+      <Suspense fallback={<p role="status" className="text-sm text-muted">Loading application counts…</p>}>
+        <ApplicationCounts />
+      </Suspense>
       <GmailConnection configuredHint={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)} />
       <Suspense fallback={<ConnectionSkeleton/>}><ConnectionStatus/></Suspense>
       <Suspense fallback={<EventsSkeleton/>}><RecentMail/></Suspense>
@@ -84,4 +87,30 @@ function EventsSkeleton() {
       <span className="sr-only" role="status">Loading recruitment updates</span>
     </section>
   </div>;
+}
+
+async function ApplicationCounts() {
+  const { supabase, user } = await requireUser();
+  const groups = [
+    { label: "Selected", statuses: ["offer"] },
+    { label: "Ongoing", statuses: ["applied", "assessment", "interview"] },
+    { label: "Rejected", statuses: ["rejected"] },
+  ] as const;
+  const counts = await Promise.all(groups.map(async ({ statuses }) => {
+    const { count, error } = await supabase.from("applications")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", user.id).in("status", [...statuses]);
+    return error ? null : count;
+  }));
+  return <section aria-label="Application outcomes" className="rounded-[10px] border border-rule bg-card p-4 sm:p-5">
+    <Link href="/dashboard/tracker" className="font-semibold text-ink hover:underline">All applications →</Link>
+    <dl className="mt-4 grid grid-cols-3 divide-x divide-rule">
+      {groups.map(({ label }, index) => <div key={label} className="text-center">
+        <dt className="text-xs font-medium text-muted sm:text-sm">{label}</dt>
+        <dd className="mt-1 text-2xl font-semibold tabular-nums text-ink">{counts[index] ?? "—"}</dd>
+      </div>)}
+    </dl>
+    <p className="mt-3 text-xs leading-5 text-muted">Selected includes offers. Ongoing includes submitted applications, assessments and interviews.</p>
+    {counts.includes(null) && <p role="status" className="text-xs text-muted">Some counts are unavailable.</p>}
+  </section>;
 }

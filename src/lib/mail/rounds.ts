@@ -171,7 +171,6 @@ function stamp(value?:string|null) {
 export function mailTiming(row: Omit<RoundEvent,"application_id"|"id"|"detected_company">) {
   const meta = row.agent_trace_json;
   const received = stamp(meta?.received_at);
-  const imported = stamp(row.created_at);
   const evidence = row.subject + "\n" + (row.raw_snippet ?? "");
   const meeting = ["assessment","interview"].includes(row.classified_stage);
   const rejected = row.classified_stage === "rejected" || storedRejection(row);
@@ -185,5 +184,5 @@ export function mailTiming(row: Omit<RoundEvent,"application_id"|"id"|"detected_
   else if (due) schedule = label+(meeting ? " scheduled" : "")+" · "+stamp(due)+(parsed.assumedIst ? " (IST assumed — verify)" : "");
   else if (parsed.date) schedule = label+" · "+parsed.date+" · Time not confirmed — check original email";
   else if (meeting && !rejected) schedule = "Schedule not confirmed — check original email";
-  return { received, imported, schedule, due };
+  return { received, schedule, due };
 }
