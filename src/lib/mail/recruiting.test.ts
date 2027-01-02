@@ -597,3 +597,18 @@ it("background sync freshness flags a missed trigger without claiming a message 
   assert.equal(backgroundSyncFreshness("2027-01-01T11:15:00Z", now), "recent");
   assert.equal(backgroundSyncFreshness("2027-01-01T11:14:00Z", now), "stale");
 });
+
+it("recognizes a negative decision after a past test and suppresses legacy schedule entries", () => {
+  const subject="DeltaX / Telephonic Interview Update";
+  const raw_snippet="Thanks for attending our online aptitude test and interview. You have not been selected for the next round.";
+  const decision=planRecruitingUpdate(subject+"\n"+raw_snippet, [], "campus@mg.deltax.com");
+  assert.equal(decision.company,"DeltaX");
+  assert.equal(decision.stage,"rejected");
+  assert.equal(decision.nextStatus,null);
+  for(const source of ["gmail_oauth","apps_script"]){
+    const old:RoundEvent={id:"old",subject,raw_snippet,application_id:null,detected_company:"Unknown company",
+      classified_stage:"assessment",created_at:new Date(now).toISOString(),deadline_at:null,agent_trace_json:{source,thread_id:"test"}};
+    assert.deepEqual(mailReminders([old], now),[]);
+    assert.equal(mailReminders([{...old,raw_snippet:"If you are not selected, please contact us."}],now).length,1);
+  }
+});

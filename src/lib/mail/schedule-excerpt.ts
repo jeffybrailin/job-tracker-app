@@ -56,3 +56,16 @@ export function safeRecruitingExcerpt(raw:string,limit=400) {
   if(timing.length||raw.length>24000)return clip(all.slice(0,limit-marker.length)+marker);
   return clip(all);
 }
+
+// Explicit outcomes outrank references to tests the candidate already attended.
+export function nonSelection(text: string) {
+  return /\b(?:you (?:have not been|haven't been|were not|weren't|are not|will not be)|your application (?:was not|has not been)) (?:selected|shortlisted)\b(?! yet)/i
+    .test(text.replace(/’/g, "'").replace(/\s+/g," ").replace(/\b(?:if|unless|whether|in case) (?:you|your application) /gi, "conditional "));
+}
+
+export function storedRejection(row: { subject: string; raw_snippet?: string | null; agent_trace_json?: unknown }) {
+  const meta = row.agent_trace_json;
+  return !!meta && typeof meta === "object" && "source" in meta &&
+    (meta.source === "gmail_oauth" || meta.source === "apps_script") &&
+    nonSelection(row.subject + "\n" + (row.raw_snippet ?? ""));
+}

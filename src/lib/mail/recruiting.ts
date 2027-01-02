@@ -1,3 +1,4 @@
+import { nonSelection } from "./schedule-excerpt.ts";
 import { cancelled, roundName } from "./rounds.ts";
 import { companiesMatch, emailStatusTransition, uniqueCompanyRoleMatch } from "../application-status.ts";
 import type { ApplicationStatus, MailStage } from "../types/database.ts";
@@ -128,6 +129,7 @@ const COMPANY = "[A-Z][A-Za-z0-9&'’\\-]{1,40}(?: [A-Z][A-Za-z0-9&'’\\-]{1,40
 
 export function classifyRecruiting(text: string): ClassifiedRecruiting | null {
   const lower = text.toLowerCase();
+  if (nonSelection(text)) return { category: "rejection", stage: "rejected", action: "No reply required.", confidence: RECRUITING_CONFIDENCE };
   const hits = RECRUITING_RULES.filter((rule) => rule.phrases.some((phrase) => lower.includes(phrase)));
   if (cancelled(text) && (hits.length || roundName(text))) {
     return { category: "reschedule", stage: "general_update", action: "Check the cancellation or new schedule in Gmail.", confidence: 60 };
@@ -148,6 +150,7 @@ export function classifyRecruiting(text: string): ClassifiedRecruiting | null {
 }
 
 const NAMED_EMPLOYERS = [
+  { company: "DeltaX", domains: ["deltax.com"], pattern: /\bDeltaX\b/i, fromSubject: true },
   { company: "IBM", domains: ["ibm.com"], pattern: /\bIBM\b/i, fromSubject: true },
   { company: "Capgemini", domains: ["capgemini.com", "joinsuperset.com"], pattern: /\bCapgemini\b/i, fromSubject: true },
   { company: "TCS", domains: ["tcs.com", "tcs.in"], pattern: /\bTCS\b|\bTata Consultancy Services\b/i, fromSubject: true },

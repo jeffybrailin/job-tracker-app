@@ -1,4 +1,4 @@
-import { validatedScheduleLink } from "./schedule-excerpt.ts";
+import { storedRejection, validatedScheduleLink } from "./schedule-excerpt.ts";
 
 const months = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
 const month = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
@@ -128,6 +128,11 @@ export function mailReminders(events:RoundEvent[],now:number) {
     if(thread&&stopped.has(thread))continue;
     const app=e.application_id||thread;
     if(app&&stopped.has(app))continue;
+    if(e.classified_stage==="rejected" || storedRejection(e)) {
+      if(thread) stopped.add(thread);
+      if(app) stopped.add(app);
+      continue;
+    }
     if(thread&&(meta.cancelled||meta.category==="reschedule"||["offer","rejected"].includes(e.classified_stage)))stopped.add(thread);
     if(app&&["offer","rejected"].includes(e.classified_stage))stopped.add(app);
     const round=meta.round||roundName(e.subject);

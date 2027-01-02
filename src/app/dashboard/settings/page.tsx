@@ -1,3 +1,4 @@
+import { storedRejection } from "@/lib/mail/schedule-excerpt";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { Suspense } from "react";
@@ -232,7 +233,7 @@ async function loadMailSetup(
     .maybeSingle();
   const { data: rows, error: pendingError } = await supabase
     .from("email_events")
-    .select("id, subject, detected_company, detected_role, classified_stage, agent_trace_json, created_at")
+    .select("id, subject, raw_snippet, detected_company, detected_role, classified_stage, agent_trace_json, created_at")
     .eq("user_id", userId)
     .is("application_id", null)
     .not("external_message_id", "is", null)
@@ -258,10 +259,10 @@ async function loadMailSetup(
     .limit(40);
   const pending = (rows ?? []).flatMap((row) => {
     const trace = row.agent_trace_json;
-    const category = trace && typeof trace === "object" && "category" in trace ? String(trace.category ?? "review") : "review";
+    const category = storedRejection(row) ? "rejection" : trace && typeof trace === "object" && "category" in trace ? String(trace.category ?? "review") : "review";
     const source = trace && typeof trace === "object" && "source" in trace ? trace.source : null;
     if (source !== "apps_script" && source !== "gmail_oauth") return [];
-    const stage = String(row.classified_stage || "general_update") as MailStage;
+    const stage = storedRejection(row) ? "rejected" : String(row.classified_stage || "general_update") as MailStage;
     return [{
       id: String(row.id),
       subject: String(row.subject || "Recruitment email"),
