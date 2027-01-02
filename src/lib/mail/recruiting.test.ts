@@ -622,3 +622,12 @@ it("recovers receipt labels for display without guessing from a shared sender", 
   assert.equal(receiptLabel({...receipt,sender:"campus@mg.deltax.com"}),"DeltaX");
   assert.equal(receiptLabel({...receipt,detected_company:"Acme"}),"Acme");
 });
+
+it("shows explicit receipt employers even on historical unknown rows", async () => {
+  const {receiptLabel,companyName}=await import("./recruiting.ts");
+  const row={subject:"Your application for Developer at Example Labs",detected_company:"UNKNOWN COMPANY "};
+  assert.equal(receiptLabel(row),"Example Labs");
+  assert.equal(receiptLabel({...row,subject:"Receipt",raw_snippet:"Your application was sent to Bright Labs."}),"Bright Labs");
+  assert.equal(companyName(" Unknown  Company "),"");
+  assert.equal(receiptLabel({...row,detected_company:"Confirmed Ltd"}),"Confirmed Ltd");
+});

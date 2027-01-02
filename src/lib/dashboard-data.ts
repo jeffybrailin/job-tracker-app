@@ -1,3 +1,5 @@
+import { receiptLabel, senderDomain } from "@/lib/mail/recruiting";
+import { storedRejection } from "@/lib/mail/schedule-excerpt";
 import { connection } from "next/server";
 import { cache } from "react";
 import { redirect } from "next/navigation";
@@ -459,7 +461,7 @@ export async function loadDesk(userId: string) {
     supabase
       .from("email_events")
       .select(
-        "id, application_id, agent_trace_json, subject, detected_company, detected_role, classified_stage, action_required, deadline_at, confidence_score, created_at",
+        "id, application_id, agent_trace_json, subject, sender, raw_snippet, detected_company, detected_role, classified_stage, action_required, deadline_at, confidence_score, created_at",
       )
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
@@ -509,7 +511,7 @@ export async function loadDesk(userId: string) {
   for (const row of events.data ?? []) {
     if (row.application_id && !companyByApp.has(row.application_id)) {
       companyByApp.set(row.application_id, {
-        company: row.detected_company,
+        company: receiptLabel(row),
         role: row.detected_role,
       });
     }
@@ -540,10 +542,10 @@ export async function loadDesk(userId: string) {
     id: row.id,
     fromGmail: ["apps_script","gmail_oauth"].includes(row.agent_trace_json?.source??""),
     subject: row.subject,
-    company: row.detected_company,
+    company: receiptLabel(row) || senderDomain(row.sender) || "Company not confirmed",
     role: row.detected_role,
-    stage: row.classified_stage,
-    action: row.action_required,
+    stage: storedRejection(row) ? "rejected" : row.classified_stage,
+    action: storedRejection(row) ? "No reply required." : row.action_required,
     deadline: row.deadline_at,
     confidence: row.confidence_score,
     created_at: row.created_at,

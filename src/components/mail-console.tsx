@@ -1,3 +1,4 @@
+import { ReceiptCompany } from "./receipt-company";
 import Link from "next/link";
 import { Mail } from "lucide-react";
 import type { MailRow } from "@/lib/dashboard-data";
@@ -24,12 +25,14 @@ export function MailConsole({events,now}:{events:(MailRow & {senderHost?:string}
           <p className="mt-1 text-sm text-muted">New application receipts, assessments and interviews appear automatically after a mailbox sync.</p></div>
       </div>:<ul className="mt-3 divide-y divide-rule">
         {events.map(event=>{
-          const unknown=!event.company||event.company==="Unknown company";
+          const unknown=!event.company||/^unknown(?: company)?$/i.test(event.company.trim());
           const uncertain=unknown||!event.applicationId||event.confidence<80;
           return <li key={event.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0 [overflow-wrap:anywhere]"><p className="text-sm font-medium text-ink">{unknown ? event.subject || "Company not confirmed" : event.company}{event.role?" · "+event.role:""}</p>
+            <div className="min-w-0 [overflow-wrap:anywhere]"><p className="text-sm font-medium text-ink">{unknown ? (event.subject && !/^unknown(?: company)?$/i.test(event.subject.trim()) ? event.subject : "Recruitment email") : event.company}{event.role?" · "+event.role:""}</p>
               <p className="mt-1 text-sm text-muted">{unknown ? (event.action ? event.action + " · " : "") + "Company not confirmed" + (event.senderHost ? " · From " + event.senderHost : "") : event.action||event.subject}</p>
-              <p className="mt-1 text-xs text-muted">{new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"}).format(new Date(event.created_at))}</p></div>
+              <p className="mt-1 text-xs text-muted">{new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"}).format(new Date(event.created_at))} IST</p>
+              {unknown && event.fromGmail && <ReceiptCompany id={event.id} />}
+            </div>
             <div className="shrink-0 text-[13px] text-muted sm:text-right"><p>{uncertain?"Needs review":event.stage}</p>
               {event.deadline&&<p>{event.fromGmail?"Mail time":"Due"} · {new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"}).format(new Date(event.deadline))} IST</p>}
             </div>

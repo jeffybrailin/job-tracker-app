@@ -376,17 +376,25 @@ function cleanLabel(value: string) {
 }
 
 // Display-only recovery for historical imports. Never change matching or application status.
+export function companyName(value?: string|null) {
+  const name = value?.replace(/\s+/g, " ").trim() ?? "";
+  return /^(?:unknown(?: company)?|n\/a|not specified|company not confirmed)$/i.test(name) ? "" : name;
+}
+
 export function receiptLabel(row: {
   detected_company?: string|null; sender?: string|null; subject: string; raw_snippet?: string|null;
 }) {
-  const saved = row.detected_company?.trim();
+  const saved = companyName(row.detected_company);
   if (saved && saved !== "Unknown company") return saved;
   const text = row.subject + "\n" + (row.raw_snippet ?? "");
   const sender = row.sender ?? "";
   const identity = extractExplicitIdentity(text, sender);
-  if (identity.company && identity.company !== "Unknown company") return identity.company;
+  if (companyName(identity.company)) return identity.company;
+  // Some job boards put the employer after the job title or in a receipt line.
+  const explicit = text.match(/\b(?:your application (?:was |has been )?(?:submitted|sent|forwarded) to|thank you for (?:your interest in|applying to)|your application for [^\n]{2,90}? at)\s+([^\n!?|]{2,70}?)(?=\s+(?:for|as|has been|was received)\b|[.!|]|\n|$)/i)?.[1]?.trim();
+  if (explicit && companyName(explicit) && /^[A-Z0-9][\w&'’.-]*(?: [A-Z0-9][\w&'’.-]*){0,4}$/.test(explicit)) return explicit;
   const label = row.subject.match(/^(?:thank you for applying (?:at|to)|your application (?:to|at)|application (?:submitted to|received by))\s+(.+?)(?:\s+(?:for|as)\s+|\s+[-–|]\s+|[!.]?$)/i)?.[1]?.trim();
-  if (label && /^[A-Z0-9][\w&'’.-]*(?: [A-Z0-9][\w&'’.-]*){0,4}$/.test(label)) return label;
+  if (label && companyName(label) && /^[A-Z0-9][\w&'’.-]*(?: [A-Z0-9][\w&'’.-]*){0,4}$/.test(label)) return label;
   return "";
 }
 

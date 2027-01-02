@@ -54,7 +54,7 @@ async function RecentMail() {
   if(error)return <section role="status" className="rounded-[10px] border border-rule bg-card p-5 text-sm text-muted">Recruitment updates are temporarily unavailable. Please refresh shortly.</section>;
   const events:MailRow[]=(data??[]).map(row=>({
     id:row.id,fromGmail:["apps_script","gmail_oauth"].includes(row.agent_trace_json?.source??""),
-    subject:row.subject,company:receiptLabel(row)||"Unknown company",senderHost:senderDomain(row.sender),role:row.detected_role,stage:storedRejection(row)?"rejected":row.classified_stage,
+    subject:row.subject,company:receiptLabel(row),senderHost:senderDomain(row.sender),role:row.detected_role,stage:storedRejection(row)?"rejected":row.classified_stage,
     action:storedRejection(row)?"No reply required.":row.action_required,deadline:storedRejection(row)?null:row.deadline_at,confidence:row.confidence_score,created_at:row.agent_trace_json?.received_at??row.created_at,applicationId:row.application_id,
   }));
   events.sort((a,b)=>b.created_at.localeCompare(a.created_at));
