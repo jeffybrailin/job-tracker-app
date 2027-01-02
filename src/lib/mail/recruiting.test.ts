@@ -612,3 +612,13 @@ it("recognizes a negative decision after a past test and suppresses legacy sched
     assert.equal(mailReminders([{...old,raw_snippet:"If you are not selected, please contact us."}],now).length,1);
   }
 });
+
+it("recovers receipt labels for display without guessing from a shared sender", async () => {
+  const {receiptLabel,senderDomain} = await import("./recruiting.ts");
+  const receipt = {subject:"Application received", sender:"jobs@example.org", detected_company:"Unknown company"};
+  assert.equal(receiptLabel(receipt),"");
+  assert.equal(senderDomain(receipt.sender),"example.org");
+  assert.equal(receiptLabel({...receipt,subject:"Your application at Example Labs for Software Engineer"}),"Example Labs");
+  assert.equal(receiptLabel({...receipt,sender:"campus@mg.deltax.com"}),"DeltaX");
+  assert.equal(receiptLabel({...receipt,detected_company:"Acme"}),"Acme");
+});

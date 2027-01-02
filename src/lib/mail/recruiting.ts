@@ -374,3 +374,22 @@ function cleanLabel(value: string) {
   }
   return cleaned;
 }
+
+// Display-only recovery for historical imports. Never change matching or application status.
+export function receiptLabel(row: {
+  detected_company?: string|null; sender?: string|null; subject: string; raw_snippet?: string|null;
+}) {
+  const saved = row.detected_company?.trim();
+  if (saved && saved !== "Unknown company") return saved;
+  const text = row.subject + "\n" + (row.raw_snippet ?? "");
+  const sender = row.sender ?? "";
+  const identity = extractExplicitIdentity(text, sender);
+  if (identity.company && identity.company !== "Unknown company") return identity.company;
+  const label = row.subject.match(/^(?:thank you for applying (?:at|to)|your application (?:to|at)|application (?:submitted to|received by))\s+(.+?)(?:\s+(?:for|as)\s+|\s+[-–|]\s+|[!.]?$)/i)?.[1]?.trim();
+  if (label && /^[A-Z0-9][\w&'’.-]*(?: [A-Z0-9][\w&'’.-]*){0,4}$/.test(label)) return label;
+  return "";
+}
+
+export function senderDomain(sender?: string|null) {
+  return sender?.match(/@([a-z0-9.-]+\.[a-z]{2,})>?$/i)?.[1]?.toLowerCase() ?? "";
+}

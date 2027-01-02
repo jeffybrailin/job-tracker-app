@@ -1,3 +1,4 @@
+import { receiptLabel, senderDomain } from "@/lib/mail/recruiting";
 import { storedRejection } from "@/lib/mail/schedule-excerpt";
 import Link from "next/link";
 import { headers } from "next/headers";
@@ -233,7 +234,7 @@ async function loadMailSetup(
     .maybeSingle();
   const { data: rows, error: pendingError } = await supabase
     .from("email_events")
-    .select("id, subject, raw_snippet, detected_company, detected_role, classified_stage, agent_trace_json, created_at")
+    .select("id, subject, sender, raw_snippet, detected_company, detected_role, classified_stage, agent_trace_json, created_at")
     .eq("user_id", userId)
     .is("application_id", null)
     .not("external_message_id", "is", null)
@@ -266,7 +267,7 @@ async function loadMailSetup(
     return [{
       id: String(row.id),
       subject: String(row.subject || "Recruitment email"),
-      company: String(row.detected_company || "Unknown company"),
+      company: receiptLabel(row) || (senderDomain(row.sender) ? "From " + senderDomain(row.sender) : "Company not confirmed"),
       role: String(row.detected_role || "Role not stated"),
       proposedStatus: PROPOSED_STATUS_LABEL[stage] ?? "Ambiguous recruitment update",
       category,

@@ -1,3 +1,4 @@
+import { receiptLabel, senderDomain } from "@/lib/mail/recruiting";
 import { Suspense } from "react";
 import Link from "next/link";
 import { ApplicationsManager, type ManagedApplication } from "@/components/applications-manager";
@@ -94,7 +95,7 @@ async function Tracker() {
 async function DetectedSubmissions() {
   const {supabase,user}=await requireUser();
   const {data,error}=await supabase.from("email_events")
-    .select("id,subject,detected_company,detected_role,classified_stage,confidence_score,created_at,agent_trace_json")
+    .select("id,subject,sender,raw_snippet,detected_company,detected_role,classified_stage,confidence_score,created_at,agent_trace_json")
     .eq("user_id",user.id).is("application_id",null)
     .in("agent_trace_json->>source",["apps_script","gmail_oauth"]).order("created_at",{ascending:false}).limit(50);
   if(error||!data?.length)return null;
@@ -132,11 +133,11 @@ async function DetectedSubmissions() {
       <p className="mt-1 text-sm text-muted">These messages are not confirmed applications. Nothing here changes an application status.</p>
       <ul className="mt-3 divide-y divide-rule">
         {review.map(row=>{
-          const company=row.detected_company?.trim();
+          const company=receiptLabel(row);
           const known=company&&company!=="Unknown company";
           const role=row.detected_role?.trim();
           return <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-            <div className="min-w-0"><p className="font-medium text-ink">{known?company:"Company not confirmed"} · {role||"Role not confirmed"}</p><p className="mt-1 text-xs text-muted">{row.subject}</p></div>
+            <div className="min-w-0"><p className="font-medium text-ink">{known?company:senderDomain(row.sender)?"From "+senderDomain(row.sender):"Company not confirmed"} · {role||"Role not confirmed"}</p><p className="mt-1 text-xs text-muted">{row.subject}</p></div>
             <span className="rounded bg-surface px-2 py-1 text-xs font-medium text-muted">Needs review</span>
           </li>;
         })}

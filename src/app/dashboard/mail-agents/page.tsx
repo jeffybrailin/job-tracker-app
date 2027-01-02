@@ -1,3 +1,4 @@
+import { receiptLabel, senderDomain } from "@/lib/mail/recruiting";
 import { storedRejection } from "@/lib/mail/schedule-excerpt";
 import { backgroundSyncFreshness } from "@/lib/mail/sync-health";
 import { Suspense } from "react";
@@ -46,14 +47,14 @@ async function RecentMail() {
   const {supabase,user}=await requireUser();
   const [{data,error},now]=await Promise.all([
     supabase.from("email_events")
-      .select("id,application_id,agent_trace_json,subject,raw_snippet,detected_company,detected_role,classified_stage,action_required,deadline_at,confidence_score,created_at")
+      .select("id,application_id,agent_trace_json,subject,sender,raw_snippet,detected_company,detected_role,classified_stage,action_required,deadline_at,confidence_score,created_at")
       .eq("user_id",user.id).order("created_at",{ascending:false}).limit(50),
     requestTime(),
   ]);
   if(error)return <section role="status" className="rounded-[10px] border border-rule bg-card p-5 text-sm text-muted">Recruitment updates are temporarily unavailable. Please refresh shortly.</section>;
   const events:MailRow[]=(data??[]).map(row=>({
     id:row.id,fromGmail:["apps_script","gmail_oauth"].includes(row.agent_trace_json?.source??""),
-    subject:row.subject,company:row.detected_company,role:row.detected_role,stage:storedRejection(row)?"rejected":row.classified_stage,
+    subject:row.subject,company:receiptLabel(row)||"Unknown company",senderHost:senderDomain(row.sender),role:row.detected_role,stage:storedRejection(row)?"rejected":row.classified_stage,
     action:storedRejection(row)?"No reply required.":row.action_required,deadline:storedRejection(row)?null:row.deadline_at,confidence:row.confidence_score,created_at:row.agent_trace_json?.received_at??row.created_at,applicationId:row.application_id,
   }));
   events.sort((a,b)=>b.created_at.localeCompare(a.created_at));

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Mail } from "lucide-react";
 import type { MailRow } from "@/lib/dashboard-data";
 
-export function MailConsole({events,now}:{events:MailRow[];now:number}) {
+export function MailConsole({events,now}:{events:(MailRow & {senderHost?:string})[];now:number}) {
   const linked=new Set(events.flatMap(event=>event.applicationId?[event.applicationId]:[]));
   const deadlines=events.filter(event=>event.deadline&&new Date(event.deadline).getTime()>=now);
   const review=events.filter(event=>!event.applicationId||event.confidence<80);
@@ -24,11 +24,12 @@ export function MailConsole({events,now}:{events:MailRow[];now:number}) {
           <p className="mt-1 text-sm text-muted">New application receipts, assessments and interviews appear automatically after a mailbox sync.</p></div>
       </div>:<ul className="mt-3 divide-y divide-rule">
         {events.map(event=>{
-          const uncertain=!event.applicationId||event.confidence<80;
+          const unknown=!event.company||event.company==="Unknown company";
+          const uncertain=unknown||!event.applicationId||event.confidence<80;
           return <li key={event.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0 [overflow-wrap:anywhere]"><p className="text-sm font-medium text-ink">{event.company||"Unknown company"}{event.role?" · "+event.role:""}</p>
-              <p className="mt-1 text-sm text-muted">{event.action||event.subject}</p>
-              <p className="mt-1 text-xs text-muted">{new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeZone:"Asia/Kolkata"}).format(new Date(event.created_at))}</p></div>
+            <div className="min-w-0 [overflow-wrap:anywhere]"><p className="text-sm font-medium text-ink">{unknown ? event.subject || "Company not confirmed" : event.company}{event.role?" · "+event.role:""}</p>
+              <p className="mt-1 text-sm text-muted">{unknown ? (event.action ? event.action + " · " : "") + "Company not confirmed" + (event.senderHost ? " · From " + event.senderHost : "") : event.action||event.subject}</p>
+              <p className="mt-1 text-xs text-muted">{new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"}).format(new Date(event.created_at))}</p></div>
             <div className="shrink-0 text-[13px] text-muted sm:text-right"><p>{uncertain?"Needs review":event.stage}</p>
               {event.deadline&&<p>{event.fromGmail?"Mail time":"Due"} · {new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"}).format(new Date(event.deadline))} IST</p>}
             </div>
