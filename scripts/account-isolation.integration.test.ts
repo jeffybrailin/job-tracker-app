@@ -242,6 +242,32 @@ async function main() {
   await expectDenied(reader, USER_A, "select public.enqueue_reminder_delivery($1, 'x', 'x', now(), 'UTC', 'delivery:x')", [USER_A]);
   await expectDenied(reader, USER_B, "delete from public.reminder_deliveries where user_id = $1", [USER_A]);
 
+  // Provider request budget is shared across serverless instances, not just a
+  // process-local counter. Multiple simultaneous reservations must not overrun it.
+  await expectDenied(reader, USER_A, "select public.reserve_ai_attempt($1)", [USER_A]);
+  await expectDenied(reader, USER_A, "select * from public.ai_account_daily_budget");
+  await expectDenied(reader, USER_A, "update public.ai_daily_budget set attempts=0");
+  const reserve = async (user: string) => {
+    const worker = new Client({ connectionString: isolation.toString() });
+    await worker.connect();
+    try {
+      await worker.query("set role service_role");
+      const result = await worker.query("select public.reserve_ai_attempt($1) as allowed", [user]);
+      return result.rows[0].allowed === true;
+    } finally { await worker.end(); }
+  };
+  const burst = await Promise.all(Array.from({length: 15}, () => reserve(USER_A)));
+  assert.equal(burst.filter(Boolean).length, 12);
+  assert.equal(await reserve(USER_A), false);
+  assert.equal(await reserve(USER_B), true, "Independent user quota remains available");
+  // Seed the global boundary in this synthetic fixture, then race for the final slot.
+  await admin.query("update public.ai_daily_budget set attempts=119");
+  const last = await Promise.all([reserve(USER_B), reserve(USER_B)]);
+  assert.equal(last.filter(Boolean).length, 1, "Global daily budget permits exactly one final reservation");
+  assert.equal(await reserve(USER_B), false);
+  const budget = await admin.query("select attempts from public.ai_daily_budget");
+  assert.equal(budget.rows[0].attempts, 120);
+  console.log("ai-budget ok concurrent=pass per_user=12 global=120");
   const anon = new Client({ connectionString: isolation.toString() });
   await anon.connect();
   await anon.query("set role anon");
@@ -257,7 +283,7 @@ async function main() {
   }
   // Only a disposable account. Hard deletion must cascade without touching the other owner or shared jobs.
   await admin.query("delete from auth.users where id = $1", [USER_A]);
-  for (const table of ["profiles","applications","application_status_events","ats_analyses","email_events","mail_integrations","organization_follows","reminder_deliveries","reminder_delivery_events","reminder_email_preferences"]) {
+  for (const table of ["profiles","applications","application_status_events","ats_analyses","email_events","mail_integrations","organization_follows","reminder_deliveries","reminder_delivery_events","reminder_email_preferences","ai_account_daily_budget"]) {
     const remaining = await admin.query(`select count(*)::int as count from public.${table} where user_id = $1`, [USER_A]);
     assert.equal(remaining.rows[0].count, 0, table);
   }

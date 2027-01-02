@@ -169,7 +169,7 @@ function MatchCalculation({ job, profile, now }: { job: Job; profile: StudentPro
           {score.calculation.map((line) => <li key={line.label}>{line.label}: {line.matched}% of its {line.weight}-point share. {line.detail}</li>)}
         </ul>
       ) : null}
-      <p>{score.missing.length ? `Missing stated skills: ${score.missing.join(", ")}.` : "No missing required skill is stored."}</p>
+      <p>{score.missing.length ? `Required skills not listed in your profile: ${score.missing.join(", ")}.` : "No missing required skill is stored."}</p>
       {score.reasons.map((reason) => <p key={reason}>{reason}</p>)}
       <p>{job.application_deadline ? `Deadline ${job.application_deadline.slice(0, 10)}.` : "No deadline is stored."}</p>
     </Section>
@@ -199,7 +199,7 @@ function Fit({
     <Section title="Fit">
       <p>{match.percent === null ? "No match percentage." : `Skill overlap ${match.percent}%.`}</p>
       <p>{match.matchedSkills.length ? `Matching stated skills: ${match.matchedSkills.join(", ")}.` : "No stated required skill matched."}</p>
-      <p>{match.missingSkills.length ? `Missing stated skills: ${match.missingSkills.join(", ")}.` : "No missing required skill is stored."}</p>
+      <p>{match.missingSkills.length ? `Required skills not listed in your profile: ${match.missingSkills.join(", ")}.` : "No missing required skill is stored."}</p>
       {match.notes.map((note) => <p key={note}>{note}</p>)}
     </Section>
   );

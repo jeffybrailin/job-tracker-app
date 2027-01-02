@@ -1,4 +1,4 @@
-import { generate, providerOrder } from "../ai-provider.ts";
+import { generate, providerOrder, type AuthorizeAiAttempt } from "../ai-provider.ts";
 import type { ParsedResume } from "@/lib/types/database";
 import { parseResume } from "../records.ts";
 import { extractResumeLocally } from "./local.ts";
@@ -18,7 +18,7 @@ const PROMPT = `Extract a resume into JSON with this exact shape and no extra ke
 }
 Use empty strings and empty arrays when a field is missing. Extract contact, certifications and achievements verbatim; never invent details. headline should be a single line such as the current role and company.`;
 
-export async function parseResumeText(text: string, consent: boolean, choice: unknown): Promise<{
+export async function parseResumeText(text: string, consent: boolean, choice: unknown, authorizeAttempt: AuthorizeAiAttempt): Promise<{
   provider: string;
   resume: ParsedResume;
   fullName: string;
@@ -58,7 +58,7 @@ export async function parseResumeText(text: string, consent: boolean, choice: un
       fullName: typeof parsed.full_name === "string" ? parsed.full_name.trim() : "",
       headline: typeof parsed.headline === "string" ? parsed.headline.trim() : "",
     };
-  });
+  }, authorizeAttempt);
   if (!result) throw new Error("AI extraction unavailable.");
   return { ...result.value, provider: result.provider };
 }

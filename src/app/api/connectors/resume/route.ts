@@ -8,6 +8,7 @@ import { parseResume } from "@/lib/records";
 import { createClient } from "@/lib/supabase/server";
 import { docxToText } from "@/lib/resume/docx";
 import { extractResumeLocally } from "@/lib/resume/local";
+import { aiAttemptBudget } from "@/lib/ai-budget";
 import { parseResumeText } from "@/lib/resume/extract";
 import { RESUME_REQUEST_LIMIT, resumeFileProblem } from "@/lib/resume/upload-policy";
 
@@ -88,7 +89,7 @@ export async function POST(request: Request) {
   let method: "local" | "ai" = "local";
   if (form?.get("ai_consent") === "yes" && (process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY)) {
     try {
-      const extracted = await parseResumeText(raw, true, form.get("ai_provider") ?? undefined);
+      const extracted = await parseResumeText(raw, true, form.get("ai_provider") ?? undefined, aiAttemptBudget(user.id));
       resume = extracted.resume;
       provider = extracted.provider;
       method = "ai";

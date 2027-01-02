@@ -2,10 +2,12 @@ import {parseResumeText} from "./resume/extract.ts";
 import {geminiJson} from "./gemini.ts";
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {generate, providerOrder} from "./ai-provider.ts";
+import {generate as guardedGenerate, providerOrder} from "./ai-provider.ts";
 import {groundedEdit} from "./ats/tailoring.ts";
 import {acceptCopilotRewrite} from "./career-platform.ts";
 
+const allow = async () => true;
+const generate = <T>(providers: Parameters<typeof guardedGenerate>[0], instruction: string, source: string, validate: (value: Record<string, unknown>) => T | null, ...rest: Parameters<typeof guardedGenerate<T>> extends [unknown,unknown,unknown,unknown,unknown,...infer R] ? R : never) => guardedGenerate(providers,instruction,source,validate,allow,...rest);
 const keys = {GEMINI_API_KEY:"test-google", GROQ_API_KEY:"test-groq"};
 const both = providerOrder(true, "both", "configured");
 const accept = (data: Record<string,unknown>) => data.ok === true ? "valid" : null;
@@ -93,12 +95,12 @@ test("resume import validates structure and email never crosses to Groq", async 
       groq({summary:"Test",skills:["SQL"],projects:[],education:[],experience:[]});
   });
   const sample = "Synthetic candidate with SQL and database experience.";
-  await assert.rejects(parseResumeText(sample,false,"both"));
+  await assert.rejects(parseResumeText(sample,false,"both",allow));
   assert.equal(hosts.length,0);
-  const result = await parseResumeText(sample,true,"both");
+  const result = await parseResumeText(sample,true,"both",allow);
   assert.equal(result.provider,"groq");
   assert.deepEqual(result.resume.skills,["SQL"]);
-  assert.equal((await geminiJson("classify","synthetic message"))?.unrelated,true);
+  assert.equal((await geminiJson("classify","synthetic message",allow))?.unrelated,true);
   assert.deepEqual(hosts,["generativelanguage.googleapis.com","api.groq.com","generativelanguage.googleapis.com"]);
 });
 
@@ -114,7 +116,7 @@ test("AI import preserves Resume Studio contact, certification and achievement e
     contact: {email: "incorrect@example.invalid", phone: "", location: ""}
   }));
   const sample = "Synthetic developer\nEmail: candidate@example.invalid\nPhone: 12345\nSkills: SQL\nCertifications: SQL Fundamentals\nAchievements: College coding contest";
-  const result = await parseResumeText(sample, true, "groq");
+  const result = await parseResumeText(sample, true, "groq",allow);
   assert.equal(result.resume.contact?.email, "candidate@example.invalid");
   assert.equal(result.resume.contact?.phone, "12345");
   assert.deepEqual(result.resume.certifications, ["SQL Fundamentals"]);
@@ -132,4 +134,17 @@ test("Groq coach requests strict paragraphs and still rejects unsupported claims
       }, undefined, "career-notes");
     assert.equal(result?.provider, line === "Practice SQL." ? "groq" : undefined);
   }
+});
+
+
+test("durable AI budget denies unavailable quota and counts each fallback attempt", async () => {
+  let calls = 0;
+  let reservations = 0;
+  const send = async () => { calls++; return new Response("", {status:429}); };
+  assert.equal(await guardedGenerate(both,"edit","test",accept,async () => false, keys,send),null);
+  assert.equal(await guardedGenerate(both,"edit","test",accept,async () => {throw new Error("offline");}, keys,send),null);
+  assert.equal(calls,0);
+  assert.equal(await guardedGenerate(both,"edit","test",accept,async () => ++reservations === 1, keys,send),null);
+  assert.equal(reservations,2);
+  assert.equal(calls,1);
 });

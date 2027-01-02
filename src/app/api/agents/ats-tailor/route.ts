@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { isSameOrigin } from "@/lib/request-policy";
 import { asBullets, localAtsDraft, profileCorpus } from "@/lib/ats/score";
 import { groundedEdit, targetTerms } from "@/lib/ats/tailoring";
+import { aiAttemptBudget } from "@/lib/ai-budget";
 import { generate, providerOrder } from "@/lib/ai-provider";
 import { rememberResume, resumeHasContent } from "@/lib/career-platform";
 import { normalizeTarget, rememberExternalJob } from "@/lib/career/intelligence";
@@ -156,6 +157,7 @@ Leave absent summary empty.`,
             ? parsed.tailored_summary.trim() : summary;
           return bullets.length || intro !== summary ? {intro, bullets} : null;
         },
+        aiAttemptBudget(user.id),
       );
       if (result) {
         model = result.model;

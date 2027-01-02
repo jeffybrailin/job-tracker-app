@@ -9,14 +9,13 @@ eligibility and public Gmail approval remain separate gates.
 - Production PR #19 corrects recruitment mail received-date ordering. The hosted
   dashboard showed IBM and Capgemini receipts. It did not invent application
   stages or mark any application submitted.
-- Both 20261230120000 and 20270101220000 were present in hosted migration history.
+- 20261230120000, 20270101220000 and 20270102133000 were verified in hosted migration history.
   All 21 public tables had RLS enabled. Supabase's Security Advisor showed zero
-  errors and three warnings; two concerned the platform's event-trigger function.
-- The proposed 20270102133000 migration only revokes direct EXECUTE from
+  errors and one remaining plan-limited leaked-password warning after PR #20.
+- The applied 20270102133000 migration only revokes direct EXECUTE from
   PUBLIC, anon and authenticated on the existing function. The enabled
-  ensure_rls event trigger remains installed. Do not run it until reviewed
-  and approved. The test suite verifies that auto-RLS still fires in a
-  disposable Postgres fixture. The third warning (leaked-password protection)
+  ensure_rls event trigger remains installed. Do not reapply. The test suite verifies that auto-RLS still fires in a
+  disposable Postgres fixture. The remaining warning (leaked-password protection)
   [requires Pro](https://supabase.com/docs/guides/auth/password-security); keep
   the existing passwordless sign-in and do not enable billing.
 - Google provider is disabled; GitHub and email are enabled. The PR #18
@@ -95,11 +94,24 @@ a backup or restore of the hosted project; that remains the owner's gate.
 - [ ] New non-team user Google signup and existing login both tested on preview.
 - [ ] PR #18 reviewed on current main; run CI before production merge.
 - [ ] Actual configured Gemini/Groq smoke tests on fictional data with consent.
-- [ ] Review and apply only the approved RLS-trigger migration, re-run advisors.
-- [ ] Private backup and isolated restore verified; no production resets.
+- [x] RLS-trigger migration applied; hosted function ACL and advisors verified.
+- [x] Synthetic recovery drill passed in CI (13 initial tables, 21 RLS flags, 42 policies).
+- [ ] Private hosted backup and isolated restore verified; no production resets.
 - [ ] Verified SMTP and outbound reminder provider or keep email delivery off.
 - [ ] Public Gmail OAuth verification/assessment where required; existing
   consented Apps Script path remains private/user-owned.
 - [ ] Confirm hosting plan is permitted for launch use and quotas/monitoring;
   Vercel Hobby is personal/non-commercial.
-- [ ] Deploy reviewed commit, verify public/owner pages and rollback candidate.
+- [x] PR #21 deployed; public homepage and readiness checked.
+- [ ] Verify final launch release and rollback candidate.
+
+## Shared AI provider capacity
+
+Each opted-in provider attempt reserves a slot from the database before sending
+content. Daily UTC limits: 12 attempts per account and 120 across Grow Track.
+Fallback provider calls count separately; unavailable quota storage or exhaustion
+uses local analysis instead. No request content or credentials are stored in
+the counters; per-account rows cascade on account deletion. Active counter
+cleanup drops days older than seven days. Keep provider billing disabled and
+verify current free quotas separately: a request ceiling is not a billing guarantee.
+Apply the additive budget migration before deploying the guarded provider routes.
