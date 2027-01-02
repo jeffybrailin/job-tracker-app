@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { assessCompatibility, compareVersions, recommendResume } from "./compatibility.ts";
+import { jobRequirements, assessCompatibility, compareVersions, recommendResume } from "./compatibility.ts";
 import { compareTargets, interviewPrompts, listedCompanies, normalizeTarget, rememberExternalJob, skillRoadmap } from "../career/intelligence.ts";
 import { sanitizeDocumentText } from "../resume/plain-text.ts";
 import { extractResumeLocally } from "../resume/local.ts";
@@ -139,4 +139,19 @@ describe("resume sections", () => {
     assert.equal(parsed.contact?.location, "Chennai");
     assert.equal(parsed.skills.includes("Tamil"), false);
   });
+});
+
+it("separates required and preferred skills in pasted paragraphs", () => {
+  const rows = jobRequirements("Required skills: Python, FastAPI, PostgreSQL and REST APIs. Build and test backend services for a forecasting platform. Preferred skills: Redis and Kubernetes.");
+  assert.deepEqual(rows.map(r => [r.term, r.priority]), [
+    ["python", "required"], ["fastapi", "required"], ["postgresql", "required"],
+    ["restapi", "required"], ["redis", "preferred"], ["kubernetes", "preferred"],
+  ]);
+  assert.equal(rows.at(-1)?.evidence, "Preferred skills: Redis and Kubernetes.");
+});
+
+it("keeps dotted names and requirements beyond the evidence preview", () => {
+  const rows = jobRequirements("Required: Node.js, Next.js; Preferred: " + "team ".repeat(70) + "Docker.");
+  assert.deepEqual(rows.map(r => r.term), ["node.js", "next.js", "docker"]);
+  assert.equal(rows.at(-1)?.priority, "preferred");
 });
