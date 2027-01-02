@@ -74,6 +74,47 @@ test("sign in, save career setup, revisit preferences, and import a PDF", async 
   await expect(page.getByText("The comparison did not finish.", { exact: false })).toHaveCount(0);
 });
 
+test("Resume Studio preserves external job data and explicit provider consent", async ({ page }) => {
+  await test.step("Sign in and open Resume Studio", async () => {
+    await signIn(page);
+    await page.goto("/dashboard/ats-studio");
+  });
+  await page.getByLabel("Resume file", { exact: true }).setInputFiles({
+    name: "fixture-resume.pdf", mimeType: "application/pdf", buffer: resumePdf(),
+  });
+  await page.getByRole("button", { name: "Import resume" }).click();
+  await expect(page.getByText("Resume imported.", { exact: false })).toBeVisible();
+  const consent = page.getByRole("checkbox", { name: /Allow AI tailoring/ });
+  await expect(consent).not.toBeChecked();
+  await expect(page.getByRole("combobox", { name: "AI provider" })).toHaveCount(0);
+  await page.getByLabel("Company source").selectOption("other");
+  await page.getByRole("textbox", { name: "Company", exact: true }).fill("Integration Fixture");
+  await page.getByRole("textbox", { name: "Role", exact: true }).fill("Platform Engineer");
+  await page.getByRole("textbox", { name: "Location", exact: true }).fill("Bengaluru");
+  await page.getByRole("textbox", { name: "Job description", exact: true }).fill(
+    "Build reliable platform services using Python and SQL. Implement tests and monitor performance.",
+  );
+  await consent.check();
+  await page.getByRole("combobox", { name: "AI provider" }).selectOption("both");
+  const outgoing = page.waitForRequest(request => request.url().endsWith("/api/agents/ats-tailor") && request.method() === "POST", { timeout: 20000 });
+  const incoming = page.waitForResponse(response => response.url().endsWith("/api/agents/ats-tailor") && response.request().method() === "POST", { timeout: 20000 });
+  await page.getByRole("button", { name: "Analyze resume" }).click();
+  const payload = (await outgoing).postDataJSON();
+  expect(payload).toMatchObject({
+    ai_consent: true, ai_provider: "both", company: "Integration Fixture",
+    role: "Platform Engineer", target: { source: "external", location: "Bengaluru" },
+  });
+  expect(payload.resume.skills).toContain("SQL");
+  const response = await incoming;
+  expect(response.ok()).toBe(true);
+  const result = await response.json();
+  expect(result.model).toBe("local"); // Test server has no credentials.
+  expect(result.report).toBeTruthy();
+  expect(result.saved_target).toMatchObject({ company: "Integration Fixture", location: "Bengaluru" });
+  await expect(page.getByText("No usable AI edits returned. Local tailoring applied.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Suggested summary" })).toBeVisible();
+});
+
 test("Explore search, save, portal open, explicit confirmation, history and account isolation", async ({ page, browser, context }) => {
   await signIn(page);
   await page.goto("/dashboard/live-jobs?q=Platform");
@@ -433,43 +474,4 @@ test("public policies and private data export enforce account boundaries", async
   expect(otherData.account.email).toBe("taylor@example.invalid");
   expect(JSON.stringify(otherData)).not.toContain("Fixture Employer");
   await second.close();
-});
-
-test("Resume Studio preserves external job data and explicit provider consent", async ({ page }) => {
-  await signIn(page);
-  await page.goto("/dashboard/ats-studio");
-  await page.getByLabel("Resume file", { exact: true }).setInputFiles({
-    name: "fixture-resume.pdf", mimeType: "application/pdf", buffer: resumePdf(),
-  });
-  await page.getByRole("button", { name: "Import resume" }).click();
-  await expect(page.getByText("Resume imported.", { exact: false })).toBeVisible();
-  const consent = page.getByRole("checkbox", { name: /Allow AI tailoring/ });
-  await expect(consent).not.toBeChecked();
-  await expect(page.getByRole("combobox", { name: "AI provider" })).toHaveCount(0);
-  await page.getByLabel("Company source").selectOption("other");
-  await page.getByRole("textbox", { name: "Company", exact: true }).fill("Integration Fixture");
-  await page.getByRole("textbox", { name: "Role", exact: true }).fill("Platform Engineer");
-  await page.getByRole("textbox", { name: "Location", exact: true }).fill("Bengaluru");
-  await page.getByRole("textbox", { name: "Job description", exact: true }).fill(
-    "Build reliable platform services using Python and SQL. Implement tests and monitor performance.",
-  );
-  await consent.check();
-  await page.getByRole("combobox", { name: "AI provider" }).selectOption("both");
-  const outgoing = page.waitForRequest(request => request.url().endsWith("/api/agents/ats-tailor") && request.method() === "POST");
-  const incoming = page.waitForResponse(response => response.url().endsWith("/api/agents/ats-tailor") && response.request().method() === "POST");
-  await page.getByRole("button", { name: "Analyze resume" }).click();
-  const payload = (await outgoing).postDataJSON();
-  expect(payload).toMatchObject({
-    ai_consent: true, ai_provider: "both", company: "Integration Fixture",
-    role: "Platform Engineer", target: { source: "external", location: "Bengaluru" },
-  });
-  expect(payload.resume.skills).toContain("SQL");
-  const response = await incoming;
-  expect(response.ok()).toBe(true);
-  const result = await response.json();
-  expect(result.model).toBe("local"); // Test server has no credentials.
-  expect(result.report).toBeTruthy();
-  expect(result.saved_target).toMatchObject({ company: "Integration Fixture", location: "Bengaluru" });
-  await expect(page.getByText("No usable AI edits returned. Local tailoring applied.")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Suggested summary" })).toBeVisible();
 });
